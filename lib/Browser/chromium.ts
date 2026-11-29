@@ -448,26 +448,10 @@ const installBroadcastLayout = ({
     wasPlaying = nowPlaying;
     apply();
   });
-  const attachObserver = (target: Element): void => {
-    observer.observe(target, {
+  const observe = (): void => {
+    observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["class", "hidden", "style"],
-    });
-  };
-  const ensureObserved = (): void => {
-    const screen = document.getElementById("screen-playing");
-    if (screen) {
-      attachObserver(screen);
-      return;
-    }
-    const docObserver = new MutationObserver(() => {
-      const found = document.getElementById("screen-playing");
-      if (found) {
-        docObserver.disconnect();
-        attachObserver(found);
-      }
-    });
-    docObserver.observe(document.documentElement, {
       childList: true,
       subtree: true,
     });
@@ -477,13 +461,13 @@ const installBroadcastLayout = ({
       "DOMContentLoaded",
       () => {
         apply();
-        ensureObserved();
+        observe();
       },
       { once: true },
     );
   } else {
     apply();
-    ensureObserved();
+    observe();
   }
 };
 
@@ -640,7 +624,10 @@ export const create = async (
   }, 2000);
 
   const applyZoom = async (factor: number) => {
-    if (isVigilantFiestaGameUrl(page.url())) {
+    const hasGameScreen = await page
+      .evaluate(() => !!document.getElementById("screen-playing"))
+      .catch(() => false);
+    if (isVigilantFiestaGameUrl(page.url()) || hasGameScreen) {
       await applyGameScreenZoom(page, factor);
       return;
     }
