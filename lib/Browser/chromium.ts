@@ -399,9 +399,14 @@ const installBroadcastLayout = ({
   const isPlaying = (): boolean => {
     const screen = document.getElementById("screen-playing");
     if (!screen) return false;
+    // Avoid getComputedStyle(): it forces a synchronous layout. When this
+    // ran inside the MutationObserver callback it flushed layout on every
+    // DOM mutation (including per-frame canvas updates), freezing the page
+    // and leaving the broadcast black. Visibility is tracked via the
+    // `hidden` attribute and `hidden` class, which suffice here.
     if (screen.hasAttribute("hidden")) return false;
     if (screen.classList.contains("hidden")) return false;
-    return getComputedStyle(screen).display !== "none";
+    return true;
   };
   const effectiveZoom = (): number => normalized(isPlaying() ? playZoom : zoom);
   const apply = (): void => {
@@ -432,15 +437,15 @@ const installBroadcastLayout = ({
     }
   };
 
-  let appliedZoom = effectiveZoom();
+  let wasPlaying = isPlaying();
   if (typeof MutationObserver === "undefined") {
     apply();
     return;
   }
   const observer = new MutationObserver(() => {
-    const nextZoom = effectiveZoom();
-    if (nextZoom === appliedZoom) return;
-    appliedZoom = nextZoom;
+    const nowPlaying = isPlaying();
+    if (nowPlaying === wasPlaying) return;
+    wasPlaying = nowPlaying;
     apply();
   });
   const observe = (): void => {
@@ -619,7 +624,10 @@ export const create = async (
   }, 2000);
 
   const applyZoom = async (factor: number) => {
-    if (isVigilantFiestaGameUrl(page.url())) {
+    const hasGameScreen = await page
+      .evaluate(() => !!document.getElementById("screen-playing"))
+      .catch(() => false);
+    if (isVigilantFiestaGameUrl(page.url()) || hasGameScreen) {
       await applyGameScreenZoom(page, factor);
       return;
     }
