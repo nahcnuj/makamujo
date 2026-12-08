@@ -75,7 +75,6 @@ jobs:
 
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
     environment:
       name: prod
       url: https://live.nicovideo.jp/watch/user/14171889
