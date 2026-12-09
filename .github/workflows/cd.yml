@@ -74,12 +74,21 @@ jobs:
           exit 1
 
   deploy:
+    needs: wait-for-ci
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment:
       name: prod
       url: https://live.nicovideo.jp/watch/user/14171889
     steps:
       - uses: actions/checkout@v7.0.1
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
+          tags: "tag:ci"
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
@@ -88,46 +97,6 @@ jobs:
 
       - name: Install Ansible
         run: pip install -r ansible/requirements.txt
-
-      - name: Wait for CI
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          deadline=$((SECONDS + 50 * 60))
-          while (( SECONDS < deadline )); do
-            jobs_json="$(gh run view "$RUN_ID" --repo "$GH_REPO" --json jobs)"
-            job="$(echo "$jobs_json" | jq -c '.jobs[] | select(.name=="wait-for-ci")' | head -n 1 || true)"
-            if [ -z "$job" ]; then
-              echo "waiting for wait-for-ci job to appear"
-              sleep 10
-              continue
-            fi
-            status="$(echo "$job" | jq -r '.status')"
-            conclusion="$(echo "$job" | jq -r '.conclusion // ""')"
-            echo "wait-for-ci: status=$status conclusion=$conclusion"
-            if [ "$status" != "completed" ]; then
-              sleep 20
-              continue
-            fi
-            if [ "$conclusion" = "success" ]; then
-              echo "CI gate passed"
-              exit 0
-            fi
-            echo "CI gate failed (conclusion=$conclusion)"
-            exit 1
-          done
-          echo "Timed out waiting for wait-for-ci job"
-          exit 1
-
-      - name: Connect to Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          oauth-client-id: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
-          tags: "tag:ci"
 
       - name: Require deploy secrets
         env:
