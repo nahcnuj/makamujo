@@ -90,4 +90,16 @@ describe("resolveMermaidAsset", () => {
       "Could not read the mermaid version",
     );
   });
+
+  // Dependabot bumps the mermaid devDependency automatically. Running this
+  // against the real installed package makes CI fail (before merge) if a bump
+  // stops shipping the bundle the Pages generator expects.
+  it("resolves the mermaid devDependency installed in this repository", () => {
+    const root = path.resolve(import.meta.dir, "..");
+    const asset = resolveMermaidAsset(root);
+
+    expect(asset.version).toMatch(/^\d+\.\d+\.\d+(?:[-+].+)?$/);
+    expect(asset.cdnUrl).toBe(buildMermaidCdnUrl(asset.version));
+    expect(asset.integrity).toMatch(/^sha384-[A-Za-z0-9+/]+=*$/);
+  });
 });
