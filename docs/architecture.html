@@ -119,8 +119,10 @@
         <li>ブラウザ操作/統計読み取り: Playwright <code>^1.65.2</code>（Chromium）</li>
       </ul>
       <p class="note">
-        このページの図は Mermaid で記述しています。描画用ライブラリは jsDelivr CDN から
-        バージョン固定 + SRI（integrity）付きで読み込み、サプライチェーンリスクを低減しています。
+        このページの図は Mermaid で記述しています。描画用ライブラリは devDependency の
+        <code>mermaid@11.4.1</code> からバージョンと SRI（integrity）を
+        生成時に算出し、jsDelivr CDN からバージョン固定 + integrity 付きで読み込むことで
+        サプライチェーンリスクを低減しています。バージョン更新は Dependabot が行います。
       </p>
     </section>
 
@@ -367,13 +369,14 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
 <li><code>frontend.tsx</code></li>
 <li><code>global.d.ts</code></li>
 <li><code>index.css.d.ts</code></li></ul>
-      <h3>scripts/（9 ファイル）</h3>
+      <h3>scripts/（10 ファイル）</h3>
       <ul><li><code>capture-console-agent-status.ts</code></li>
 <li><code>check-stream.ts</code></li>
 <li><code>debug-agent-status.ts</code></li>
 <li><code>generate-architecture-doc.ts</code></li>
 <li><code>generate-ogp.ts</code></li>
 <li><code>install-git-hooks.sh</code></li>
+<li><code>mermaidAsset.ts</code></li>
 <li><code>run-test-suites.sh</code></li>
 <li><code>setup-dev.sh</code></li>
 <li><code>setup-e2e-tls.sh</code></li></ul>
@@ -388,6 +391,12 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
         <code>docs/</code> を GitHub Pages へデプロイします。つまり、main のソースコードが変わるたびに
         この設計ページも自動で更新されます。
       </p>
+      <p>
+        描画用 Mermaid のバージョンと SRI は、devDependency の <code>mermaid</code>（現在
+        <code>11.4.1</code>）から生成時に算出します。Dependabot が
+        <code>package.json</code> / <code>bun.lock</code> を更新すると、次回のデプロイで
+        このページの参照バージョンと integrity も自動的に追従します。
+      </p>
     </section>
   </main>
   <footer class="wrap">
@@ -397,8 +406,8 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
   <!--
     Mermaid is loaded from jsDelivr pinned to an exact version with an SRI
     integrity hash and crossorigin attribute to mitigate supply-chain risk.
-    To update: bump the version, re-compute the sha384 hash of the fetched file,
-    and verify the diagram renders.
+    The version and hash are derived from the installed mermaid devDependency,
+    which Dependabot updates automatically. Do not edit them by hand.
   -->
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"
     integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I"

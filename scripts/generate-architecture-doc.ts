@@ -8,9 +8,11 @@
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { resolveMermaidAsset } from "./mermaidAsset.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 const outputPath = path.join(root, "docs", "architecture.html");
+const mermaidAsset = resolveMermaidAsset(root);
 
 const pkg = JSON.parse(
   readFileSync(path.join(root, "package.json"), "utf-8"),
@@ -372,8 +374,10 @@ const html = `<!doctype html>
         <li>ブラウザ操作/統計読み取り: Playwright <code>${esc(depPlaywright)}</code>（Chromium）</li>
       </ul>
       <p class="note">
-        このページの図は Mermaid で記述しています。描画用ライブラリは jsDelivr CDN から
-        バージョン固定 + SRI（integrity）付きで読み込み、サプライチェーンリスクを低減しています。
+        このページの図は Mermaid で記述しています。描画用ライブラリは devDependency の
+        <code>mermaid@${esc(mermaidAsset.version)}</code> からバージョンと SRI（integrity）を
+        生成時に算出し、jsDelivr CDN からバージョン固定 + integrity 付きで読み込むことで
+        サプライチェーンリスクを低減しています。バージョン更新は Dependabot が行います。
       </p>
     </section>
 
@@ -455,6 +459,12 @@ ${moduleRowsHtml}
         <code>docs/</code> を GitHub Pages へデプロイします。つまり、main のソースコードが変わるたびに
         この設計ページも自動で更新されます。
       </p>
+      <p>
+        描画用 Mermaid のバージョンと SRI は、devDependency の <code>mermaid</code>（現在
+        <code>${esc(mermaidAsset.version)}</code>）から生成時に算出します。Dependabot が
+        <code>package.json</code> / <code>bun.lock</code> を更新すると、次回のデプロイで
+        このページの参照バージョンと integrity も自動的に追従します。
+      </p>
     </section>
   </main>
   <footer class="wrap">
@@ -464,11 +474,11 @@ ${moduleRowsHtml}
   <!--
     Mermaid is loaded from jsDelivr pinned to an exact version with an SRI
     integrity hash and crossorigin attribute to mitigate supply-chain risk.
-    To update: bump the version, re-compute the sha384 hash of the fetched file,
-    and verify the diagram renders.
+    The version and hash are derived from the installed mermaid devDependency,
+    which Dependabot updates automatically. Do not edit them by hand.
   -->
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"
-    integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I"
+  <script src="${esc(mermaidAsset.cdnUrl)}"
+    integrity="${esc(mermaidAsset.integrity)}"
     crossorigin="anonymous"></script>
   <script>
     // Render only after the pinned library is available.

@@ -47,6 +47,7 @@
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.11",
     "jsdom": "^31.0.0",
+    "mermaid": "11.4.1",
     "react": "^19.3.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
