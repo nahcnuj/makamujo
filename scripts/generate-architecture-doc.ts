@@ -1,0 +1,491 @@
+/**
+ * Generate a static architecture design page (docs/architecture.html) from the
+ * current source code. The page is published via GitHub Pages (docs/).
+ *
+ * Run:
+ *   bun run scripts/generate-architecture-doc.ts
+ */
+
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dir, "..");
+const outputPath = path.join(root, "docs", "architecture.html");
+
+const pkg = JSON.parse(
+  readFileSync(path.join(root, "package.json"), "utf-8"),
+) as {
+  name?: string;
+  version?: string;
+  dependencies?: Record<string, string>;
+};
+
+function listFiles(dir: string, exts: string[]): string[] {
+  const abs = path.join(root, dir);
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(abs);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((name) => {
+      const full = path.join(abs, name);
+      try {
+        if (statSync(full).isDirectory()) return false;
+      } catch {
+        return false;
+      }
+      return exts.some((ext) => name.endsWith(ext)) && !name.includes(".test.");
+    })
+    .sort();
+}
+
+function listDirs(dir: string): string[] {
+  const abs = path.join(root, dir);
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(abs);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((name) => {
+      try {
+        return statSync(path.join(abs, name)).isDirectory();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
+const libDomain = listDirs("lib/domain");
+const libTop = listDirs("lib").filter((d) => d !== "domain");
+const compositionFiles = listFiles("composition", [".ts"]);
+const routeFiles = listFiles("routes/api", [".ts"]);
+const consoleSrcFiles = listFiles("console/src", [".ts", ".tsx"]);
+const srcComponents = listFiles("src/components", [".ts", ".tsx"]);
+const binScripts = listFiles("bin", [".ts", ".sh"]).length;
+const scripts = listFiles("scripts", [".ts", ".sh"]);
+
+const depAgt = pkg.dependencies?.["automated-gameplay-transmitter"] ?? "(none)";
+const depHono = pkg.dependencies?.hono ?? "(none)";
+const depPlaywright = pkg.dependencies?.playwright ?? "(none)";
+
+const generatedAt = new Date().toISOString().slice(0, 10);
+
+function esc(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function li(items: string[]): string {
+  return items.map((i) => `<li><code>${esc(i)}</code></li>`).join("\n");
+}
+
+// Mermaid diagrams. Kept as string literals that reflect the actual source
+// structure (verified against the codebase). The generator assembles them into
+// the published page so the page is regenerated on every main push.
+const diagramSystem = `
+flowchart LR
+  subgraph OBS["OBS (配信PC)"]
+    CAP["XSHM capture\n(Xorg :10)"]
+  end
+  subgraph HOST["配信ホスト (Bun / Hono プロセス)"]
+    IDX["index.ts\n(入口・配線)"]
+    COMP["composition/*\n(組み立て)"]
+    ROUTES["routes/\n(HTTP API)"]
+    CONSOLE["console/\n(管理UI/API)"]
+    UI["src/ + routes/index\n(配信画面 UI)"]
+    AGT["lib/Agent (MakaMujo)\n+ MarkovChainModel + TTS"]
+  end
+  subgraph EXT["外部"]
+    NICONICO["ニコニコ生放送\n(配信ページ / コメント)"]
+    ONECOME["わんコメ\n(コメント/メタ POST)"]
+    VIEWER["視聴者ブラウザ"]
+  end
+
+  ONECOME -->|"POST /api/comments\nPOST /api/meta"| ROUTES
+  ROUTES --> IDX
+  IDX --> COMP
+  COMP --> AGT
+  AGT -->|"発話 (speech state)"| IDX
+  IDX -->|"SSE / WebSocket\nstate payload"| UI
+  UI -->|"配信画面 (HTTP)"| CAP
+  CAP -->|"RTMP(S)"| NICONICO
+  NICONICO -->|"配信ページ (描画)"| COMP
+  COMP -->|"統計読み取り\n(Playwright)"| IDX
+  VIEWER -->|"視聴"| NICONICO
+  CONSOLE -->|"管理操作"| IDX
+`.trim();
+
+const diagramModules = `
+flowchart TB
+  subgraph entry["入口"]
+    INDEX["index.ts"]
+  end
+  subgraph composition["composition/ (配線・副作用)"]
+    AW["agentWiring"]
+    BR["broadcast (SSE/WS)"]
+    IDLE["idleSpeechTimer"]
+    WPS["watchPageStatisticsSource"]
+    WPB["watchPageBrowser / chromiumWatchPageBrowser"]
+    CFW["broadcastFreezeWatchdog"]
+  end
+  subgraph app["lib/application (アプリ層)"]
+    SESS["AgentSession"]
+    CMT["CommentApplicationService"]
+    SPQ["SpeechQueue"]
+    STM["StreamApplicationService"]
+    GAPP["GameplayApplicationService"]
+  end
+  subgraph domain["lib/domain (純関数ポリシー)"]
+    BC["broadcasting\n(SilencePolicy, NGramPolicy,\nCompositeFreezePolicy, watchPageStatistics)"]
+    CM["comments\n(TopicPicker, CommentRecorder,\nAnonymousPresenceLearn, SystemSpeechScripts)"]
+    PUB["publication\n(assemblePublishedPayload)"]
+    GAME["games\n(GameActivityPolicy, VigilantFiesta*)"]
+    CON["console\n(access, agentStatusPlan)"]
+  end
+  subgraph agent["lib/Agent + model + TTS + browser"]
+    MAKA["MakaMujo (Agent)"]
+    MKV["MarkovChainModel"]
+    TTS["TTS (OpenJTalk/ALSA)"]
+    BRS["Browser (chromium, socket, heartbeat)"]
+  end
+  subgraph ui["UI / routes"]
+    ROUTE["routes/ (index, api/*)"]
+    SRC["src/ (Hono JSX 配信画面)"]
+    CONS["console/ (管理コンソール)"]
+  end
+
+  INDEX --> composition
+  composition --> app
+  composition --> agent
+  app --> domain
+  app --> agent
+  INDEX --> ROUTE
+  INDEX --> CONS
+  ROUTE --> SRC
+  MAKA --> MKV
+  MAKA --> TTS
+  MAKA --> BRS
+`.trim();
+
+const diagramComment = `
+sequenceDiagram
+  autonumber
+  participant OC as わんコメ
+  participant API as routes/api (PUT /api/comments)
+  participant CAS as CommentApplicationService
+  participant AG as MakaMujo (Agent)
+  participant SQ as SpeechQueue / TTS
+  participant PUB as assemblePublishedPayload
+  participant SSE as SSE/WS broadcast
+  participant UI as 配信画面 (src/)
+
+  OC->>API: PUT /api/comments (comments[])
+  API->>CAS: コメント取り込み
+  CAS->>AG: listen(comments) / canSpeak 判定
+  AG->>AG: MarkovChainModel で返答生成
+  AG->>SQ: speech(text)
+  SQ->>SQ: OpenJTalk -> 再生 (TTS)
+  SQ-->>AG: 発話完了
+  AG-->>API: speech state 更新
+  API->>PUB: 現在状態を集約
+  PUB-->>SSE: PublishedStreamPayload
+  SSE-->>UI: state (speech, niconama, history...)
+  UI-->>UI: 字幕/状態を描画
+`.trim();
+
+const diagramStats = `
+flowchart LR
+  PAGE["配信ページ\n(nicolive)"] -->|"Playwright で描画\n(30s周期, 開いたまま)"| READ["composition/watchPageBrowser\n(read / measurePictureMotion)"]
+  READ -->|"DisplayedStatistics"| MERGE["assemblePublishedPayload\n(applyDisplayedStatistics)"]
+  META["POST /api/meta\n(わんコメ)"] -->|"番組情報/フォールバック"| MERGE
+  MERGE --> PAYLOAD["PublishedStreamPayload"]
+  PAYLOAD --> SSE["SSE / WS / GET /api/meta"]
+  READ -->|"motion (still/moving/unknown)"| FREEZE["CompositeFreezePolicy\n(純粋ポリシー)"]
+  FREEZE -->|"回復ラング"| WD["broadcastFreezeWatchdog\n(systemd restart)"]
+`.trim();
+
+const moduleRows: Array<[string, string]> = [
+  [
+    "index.ts",
+    "プロセス入口。Hono サーバ起動、配線、SSE/WS、コメント/メタ API、終了処理",
+  ],
+  [
+    "composition/",
+    "副作用の組み立て（agent 配線、配信、アイドル発話、統計採取、停止回復）",
+  ],
+  [
+    "lib/application/",
+    "ユースケース層（コメント処理、発話キュー、配信状態、ゲーム進行）",
+  ],
+  [
+    "lib/domain/",
+    "純関数ポリシー/値オブジェクト（broadcasting, comments, publication, games, console）",
+  ],
+  [
+    "lib/Agent/",
+    "配信エージェント（MakaMujo）。ゲーム・発話・コメント反応の中核",
+  ],
+  ["lib/MarkovChainModel/", "マルコフ連鎖モデル（学習/生成）"],
+  ["lib/TTS/", "音声合成（OpenJTalk）と再生（ALSA）"],
+  ["lib/Browser/", "Chromium 制御・ソケット・ハートビート"],
+  ["routes/", "HTTP ルート（配信画面 / API / console）"],
+  ["src/", "配信画面 UI（Hono JSX、React ではない）"],
+  ["console/", "管理コンソール（Hono + UI）"],
+  ["scripts/", "運用・生成スクリプト（OGP生成、配信チェック等）"],
+  ["tests/", "単体/統合/E2E/シェル/VRT テスト"],
+  ["architecture/", "設計・契約ドキュメント（人手管理の正本）"],
+  ["docs/", "GitHub Pages 静的資産（ランディング + この設計ページ）"],
+];
+const moduleRowsHtml = moduleRows
+  .map(
+    ([name, desc]) =>
+      `<tr><td><code>${esc(name)}</code></td><td>${esc(desc)}</td></tr>`,
+  )
+  .join("\n");
+
+const html = `<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>makamujo 現状の設計（ソースコードから生成）</title>
+  <meta name="description" content="makamujo の現状の設計。ソースコードから生成され、main への push ごとに更新されます。" />
+  <link rel="icon" href="favicon-32x32.png" type="image/png" />
+  <style>
+    :root {
+      --bg: #0b0f0d;
+      --surface: #111a16;
+      --surface2: #0d1512;
+      --text: #e7f3ec;
+      --muted: #a7c7b8;
+      --accent: #6ee7b7;
+      --border: #244236;
+      --code: #d7fbe9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans JP", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+    }
+    header {
+      padding: 2rem 1.25rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #10241b 0%, var(--bg) 100%);
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    h1 { margin: 0 0 0.4rem; font-size: clamp(1.5rem, 3.5vw, 2.2rem); color: var(--accent); }
+    .lead { margin: 0.25rem 0; color: var(--muted); }
+    .meta { margin-top: 0.75rem; font-size: 0.9rem; color: var(--muted); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+      color: var(--code);
+      background: #0a1411;
+      padding: 0.08rem 0.35rem;
+      border-radius: 4px;
+    }
+    .meta code { color: var(--code); }
+    main { padding: 1rem 1.25rem 3rem; }
+    section {
+      margin: 1.25rem 0;
+      padding: 1.1rem 1.1rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    h2 { margin: 0 0 0.75rem; font-size: 1.25rem; color: #bff3d8; }
+    h3 { margin: 1rem 0 0.5rem; font-size: 1.02rem; color: #cfeee0; }
+    p { margin: 0.5rem 0; }
+    ul { margin: 0.4rem 0 0.4rem 1.25rem; padding: 0; }
+    li { margin: 0.2rem 0; }
+    pre.mermaid {
+      background: #f7fffb;
+      color: #102018;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+      border: 1px solid #cfe9dc;
+      line-height: 1.35;
+    }
+    .note {
+      font-size: 0.92rem;
+      color: var(--muted);
+      border-left: 3px solid #2f7a5f;
+      padding-left: 0.75rem;
+      margin: 0.75rem 0;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.95rem; }
+    th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: #cfeee0; font-weight: 700; }
+    a { color: #8ee7c2; }
+    footer { padding: 1rem 1.25rem 2rem; color: var(--muted); font-size: 0.88rem; }
+    .pill {
+      display: inline-block;
+      font-size: 0.78rem;
+      padding: 0.12rem 0.55rem;
+      border: 1px solid #2f7a5f;
+      border-radius: 999px;
+      color: #bff3d8;
+      margin-right: 0.35rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="meta"><a href="./index.html">← ランディングページ</a></p>
+      <h1>makamujo 現状の設計</h1>
+      <p class="lead">ソースコードから生成した、配信システム「馬可無序（まかむじょ）」の現状の設計ドキュメントです。</p>
+      <p class="meta">
+        <span class="pill">自動生成</span>
+        生成日: <code>${esc(generatedAt)}</code>
+        / 対象: <code>${esc(pkg.name ?? "makamujo")}</code> <code>${esc(pkg.version ?? "")}</code>
+        / 生成元: <code>scripts/generate-architecture-doc.ts</code>
+      </p>
+    </div>
+  </header>
+  <main class="wrap">
+    <section>
+      <h2>1. システム概要</h2>
+      <p>
+        makamujo は、AI VTuber「馬可無序」が自らゲームをプレイし、マルコフ連鎖で生成したトークを
+        音声合成で読み上げながらライブ配信するシステムです。Bun + Hono の単一プロセス（<code>index.ts</code>）が
+        配信画面（OBS がキャプチャする UI）・コメント/メタ受信 API・SSE/WebSocket による状態配信・
+        管理コンソールをまとめて提供します。
+      </p>
+      <ul>
+        <li>ランタイム: Bun / TypeScript（strict, <code>noUncheckedIndexedAccess</code>）</li>
+        <li>HTTP フレームワーク: Hono <code>${esc(depHono)}</code></li>
+        <li>配信画面 UI: Hono JSX（<code>react</code> は <code>hono/jsx/dom</code> へリマップ。React ではない）</li>
+        <li>ゲーム/エージェント連携: <code>automated-gameplay-transmitter</code> <code>${esc(depAgt)}</code></li>
+        <li>ブラウザ操作/統計読み取り: Playwright <code>${esc(depPlaywright)}</code>（Chromium）</li>
+      </ul>
+      <p class="note">
+        このページの図は Mermaid で記述しています。描画用ライブラリは jsDelivr CDN から
+        バージョン固定 + SRI（integrity）付きで読み込み、サプライチェーンリスクを低減しています。
+      </p>
+    </section>
+
+    <section>
+      <h2>2. 全体構成</h2>
+      <p>コメント入力から配信画面描画・配信ページ統計の取り込みまでの全体の流れです。</p>
+      <pre class="mermaid">${esc(diagramSystem)}</pre>
+    </section>
+
+    <section>
+      <h2>3. モジュール構成（レイヤ）</h2>
+      <p>
+        入口（<code>index.ts</code>）が <code>composition/</code> で副作用を組み立て、
+        アプリ層（<code>lib/application</code>）がドメインの純関数ポリシー（<code>lib/domain</code>）と
+        エージェント/モデル/TTS を束ねます。依存の向きは「入口・配線 → アプリ層 → ドメイン/外部アダプタ」です。
+      </p>
+      <pre class="mermaid">${esc(diagramModules)}</pre>
+
+      <h3>主要ディレクトリ（ソースコード上の実体）</h3>
+      <table>
+        <thead><tr><th>パス</th><th>役割</th></tr></thead>
+        <tbody>
+${moduleRowsHtml}
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>4. コメントから発話・画面反映まで</h2>
+      <p>わんコメ等から届くコメントが、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
+      <pre class="mermaid">${esc(diagramComment)}</pre>
+      <ul>
+        <li>HTTP 受信: <code>routes/index.ts</code> (POST), <code>routes/api/speech-history.ts</code> (GET) など。</li>
+        <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
+        <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. 配信ページ統計の読み取りと停止回復</h2>
+      <p>
+        視聴者数/コメント数/広告pt/ギフトpt は配信ページをブラウザで描画して読む（HTML には値が無く unama WebSocket で埋まるため）。
+        取得値は公開ペイロードへマージされます。また、配信映像の停止（合成出力のフリーズ）を検知した場合は
+        純粋ポリシーの判定に従い段階的に回復します。
+      </p>
+      <pre class="mermaid">${esc(diagramStats)}</pre>
+      <ul>
+        <li>統計の純関数: <code>lib/domain/broadcasting/watchPageStatistics.ts</code> / <code>lib/domain/publication/assemblePublishedPayload.ts</code></li>
+        <li>ブラウザ実体: <code>composition/watchPageBrowser.ts</code>（契約） / <code>composition/chromiumWatchPageBrowser.ts</code>（Playwright 実装、必要時に動的 import）</li>
+        <li>停止回復ポリシー: <code>lib/domain/broadcasting/CompositeFreezePolicy.ts</code>、実行: <code>composition/broadcastFreezeWatchdog.ts</code></li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>6. ソースコードから読み取ったモジュール一覧（生成時点）</h2>
+      <p>以下は生成スクリプトがソースツリーを走査して収集した、現時点の主要モジュールです（テストファイル除く）。</p>
+      <h3>lib/domain/*（ドメイン）</h3>
+      <ul>${li(libDomain)}</ul>
+      <h3>lib/*（ドメイン以外の主要モジュール）</h3>
+      <ul>${li(libTop)}</ul>
+      <h3>composition/</h3>
+      <ul>${li(compositionFiles)}</ul>
+      <h3>routes/api/</h3>
+      <ul>${li(routeFiles)}</ul>
+      <h3>src/components/（配信画面）</h3>
+      <ul>${li(srcComponents)}</ul>
+      <h3>console/src/</h3>
+      <ul>${li(consoleSrcFiles)}</ul>
+      <h3>scripts/（${scripts.length} ファイル）</h3>
+      <ul>${li(scripts)}</ul>
+      <p class="note">bin/ 配下のスクリプト数: ${binScripts}（詳細はソース参照）。</p>
+    </section>
+
+    <section>
+      <h2>7. 更新の仕組み</h2>
+      <p>
+        GitHub Actions の <code>pages.yml</code> が <code>main</code> への push を契機に実行され、
+        OGP 画像生成に続けてこのページを <code>scripts/generate-architecture-doc.ts</code> で再生成し、
+        <code>docs/</code> を GitHub Pages へデプロイします。つまり、main のソースコードが変わるたびに
+        この設計ページも自動で更新されます。
+      </p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on ${esc(generatedAt)}.</p>
+  </footer>
+
+  <!--
+    Mermaid is loaded from jsDelivr pinned to an exact version with an SRI
+    integrity hash and crossorigin attribute to mitigate supply-chain risk.
+    To update: bump the version, re-compute the sha384 hash of the fetched file,
+    and verify the diagram renders.
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"
+    integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I"
+    crossorigin="anonymous"></script>
+  <script>
+    // Render only after the pinned library is available.
+    if (window.mermaid) {
+      mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "default" });
+    } else {
+      document.querySelectorAll("pre.mermaid").forEach((el) => {
+        var msg = document.createElement("p");
+        msg.className = "note";
+        msg.textContent = "Mermaid ライブラリを読み込めなかったため、図をテキストのまま表示しています。";
+        el.parentNode.insertBefore(msg, el);
+      });
+    }
+  </script>
+</body>
+</html>
+`;
+
+writeFileSync(outputPath, html, "utf-8");
+console.log(`Architecture doc generated: ${outputPath}`);

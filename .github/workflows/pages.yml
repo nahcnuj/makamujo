@@ -58,6 +58,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
       - name: Generate OGP image
         run: bun run generate-ogp
+      - name: Generate architecture doc
+        run: bun run generate-architecture-doc
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Upload artifact
