@@ -196,6 +196,7 @@ beforeAll(async () => {
         ...process.env,
         NODE_ENV: "production",
         CONSOLE_LOOPBACK_ONLY: "1",
+        NICONAMA_WATCH_PAGE_DISABLED: "0",
         NICONAMA_WATCH_PAGE_URL: `http://127.0.0.1:${address.port}/watch/user/1`,
         NICONAMA_WATCH_PAGE_READ_INTERVAL_MS: String(READ_INTERVAL_MS),
         // このテストは統計のページ読み取りを検証するだけなので、
