@@ -14,6 +14,7 @@
 | [console-domain-model.md](./console-domain-model.md)             | **管理コンソール BC**（Access / Status plan）。UI は `console/src`、純関数は `lib/domain/console`                                                                                                      |
 | [統計の読み取り](#統計の読み取り)                                | 配信ページを描画して統計行を読む。視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント                                                                                                        |
 | [配信画面の停止回復](#配信画面の停止回復)                        | 配信ページの描画した映像の動きを測り、複数周期静止し続けた合成出力を systemd 再起動で回復する                                                                                                          |
+| コメント・番組情報のVPS単体での取得                              | コメントと番組情報を配信ページ（放送者ログイン状態）から読む経路の契約                                                                                                                                 |
 | `legacy` vs `main`                                               | orphan main の差分整理と取り込み方針は本 README の実装マップで追跡する（個別文書は持たない）                                                                                                           |
 | [legacy-vs-main-integration.md](./legacy-vs-main-integration.md) | **`legacy` vs `main` 差分整理と取り込み方針**（orphan main、port 済み/未着手）                                                                                                                         |
 | [markov-cli.md](./markov-cli.md)                                 | **markov CLI**（`tools/markov/`）。git `parse-options` と同じ「1 コマンド 1 ファイル、そのコマンドのオプション表だけ解析する」形。表は `--help` の出力（[表の確認方法](./markov-cli.md#表の確認方法)） |
@@ -99,6 +100,116 @@ PUT / POST（`POST /api/meta`）にある値を消さない。どちらも無い
   配信ページの代わりにローカル HTTP サーバを立て、JS が値を描き換える実際の
   ページと同じ挙動を再現する。Chromium が起動できない環境では skip する
   （CI は `pretest:e2e` 相当で Chromium を用意している）。
+
+## コメント・番組情報のVPS単体での取得
+
+issue #1741: コメントと番組情報を、放送者としてログインした配信ページを
+Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメントパイプライン
+（`CommentApplicationService.listen`）へそのまま流す。コメントの
+投稿 / 放送者操作の自動化は非対象。
+
+### 調査結果（確定）
+
+- **読める `CommentData` 相当**（`lib/domain/comments/watchPageComments.ts`
+  の `toWatchPageCommentData`）: `comment`（NFC 正規化 + trim）、`anonymity`、
+  `name`、`userId`、`no`、`hasGift`、`isOwner`、ギフトの贈り主
+  （`origin.message.gift.advertiserName`）。匿名コメントは `anonymity: true`
+  で `userId` を保存しない（既存ポリシーのまま）。
+- **システムメッセージの判別**: 行の `data-comment-type`（`nicoad` / `gift` /
+  `operator` など）と本文（クルーズ「…」が引用を開始しました、配信終了1分前
+  です、広告しました）の併用。判別したものは `userId: "onecomme.system"`
+  を付け、既存のシステム発話処理（`lib/domain/comments/SystemSpeechScripts.ts`）
+  に委譲する。判別できない型（simpleNotification 等）は本文をそのまま渡し、
+  既存のシステム発話（完全一致するものだけ）に委ねる。
+- **番組情報**: 配信ページの `<script id="embedded-data" data-props="...">`
+  の JSON から `program`（`nicoliveProgramId` / `title` / `status` / 開始時刻 /
+  `watchPageUrl` / `supplier.programProviderId`）と `user.isLoggedIn` を読む。
+  `status === "ON_AIR"` を `isLive` とする。
+- **コメント行の読取**: 行は React 描画で、生 HTML に本文が無い。行の祖先
+  React fiber が持つ `resource`（`text` / `name` / `no` / `time` / `type` /
+  `isNew` / `userId` / `id` などの accessor）から読む。壊れたときだけ DOM の
+  `.comment-text` / `.comment-number` へフォールバックする（名前 / ユーザー ID は取れない）。
+- **仮想化 / 自動スクロール / MutationObserver は本環境では未検証**。実ページの
+  挙動は単体テスト（モック DOM）と本番運用での確認を想定する。
+
+### 契約（モジュール）
+
+| モジュール                                           | 層               | 役割                                                                                                                                                                                                                                |
+| ---------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/domain/broadcasting/watchPageProgram.ts`        | domain（純関数） | `parseWatchPageProgram` / `watchPageProgramKey` / `normalizeProgramUrl`。埋め込み JSON から番組情報を取り出す                                                                                                                       |
+| `lib/domain/comments/watchPageComments.ts`           | domain（純関数） | `RawWatchPageComment`、分類（`classifyWatchPageComment`）、`CommentData` 変換（`toWatchPageCommentData` / `toWatchPageAgentComments`）、`advanceCommentCursor` / カーソル型                                                         |
+| `lib/application/commentCursorStore.ts`              | application      | コメントカーソルの `var/comment-cursor.json` へのロード / アトミック保存                                                                                                                                                            |
+| `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                       |
+| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。`bin/x/reserve.ts` と同じ永続プロファイルで開き、React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                                                                                    |
+| `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン中は一定間隔で開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
+| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                                                             |
+
+`index.ts` が `startNiconamaCommentSource` を 1 回呼び、新着コメントは
+`AgentComment[]`（各要素の `data` が `CommentData`）にして
+`agent.postComments` へ渡す。これは PUT / と同じ経路で
+`CommentApplicationService.listen` に届く。番組情報は
+`streamer.applyProgramInfo` と公開ペイロードへ反映する。`onProgram` で読めた番組情報は
+`getCurrentStreamPayload` でもマージされる（`POST /api/meta` が持たない
+項目を補う）。
+
+### カーソル契約
+
+- カーソルは `var/comment-cursor.json`（`COMMENT_CURSOR_BASENAME`）に
+  `{ programId?, latestCommentNo, recentCommentIds[] }` で永続化する。
+  壊れたファイルは warn して新規扱い（再処理を防ぐ保証はしない）。
+- 永続カーソルが無い / 番組が変わったときは backlog（画面に残っている
+  コメント）を無視し、カーソルだけ現在位置へ進める。
+- 同番組では、コメント番号がカーソルより大きい行、または新着印
+  （`isNew`）の行を新着として DOM の並び順で流す。番号を持たないシステム
+  メッセージは `recentCommentIds` で重複を防ぐ。`recentCommentIds` は
+  最大 1024 件で打ち切る。
+- コメントは数秒程度の遅延で拾う（既定 2 秒）。次枠はページの WebSocket
+  更新で増えるため、次の周期で拾う。コメント番号は単調増加とは限らない。
+
+### プログラム遷移
+
+- プログラムの signature（`watchPageProgramKey` + `isLive` + `title` +
+  `url` + `startTime`）が変わったときだけ `onProgram` を呼ぶ。
+- オンライン中のみコメント処理する。非オンライン（`isLive=false`）では
+  `streamer.applyProgramInfo` が現在の番組を閉じる。
+- ページが読めない（ログインページ / エラーページ / JS 実行前、埋め込み
+  番組情報なし）ときは `onProgram` を呼ばず、既存の番組状態を壊さない。
+- オフライン表示中は一定間隔でページを開き直して次枠を待つ。
+
+### プロファイル共有とサインアウト検知
+
+- コメント用ブラウザは `bin/x/reserve.ts` と同じ永続プロファイル
+  （既定 `./playwright/.auth/`、`NICONAMA_COMMENT_PROFILE_DIR` で上書き可）
+  を使う。`bin/x/reserve.ts` からは編集しない。
+- プロファイルが他 Chromium にロックされていると、`launchPersistentContext`
+  の既存フォールバック（一時プロファイルへ）が働き、signed-out 扱いになる。
+  その場合はサインアウト警告を出す。noVNC（表示 :11）で人間が再ログイン
+  すると signed-in に戻る。
+- サインアウト検知は cookie（`hasNiconicoSession`）と埋め込みの
+  `user.isLoggedIn` の併用。signed-out 検知時は警告ログ、signed-in 検知時は
+  INFO ログを出す。
+- 統計用ブラウザとは別実体にする。ログイン状態にすると広告の出方が変わり、
+  freeze watchdog が測る映像の動きに影響しうるため。
+
+### 環境変数
+
+| 変数                                          | 既定                              | 意味                                                   |
+| --------------------------------------------- | --------------------------------- | ------------------------------------------------------ |
+| `NICONAMA_COMMENT_SOURCE_DISABLED`            | （未設定 = 有効）                 | `1` でコメント取得を無効化（PUT 経路にフォールバック） |
+| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）         |
+| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                       |
+| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                       |
+| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ       |
+| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）       |
+
+### 検証
+
+- 純関数（分類 / 変換 / カーソル）と採取ループは単体テストで覆う
+  （`lib/domain/broadcasting/watchPageProgram.test.ts`、`lib/domain/comments/watchPageComments.test.ts`、
+  `lib/application/commentCursorStore.test.ts`、`lib/application/StreamApplicationService.test.ts`、
+  `composition/niconamaCommentSource.test.ts`）。
+- 実ページの signed-in DOM 挙動、仮想化、プログラム遷移の実挙動は本環境では
+  未検証。単体テストはモック DOM で固定値として担保する。
 
 ## 配信画面の停止回復
 
@@ -331,18 +442,19 @@ similarity 0.08 / smoothness 0.05）に消されない明るさで塗る。白�
 
 ## 実装マップ
 
-| 領域                                      | パス                                                                                                                     | 状態                        |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------- |
-| NGram / Silence / Topic / Scripts         | `lib/domain/*`                                                                                                           | 済                          |
-| 統計のページ読み取り                      | `lib/domain/broadcasting/watchPageStatistics.ts`                                                                         | 済                          |
-| Publication assemble                      | `lib/domain/publication/`                                                                                                | 済                          |
-| AgentSession + services                   | `lib/application/`                                                                                                       | 済                          |
-| 統計のブラウザ読み取り                    | `composition/watchPageBrowser.ts`, `composition/chromiumWatchPageBrowser.ts`, `composition/watchPageStatisticsSource.ts` | 済                          |
-| 配信画面の停止回復                        | `lib/domain/broadcasting/CompositeFreezePolicy.ts`, `composition/broadcastFreezeWatchdog.ts`                             | 済                          |
-| Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                    | 済（Basic auth 純関数含む） |
-| systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                               | 済                          |
-| Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                   | 済                          |
-| Console UI                                | `console/src/AgentStatus/`                                                                                               | ファサード維持              |
+| 領域                                      | パス                                                                                                                                                                                                                                                         | 状態                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- |
+| NGram / Silence / Topic / Scripts         | `lib/domain/*`                                                                                                                                                                                                                                               | 済                          |
+| 統計のページ読み取り                      | `lib/domain/broadcasting/watchPageStatistics.ts`                                                                                                                                                                                                             | 済                          |
+| Publication assemble                      | `lib/domain/publication/`                                                                                                                                                                                                                                    | 済                          |
+| AgentSession + services                   | `lib/application/`                                                                                                                                                                                                                                           | 済                          |
+| 統計のブラウザ読み取り                    | `composition/watchPageBrowser.ts`, `composition/chromiumWatchPageBrowser.ts`, `composition/watchPageStatisticsSource.ts`                                                                                                                                     | 済                          |
+| 配信画面の停止回復                        | `lib/domain/broadcasting/CompositeFreezePolicy.ts`, `composition/broadcastFreezeWatchdog.ts`                                                                                                                                                                 | 済                          |
+| コメント・番組情報のVPS単体での取得       | `lib/domain/broadcasting/watchPageProgram.ts`, `lib/domain/comments/watchPageComments.ts`, `lib/application/commentCursorStore.ts`, `composition/commentPageBrowser.ts`, `composition/chromiumCommentPageBrowser.ts`, `composition/niconamaCommentSource.ts` | 済                          |
+| Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                                                                                                                                                        | 済（Basic auth 純関数含む） |
+| systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
+| Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
+| Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
 
 ## 関連
 

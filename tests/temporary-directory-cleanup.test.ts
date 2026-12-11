@@ -105,8 +105,10 @@ describe("temporary directory ownership", () => {
     // filesystem (and so the host) runs out of memory.
     expect(entry).toContain("await watchPageStatisticsSource.stop();");
     expect(entry).toContain("WATCH_PAGE_SHUTDOWN_TIMEOUT_MS");
+    // The statistics browser and the signed-in comment browser share the
+    // process-exit wait, so both sources must close before exit.
     expect(entry).toContain(
-      "void stopWatchPageStatistics().finally(() => process.exit());",
+      "void stopWatchPageBrowsers().finally(() => process.exit());",
     );
   });
 

@@ -1,4 +1,5 @@
 import { normalizePublishedStreamState } from "../../streamState";
+import type { WatchPageProgram } from "../broadcasting/watchPageProgram";
 import type { DisplayedStatistics } from "../broadcasting/watchPageStatistics";
 import type {
   PublishedStreamPayload,
@@ -171,6 +172,35 @@ export const mergePublishedProgramInfo = (
   return {
     ...incoming,
     niconama: mergeNiconama(prev.niconama, incoming.niconama),
+  };
+};
+
+/**
+ * 配信ページから読んだ番組情報を、公開ペイロードの `niconama` 更新へ変換する。
+ * 数値統計（視聴者数など）は含めない。既存の `mergePublishedProgramInfo` と
+ * 組み合わせて、POST /api/meta が持っていない項目だけを補う。
+ */
+export const watchPageProgramToPublished = (
+  program: WatchPageProgram,
+): unknown => {
+  const meta: Record<string, unknown> = {};
+  if (program.title.length > 0) {
+    meta.title = program.title;
+  }
+  if (program.url.length > 0) {
+    meta.url = program.url;
+  }
+  if (program.startTime !== undefined && program.startTime > 0) {
+    meta.start = program.startTime;
+  }
+  if (!program.isLive) {
+    return { niconama: { type: "offline" } };
+  }
+  return {
+    niconama: {
+      type: "live",
+      ...(Object.keys(meta).length > 0 ? { meta } : {}),
+    },
   };
 };
 

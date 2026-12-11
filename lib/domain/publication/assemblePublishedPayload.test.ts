@@ -4,6 +4,7 @@ import {
   attachReplyTargetToPublished,
   extractMetaPostBody,
   mergePublishedProgramInfo,
+  watchPageProgramToPublished,
 } from "./assemblePublishedPayload";
 
 const streamer = {
@@ -377,6 +378,81 @@ describe("mergePublishedProgramInfo", () => {
           url: "https://example/lv1",
           start: 1,
           total: { listeners: 12, gift: 9, ad: 8 },
+        },
+      },
+    });
+  });
+});
+
+describe("watchPageProgramToPublished", () => {
+  const program = {
+    programId: "lv123",
+    title: "タイトル",
+    url: "https://live.nicovideo.jp/watch/lv123",
+    startTime: 1_700_000_000,
+    isLive: true,
+    status: "ON_AIR",
+    providerId: "14171889",
+  };
+
+  it("turns the program info into a niconama live update", () => {
+    expect(watchPageProgramToPublished(program)).toEqual({
+      niconama: {
+        type: "live",
+        meta: {
+          title: "タイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
+        },
+      },
+    });
+  });
+
+  it("leaves out fields the page did not provide", () => {
+    expect(
+      watchPageProgramToPublished({
+        programId: "lv123",
+        title: "",
+        url: "",
+        isLive: true,
+        status: "ON_AIR",
+      }),
+    ).toEqual({ niconama: { type: "live" } });
+  });
+
+  it("marks an offline program without carrying stale metadata", () => {
+    expect(
+      watchPageProgramToPublished({
+        ...program,
+        isLive: false,
+        status: "ENDED",
+      }),
+    ).toEqual({ niconama: { type: "offline" } });
+  });
+
+  it("keeps the numeric statistics when merged into a published payload", () => {
+    const previous = {
+      niconama: {
+        type: "live",
+        meta: {
+          title: "古いタイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1,
+          total: { listeners: 3, gift: 9, ad: 8 },
+        },
+      },
+    };
+
+    expect(
+      mergePublishedProgramInfo(previous, watchPageProgramToPublished(program)),
+    ).toEqual({
+      niconama: {
+        type: "live",
+        meta: {
+          title: "タイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
+          total: { listeners: 3, gift: 9, ad: 8 },
         },
       },
     });

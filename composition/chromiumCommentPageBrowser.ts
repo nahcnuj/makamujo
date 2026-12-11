@@ -1,0 +1,336 @@
+/**
+ * `composition/commentPageBrowser.ts` の Playwright（Chromium）実装。
+ *
+ * `bin/x/reserve.ts` と同じ永続プロファイル（`--user-data-dir`）を使い、
+ * 放送者としてログインした状態の配信ページを開いたままにする。サインイン
+ * 切れのときは既存の noVNC（表示 :11）で人間が再ログインする。
+ *
+ * コメント一覧は React が描画しており、生 HTML には本文が無い。行の祖先
+ * fiber が持つ `resource`（`text` / `no` / `name` / `userId` / `type` などの
+ * accessor）から読む。壊れたときのために、DOM の `.comment-number` /
+ * `.comment-text` から読むフォールバックも持つ（名前 / ユーザー ID は取れない）。
+ */
+
+import { resolve } from "node:path";
+import { launchPersistentContext } from "../lib/Browser/chromium";
+import { hasNiconicoSession } from "../lib/Browser/niconicoSession";
+import {
+  parseWatchPageProgram,
+  type WatchPageProgram,
+} from "../lib/domain/broadcasting/watchPageProgram";
+import type { RawWatchPageComment } from "../lib/domain/comments/watchPageComments";
+import type {
+  CommentPageBrowser,
+  WatchPageCommentReading,
+} from "./commentPageBrowser";
+
+const NAVIGATION_TIMEOUT_MS = 60_000;
+const READ_TIMEOUT_MS = 20_000;
+/** 最初の読み取りで過去コメントを確実に取り込むための待ち。 */
+const COMMENT_LIST_READY_TIMEOUT_MS = 10_000;
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+/** 放送者セッションの永続プロファイル。`bin/x/reserve.ts` と共有する。 */
+export const DEFAULT_NICONAMA_COMMENT_PROFILE_DIR = "./playwright/.auth/";
+
+type RawPageSnapshot = {
+  embeddedDataProps: string | null;
+  comments: RawWatchPageComment[];
+  hasCommentTable: boolean;
+  pageUrl: string;
+  pageTitle: string;
+};
+
+/**
+ * ページ側で 1 回だけ実行する読み取り。自己完結にする（外部参照を持たない）。
+ *
+ * コメント行の fiber を祖先へ辿り、`props.resource` を持つコンポーネントを
+ * 見つける。`rowsLength` の数だけ accessor を呼ぶ。resource が取れない場合だけ
+ * DOM の本文 / 番号で代用する。
+ */
+const readPageSnapshot = (): RawPageSnapshot => {
+  type Accessor = (index: number) => unknown;
+  type ResourceAccessors = Partial<
+    Record<
+      "id" | "text" | "name" | "no" | "time" | "type" | "userId" | "isNew",
+      Accessor
+    >
+  >;
+  type FiberLike = {
+    memoizedProps?: {
+      resource?: ResourceAccessors;
+      rowsLength?: number;
+    };
+    return?: FiberLike;
+  };
+
+  const safe = <T>(read: () => T, fallback: T): T => {
+    try {
+      const value = read();
+      return value === undefined || value === null ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const rows = Array.from(
+    document.querySelectorAll(".table-row[data-comment-type]"),
+  );
+
+  const findResource = (): {
+    resource: ResourceAccessors;
+    rowsLength: number;
+  } | null => {
+    for (const row of rows) {
+      const fiberKey = Object.keys(row).find((key) =>
+        key.startsWith("__reactFiber$"),
+      );
+      if (fiberKey === undefined) {
+        continue;
+      }
+      const fiberRecord = row as unknown as Record<string, unknown>;
+      let fiber = fiberRecord[fiberKey] as FiberLike | undefined;
+      let depth = 0;
+      while (fiber !== undefined && depth < 60) {
+        const props = fiber.memoizedProps;
+        const resource = props?.resource;
+        if (resource !== undefined && typeof resource.text === "function") {
+          return {
+            resource,
+            rowsLength:
+              typeof props?.rowsLength === "number" ? props.rowsLength : 0,
+          };
+        }
+        fiber = fiber.return;
+        depth += 1;
+      }
+    }
+    return null;
+  };
+
+  const comments: RawWatchPageComment[] = [];
+  const found = findResource();
+  if (found !== null) {
+    const readString = (
+      accessor: Accessor | undefined,
+      index: number,
+    ): string => safe(() => String(accessor?.(index) ?? ""), "");
+    for (let index = 0; index < found.rowsLength; index += 1) {
+      const text = readString(found.resource.text, index).trim();
+      if (text.length === 0) {
+        continue;
+      }
+      const type = readString(found.resource.type, index);
+      const noRaw = safe(() => found.resource.no?.(index), undefined);
+      const no =
+        typeof noRaw === "number" && Number.isFinite(noRaw) ? noRaw : undefined;
+      const timeRaw = safe(() => found.resource.time?.(index), undefined);
+      const time =
+        typeof timeRaw === "number" && Number.isFinite(timeRaw)
+          ? timeRaw
+          : undefined;
+      const idRaw = readString(found.resource.id, index);
+      comments.push({
+        id:
+          idRaw.length > 0
+            ? idRaw
+            : `${type}:${no ?? ""}:${time ?? ""}:${text}`,
+        text,
+        no,
+        name: readString(found.resource.name, index),
+        userId: readString(found.resource.userId, index),
+        type,
+        isNew: safe(() => found.resource.isNew?.(index) === true, false),
+        time,
+      });
+    }
+  }
+
+  if (comments.length === 0) {
+    for (const row of rows) {
+      const text = (
+        row.querySelector(".comment-text")?.textContent ?? ""
+      ).trim();
+      if (text.length === 0) {
+        continue;
+      }
+      const type = row.getAttribute("data-comment-type") ?? "";
+      const numberText = (
+        row.querySelector(".comment-number")?.textContent ?? ""
+      ).trim();
+      const no = /^\d+$/.test(numberText) ? Number(numberText) : undefined;
+      comments.push({
+        id: `${type}:${no ?? ""}:${text}`,
+        text,
+        no,
+        name: "",
+        userId: "",
+        type,
+        isNew: row.getAttribute("data-new-comment") === "true",
+      });
+    }
+  }
+
+  return {
+    embeddedDataProps:
+      document.querySelector("#embedded-data")?.getAttribute("data-props") ??
+      null,
+    comments,
+    hasCommentTable: rows.length > 0,
+    pageUrl: location.href,
+    pageTitle: document.title,
+  };
+};
+
+const withTimeout = <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = globalThis.setTimeout(
+      () => reject(new Error("timed out reading the watch page")),
+      timeoutMs,
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) {
+      globalThis.clearTimeout(timer);
+    }
+  });
+};
+
+const parseEmbeddedData = (raw: string | null): unknown => {
+  if (raw === null) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+const isEmbeddedLoggedIn = (embedded: unknown): boolean | undefined => {
+  if (embedded === null || typeof embedded !== "object") {
+    return undefined;
+  }
+  const user = (embedded as Record<string, unknown>).user;
+  if (user === null || typeof user !== "object") {
+    return undefined;
+  }
+  const value = (user as Record<string, unknown>).isLoggedIn;
+  return typeof value === "boolean" ? value : undefined;
+};
+
+const isWatchPageUrl = (url: string): boolean => {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname === "live.nicovideo.jp" &&
+      /^\/(watch|gate)\//.test(parsed.pathname)
+    );
+  } catch {
+    return url.includes("live.nicovideo.jp/watch");
+  }
+};
+
+export const createChromiumCommentPageBrowser =
+  async (): Promise<CommentPageBrowser> => {
+    const profileDir = resolve(
+      process.cwd(),
+      process.env.NICONAMA_COMMENT_PROFILE_DIR?.trim() ||
+        DEFAULT_NICONAMA_COMMENT_PROFILE_DIR,
+    );
+
+    console.log(
+      `[INFO] launching chromium for niconama comments (profile=${profileDir})...`,
+    );
+    const context = await launchPersistentContext(profileDir, {
+      headless: true,
+      locale: "ja-JP",
+      userAgent: USER_AGENT,
+      viewport: { width: 1600, height: 900 },
+      args: [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        // コメントはページの WebSocket 更新で増える。バックグラウンドの
+        // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+      ],
+    });
+    const page = context.pages()[0] ?? (await context.newPage());
+    console.log("[INFO] chromium launched for niconama comments");
+
+    return {
+      open: async (watchPageUrl) => {
+        console.log(`[INFO] opening the niconama watch page: ${watchPageUrl}`);
+        const response = await page.goto(watchPageUrl, {
+          waitUntil: "domcontentloaded",
+          timeout: NAVIGATION_TIMEOUT_MS,
+        });
+        console.log(
+          `[INFO] niconama watch page opened (status=${response?.status() ?? "unknown"}, url=${page.url()})`,
+        );
+        // 埋め込み番組情報が出るまで待つ。さらにコメント行が描画されるまで
+        // 待って、起動直後の最初の読み取りが過去コメントを取り込めるようにする。
+        await page
+          .waitForFunction(
+            () =>
+              document.querySelector("#embedded-data") !== null ||
+              document.querySelector(".table-row[data-comment-type]") !== null,
+            undefined,
+            { timeout: COMMENT_LIST_READY_TIMEOUT_MS },
+          )
+          .catch(() => undefined);
+        await page
+          .waitForSelector(".table-row[data-comment-type]", {
+            timeout: COMMENT_LIST_READY_TIMEOUT_MS,
+          })
+          .catch(() => undefined);
+      },
+      read: async () => {
+        const snapshot = await withTimeout(
+          page.evaluate(readPageSnapshot),
+          READ_TIMEOUT_MS,
+        );
+        const embedded = parseEmbeddedData(snapshot.embeddedDataProps);
+        const program: WatchPageProgram | undefined =
+          parseWatchPageProgram(embedded);
+
+        const cookies = await context
+          .cookies("https://www.nicovideo.jp")
+          .catch(() => []);
+        const cookieLoggedIn = hasNiconicoSession(cookies);
+        const embeddedLoggedIn = isEmbeddedLoggedIn(embedded);
+        const isLoggedIn = embeddedLoggedIn ?? cookieLoggedIn;
+
+        const reading: WatchPageCommentReading = {
+          readable:
+            isWatchPageUrl(snapshot.pageUrl) ||
+            snapshot.hasCommentTable ||
+            snapshot.embeddedDataProps !== null,
+          program,
+          comments: snapshot.comments,
+          isLoggedIn,
+          pageUrl: snapshot.pageUrl,
+          pageTitle: snapshot.pageTitle,
+        };
+        return reading;
+      },
+      isAlive: () => {
+        if (page.isClosed()) {
+          return false;
+        }
+        const connected = context.browser();
+        return connected === null || connected.isConnected();
+      },
+      discard: async () => {
+        try {
+          await context.close();
+        } catch {
+          /* ignore */
+        }
+      },
+    };
+  };
