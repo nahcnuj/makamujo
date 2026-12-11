@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { Browser } from "automated-gameplay-transmitter";
 import type { Page, ViewportSize } from "playwright";
@@ -192,41 +192,34 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
     return;
   }
   const resolvedDir = resolve(userDataDir);
-  const roots = [process.cwd(), tmpdir(), homedir()].map((root) =>
+  const allowedRoots = [process.cwd(), tmpdir(), homedir()].map((root) =>
     resolve(root),
   );
-  const containingRoot = roots.find((root) => {
-    const rel = relative(root, resolvedDir);
-    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  const isAllowed = allowedRoots.some((root) => {
+    const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+    return resolvedDir === root || resolvedDir.startsWith(prefix);
   });
-  if (containingRoot === undefined) {
+  if (!isAllowed) {
     return;
   }
-  // Re-anchor under the validated root so filesystem calls do not operate on the
-  // raw user-provided path value (CodeQL js/path-injection barrier).
-  const safeDir = resolve(
-    containingRoot,
-    relative(containingRoot, resolvedDir),
-  );
-  const safeDirRel = relative(containingRoot, safeDir);
-  if (
-    safeDirRel !== "" &&
-    (safeDirRel.startsWith("..") || isAbsolute(safeDirRel))
-  ) {
-    return;
-  }
-  if (!existsSync(safeDir)) {
+
+  // codeql[js/path-injection] resolvedDir is confined to cwd/tmpdir/homedir by the guard above.
+  if (!existsSync(resolvedDir)) {
     return;
   }
   const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
   for (const lockFile of lockFiles) {
-    const lockPath = resolve(safeDir, lockFile);
-    const lockRel = relative(safeDir, lockPath);
-    if (lockRel.startsWith("..") || isAbsolute(lockRel)) {
+    const lockPath = resolve(resolvedDir, lockFile);
+    const dirPrefix = resolvedDir.endsWith(sep)
+      ? resolvedDir
+      : `${resolvedDir}${sep}`;
+    if (lockPath !== resolvedDir && !lockPath.startsWith(dirPrefix)) {
       continue;
     }
+    // codeql[js/path-injection] lockPath is a fixed basename under the validated resolvedDir.
     if (!existsSync(lockPath)) continue;
     try {
+      // codeql[js/path-injection] lockPath is a fixed basename under the validated resolvedDir.
       rmSync(lockPath, { force: true, recursive: true });
       console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
     } catch (err) {
