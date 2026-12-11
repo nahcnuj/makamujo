@@ -192,22 +192,21 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
     return;
   }
   const resolvedDir = resolve(userDataDir);
-  const roots = [process.cwd(), tmpdir(), homedir()].map((root) =>
-    resolve(root),
-  );
-  for (const root of roots) {
-    const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
-    // Positive startsWith only (no negated early-return): barrier for CodeQL.
-    if (resolvedDir === root || resolvedDir.startsWith(rootPrefix)) {
+  for (const root of [process.cwd(), tmpdir(), homedir()]) {
+    const resolvedRoot = resolve(root);
+    const rootPrefix = `${resolvedRoot}${sep}`;
+    // Positive startsWith only: the containment shape CodeQL recognizes for
+    // js/path-injection. The equality case allows the root dir itself.
+    if (resolvedDir === resolvedRoot || resolvedDir.startsWith(rootPrefix)) {
       if (!existsSync(resolvedDir)) {
         return;
       }
-      const dirPrefix = resolvedDir.endsWith(sep)
-        ? resolvedDir
-        : `${resolvedDir}${sep}`;
       const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
       for (const lockFile of lockFiles) {
         const lockPath = resolve(resolvedDir, lockFile);
+        const dirPrefix = resolvedDir.endsWith(sep)
+          ? resolvedDir
+          : `${resolvedDir}${sep}`;
         if (lockPath.startsWith(dirPrefix)) {
           if (!existsSync(lockPath)) continue;
           try {
