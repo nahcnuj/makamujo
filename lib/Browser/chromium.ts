@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { Browser } from "automated-gameplay-transmitter";
 import type { Page, ViewportSize } from "playwright";
@@ -192,38 +192,48 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
     return;
   }
   const resolvedDir = resolve(userDataDir);
-  const roots = [process.cwd(), tmpdir(), homedir()];
-  for (const root of roots) {
-    const rootResolved = resolve(root);
-    const rootPrefix = rootResolved.endsWith(sep)
-      ? rootResolved
-      : `${rootResolved}${sep}`;
-    // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
-    if (resolvedDir === rootResolved || resolvedDir.startsWith(rootPrefix)) {
-      if (!existsSync(resolvedDir)) {
-        return;
-      }
-      const dirPrefix = resolvedDir.endsWith(sep)
-        ? resolvedDir
-        : `${resolvedDir}${sep}`;
-      const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
-      for (const lockFile of lockFiles) {
-        const lockPath = resolve(resolvedDir, lockFile);
-        // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
-        if (lockPath.startsWith(dirPrefix)) {
-          if (!existsSync(lockPath)) continue;
-          try {
-            rmSync(lockPath, { force: true, recursive: true });
-            console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
-          } catch (err) {
-            console.warn(
-              `[WARN] failed to clean up lock file ${lockPath}:`,
-              err instanceof Error ? err.message : String(err),
-            );
-          }
-        }
-      }
-      return;
+  const roots = [process.cwd(), tmpdir(), homedir()].map((root) =>
+    resolve(root),
+  );
+  const containingRoot = roots.find((root) => {
+    const rel = relative(root, resolvedDir);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  });
+  if (containingRoot === undefined) {
+    return;
+  }
+  // Re-anchor under the validated root so filesystem calls do not operate on the
+  // raw user-provided path value (CodeQL js/path-injection barrier).
+  const safeDir = resolve(
+    containingRoot,
+    relative(containingRoot, resolvedDir),
+  );
+  const safeDirRel = relative(containingRoot, safeDir);
+  if (
+    safeDirRel !== "" &&
+    (safeDirRel.startsWith("..") || isAbsolute(safeDirRel))
+  ) {
+    return;
+  }
+  if (!existsSync(safeDir)) {
+    return;
+  }
+  const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
+  for (const lockFile of lockFiles) {
+    const lockPath = resolve(safeDir, lockFile);
+    const lockRel = relative(safeDir, lockPath);
+    if (lockRel.startsWith("..") || isAbsolute(lockRel)) {
+      continue;
+    }
+    if (!existsSync(lockPath)) continue;
+    try {
+      rmSync(lockPath, { force: true, recursive: true });
+      console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
+    } catch (err) {
+      console.warn(
+        `[WARN] failed to clean up lock file ${lockPath}:`,
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
 }
