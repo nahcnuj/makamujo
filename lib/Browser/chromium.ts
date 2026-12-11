@@ -193,11 +193,9 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
   }
   const resolvedDir = resolve(userDataDir);
   for (const root of [process.cwd(), tmpdir(), homedir()]) {
-    const resolvedRoot = resolve(root);
-    const rootPrefix = `${resolvedRoot}${sep}`;
-    // Positive startsWith only: the containment shape CodeQL recognizes for
-    // js/path-injection. The equality case allows the root dir itself.
-    if (resolvedDir === resolvedRoot || resolvedDir.startsWith(rootPrefix)) {
+    const rootPrefix = `${resolve(root)}${sep}`;
+    // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
+    if (resolvedDir.startsWith(rootPrefix)) {
       if (!existsSync(resolvedDir)) {
         return;
       }
