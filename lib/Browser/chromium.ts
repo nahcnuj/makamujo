@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { Browser } from "automated-gameplay-transmitter";
 import type { Page, ViewportSize } from "playwright";
@@ -193,29 +193,35 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
   }
   const resolvedDir = resolve(userDataDir);
   for (const root of [process.cwd(), tmpdir(), homedir()]) {
-    const rootPrefix = `${resolve(root)}${sep}`;
-    // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
+    const resolvedRoot = resolve(root);
+    const rootPrefix = `${resolvedRoot}${sep}`;
+    // Positive startsWith containment check (CodeQL-recognized barrier).
     if (resolvedDir.startsWith(rootPrefix)) {
-      if (!existsSync(resolvedDir)) {
+      const relDir = relative(resolvedRoot, resolvedDir);
+      if (!relDir || relDir.startsWith("..") || isAbsolute(relDir)) {
+        return;
+      }
+      // Rebuild from trusted root + validated relative path for fs operations.
+      const safeDir = join(resolvedRoot, relDir);
+      if (!existsSync(safeDir)) {
         return;
       }
       const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
       for (const lockFile of lockFiles) {
-        const lockPath = resolve(resolvedDir, lockFile);
-        const dirPrefix = resolvedDir.endsWith(sep)
-          ? resolvedDir
-          : `${resolvedDir}${sep}`;
-        if (lockPath.startsWith(dirPrefix)) {
-          if (!existsSync(lockPath)) continue;
-          try {
-            rmSync(lockPath, { force: true, recursive: true });
-            console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
-          } catch (err) {
-            console.warn(
-              `[WARN] failed to clean up lock file ${lockPath}:`,
-              err instanceof Error ? err.message : String(err),
-            );
-          }
+        const relLock = relative(safeDir, join(safeDir, lockFile));
+        if (!relLock || relLock.startsWith("..") || isAbsolute(relLock)) {
+          continue;
+        }
+        const safeLockPath = join(safeDir, relLock);
+        if (!existsSync(safeLockPath)) continue;
+        try {
+          rmSync(safeLockPath, { force: true, recursive: true });
+          console.warn(`[WARN] cleaned up lock file: ${safeLockPath}`);
+        } catch (err) {
+          console.warn(
+            `[WARN] failed to clean up lock file ${safeLockPath}:`,
+            err instanceof Error ? err.message : String(err),
+          );
         }
       }
       return;
