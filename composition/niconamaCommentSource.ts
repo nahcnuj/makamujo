@@ -245,8 +245,20 @@ export const startNiconamaCommentSource = (
         return;
       }
 
+      const programId = watchPageProgramKey(program);
+      // 起動直後に番組だけ見えてコメント一覧がまだ描画されていない場合、
+      // 空カーソルを確定すると次回読み取りで過去コメントを新着扱いしてしまう。
+      // 一覧が見えるまでカーソル確定を遅らせる（一覧が空のまま観測できた場合は除く）。
+      if (
+        cursor.programId !== programId &&
+        !result.hasCommentTable &&
+        result.comments.length === 0
+      ) {
+        return;
+      }
+
       const advanced = advanceCommentCursor({
-        programId: watchPageProgramKey(program),
+        programId,
         comments: result.comments,
         cursor,
         ignoreBacklog: false,

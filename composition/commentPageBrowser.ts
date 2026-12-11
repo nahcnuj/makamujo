@@ -21,6 +21,8 @@ export type WatchPageCommentReading = {
   program?: WatchPageProgram;
   /** コメント一覧（ページの表示順）。 */
   comments: RawWatchPageComment[];
+  /** コメント一覧の DOM が描画済みか。初回カーソル確定の根拠に使う。 */
+  hasCommentTable?: boolean;
   /** ログインセッションがあるか（サインアウト検知用）。 */
   isLoggedIn: boolean;
   pageUrl: string;

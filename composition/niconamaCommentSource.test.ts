@@ -161,6 +161,35 @@ describe("startNiconamaCommentSource", () => {
     expect(stub.calls.reads).toBe(1);
   });
 
+  it("does not prime the cursor before the comment table is observed", async () => {
+    const stub = createStubBrowser([
+      reading({ comments: [], hasCommentTable: false }),
+      reading({
+        comments: [textComment("c1", 1), textComment("c2", 2)],
+        hasCommentTable: true,
+      }),
+    ]);
+    const comments: AgentComment[][] = [];
+    const saved: CommentCursor[] = [];
+
+    const source = startSource(stub, {
+      onComments: (read) => comments.push(read),
+      saveCursor: (cursor) => saved.push(cursor),
+    });
+    await source.ready;
+    await source.readOnce();
+    await source.stop();
+
+    expect(comments).toEqual([]);
+    expect(saved).toEqual([
+      {
+        programId: "lv123",
+        latestCommentNo: 2,
+        recentCommentIds: ["c1", "c2"],
+      },
+    ]);
+  });
+
   it("picks only the comments that appeared after the previous read", async () => {
     const stub = createStubBrowser([
       reading({ comments: [textComment("c1", 1), textComment("c2", 2)] }),

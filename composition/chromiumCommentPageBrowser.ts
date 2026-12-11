@@ -312,6 +312,7 @@ export const createChromiumCommentPageBrowser =
             snapshot.embeddedDataProps !== null,
           program,
           comments: snapshot.comments,
+          hasCommentTable: snapshot.hasCommentTable,
           isLoggedIn,
           pageUrl: snapshot.pageUrl,
           pageTitle: snapshot.pageTitle,
