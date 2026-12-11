@@ -193,7 +193,6 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
   }
   const resolvedDir = resolve(userDataDir);
   const roots = [process.cwd(), tmpdir(), homedir()];
-  let allowed = false;
   for (const root of roots) {
     const rootResolved = resolve(root);
     const rootPrefix = rootResolved.endsWith(sep)
@@ -201,34 +200,30 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
       : `${rootResolved}${sep}`;
     // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
     if (resolvedDir === rootResolved || resolvedDir.startsWith(rootPrefix)) {
-      allowed = true;
-      break;
-    }
-  }
-  if (!allowed) {
-    return;
-  }
-  if (!existsSync(resolvedDir)) {
-    return;
-  }
-  const dirPrefix = resolvedDir.endsWith(sep)
-    ? resolvedDir
-    : `${resolvedDir}${sep}`;
-  const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
-  for (const lockFile of lockFiles) {
-    const lockPath = resolve(resolvedDir, lockFile);
-    // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
-    if (lockPath.startsWith(dirPrefix)) {
-      if (!existsSync(lockPath)) continue;
-      try {
-        rmSync(lockPath, { force: true, recursive: true });
-        console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
-      } catch (err) {
-        console.warn(
-          `[WARN] failed to clean up lock file ${lockPath}:`,
-          err instanceof Error ? err.message : String(err),
-        );
+      if (!existsSync(resolvedDir)) {
+        return;
       }
+      const dirPrefix = resolvedDir.endsWith(sep)
+        ? resolvedDir
+        : `${resolvedDir}${sep}`;
+      const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
+      for (const lockFile of lockFiles) {
+        const lockPath = resolve(resolvedDir, lockFile);
+        // Positive startsWith only (no === / negated early-return): barrier for CodeQL.
+        if (lockPath.startsWith(dirPrefix)) {
+          if (!existsSync(lockPath)) continue;
+          try {
+            rmSync(lockPath, { force: true, recursive: true });
+            console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
+          } catch (err) {
+            console.warn(
+              `[WARN] failed to clean up lock file ${lockPath}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+      }
+      return;
     }
   }
 }
