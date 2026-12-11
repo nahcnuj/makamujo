@@ -192,41 +192,36 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
     return;
   }
   const resolvedDir = resolve(userDataDir);
-  const allowedRoots = [process.cwd(), tmpdir(), homedir()].map((root) =>
+  const roots = [process.cwd(), tmpdir(), homedir()].map((root) =>
     resolve(root),
   );
-  const isAllowed = allowedRoots.some((root) => {
-    const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-    return resolvedDir === root || resolvedDir.startsWith(prefix);
-  });
-  if (!isAllowed) {
-    return;
-  }
-
-  // codeql[js/path-injection] resolvedDir is confined to cwd/tmpdir/homedir by the guard above.
-  if (!existsSync(resolvedDir)) {
-    return;
-  }
-  const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
-  for (const lockFile of lockFiles) {
-    const lockPath = resolve(resolvedDir, lockFile);
-    const dirPrefix = resolvedDir.endsWith(sep)
-      ? resolvedDir
-      : `${resolvedDir}${sep}`;
-    if (lockPath !== resolvedDir && !lockPath.startsWith(dirPrefix)) {
-      continue;
-    }
-    // codeql[js/path-injection] lockPath is a fixed basename under the validated resolvedDir.
-    if (!existsSync(lockPath)) continue;
-    try {
-      // codeql[js/path-injection] lockPath is a fixed basename under the validated resolvedDir.
-      rmSync(lockPath, { force: true, recursive: true });
-      console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
-    } catch (err) {
-      console.warn(
-        `[WARN] failed to clean up lock file ${lockPath}:`,
-        err instanceof Error ? err.message : String(err),
-      );
+  for (const root of roots) {
+    const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
+    // Positive startsWith only (no negated early-return): barrier for CodeQL.
+    if (resolvedDir === root || resolvedDir.startsWith(rootPrefix)) {
+      if (!existsSync(resolvedDir)) {
+        return;
+      }
+      const dirPrefix = resolvedDir.endsWith(sep)
+        ? resolvedDir
+        : `${resolvedDir}${sep}`;
+      const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
+      for (const lockFile of lockFiles) {
+        const lockPath = resolve(resolvedDir, lockFile);
+        if (lockPath.startsWith(dirPrefix)) {
+          if (!existsSync(lockPath)) continue;
+          try {
+            rmSync(lockPath, { force: true, recursive: true });
+            console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
+          } catch (err) {
+            console.warn(
+              `[WARN] failed to clean up lock file ${lockPath}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+      }
+      return;
     }
   }
 }
