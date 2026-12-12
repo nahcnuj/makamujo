@@ -3,8 +3,11 @@ import {
   type CookieLike,
   hasNiconicoSession,
   LOGIN_DISPLAY,
+  LOGIN_XVFB_UNIT,
   NOVNC_UNIT,
+  resolveNiconicoLoginState,
   setLoginDisplay,
+  setLoginDisplayRunning,
   setNoVncRunning,
   waitForNiconicoSession,
 } from "./niconicoSession";
@@ -152,5 +155,30 @@ describe("setNoVncRunning", () => {
     await expect(setNoVncRunning(true, async () => 1)).rejects.toThrow(
       `systemctl start ${NOVNC_UNIT} exited with 1`,
     );
+  });
+});
+
+describe("setLoginDisplayRunning", () => {
+  test("starts the Xvfb unit that hosts the headed comment browser", async () => {
+    const calls: string[][] = [];
+    await setLoginDisplayRunning(true, async (args) => {
+      calls.push([...args]);
+      return 0;
+    });
+
+    expect(calls).toEqual([["systemctl", "start", LOGIN_XVFB_UNIT]]);
+  });
+});
+
+describe("resolveNiconicoLoginState", () => {
+  test("prefers cookies because a new tab updates them immediately", () => {
+    expect(resolveNiconicoLoginState(true, false)).toBe(true);
+    expect(resolveNiconicoLoginState(false, true)).toBe(false);
+  });
+
+  test("falls back to the embedded value only when cookies are unreadable", () => {
+    expect(resolveNiconicoLoginState(undefined, true)).toBe(true);
+    expect(resolveNiconicoLoginState(undefined, false)).toBe(false);
+    expect(resolveNiconicoLoginState(undefined, undefined)).toBe(false);
   });
 });

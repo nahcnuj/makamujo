@@ -8,18 +8,15 @@ import {
   type BroadcastLayoutOptions,
   chromiumProfileOwnerPid,
   cleanupChromiumLockFiles,
-  clearChromiumProfileHandover,
   createClickByElementId,
   createPopupPageHandler,
   createRedirectToHomeHandler,
   DEFAULT_EVALUATE_TIMEOUT_MS,
   EvaluateTimeoutError,
-  isChromiumProfileHandoverRequested,
   isChromiumProfileInUse,
   isProcessAlive,
   isVigilantFiestaGameUrl,
-  ProfileBusyError,
-  requestChromiumProfileHandover,
+  readDevToolsActivePort,
   resolveEvaluateTimeoutMs,
   withTimeout,
 } from "./chromium";
@@ -100,33 +97,44 @@ describe("chromium profile ownership", () => {
       removeTemporaryDirectory(dir);
     }
   });
+});
 
-  it("round-trips the handover marker", () => {
-    const dir = mkdtempSync(join(tmpdir(), "chromium-handover-"));
+describe("readDevToolsActivePort", () => {
+  it("reads the port and browser websocket path Chromium writes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-cdp-"));
     try {
-      expect(isChromiumProfileHandoverRequested(dir)).toBe(false);
-      requestChromiumProfileHandover(dir);
-      expect(isChromiumProfileHandoverRequested(dir)).toBe(true);
-      clearChromiumProfileHandover(dir);
-      expect(isChromiumProfileHandoverRequested(dir)).toBe(false);
+      writeFileSync(
+        join(dir, "DevToolsActivePort"),
+        "41234\n/devtools/browser/abc-123\n",
+      );
+      expect(readDevToolsActivePort(dir)).toEqual({
+        port: 41_234,
+        browserWSPath: "/devtools/browser/abc-123",
+      });
     } finally {
       removeTemporaryDirectory(dir);
     }
   });
 
-  it("drops a handover marker whose waiter is gone", () => {
-    const dir = mkdtempSync(join(tmpdir(), "chromium-handover-stale-"));
+  it("rejects a missing or malformed endpoint", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-cdp-invalid-"));
     try {
-      writeFileSync(join(dir, ".makamujo-profile-handover"), "2147483647");
-      expect(isChromiumProfileHandoverRequested(dir)).toBe(false);
-      expect(existsSync(join(dir, ".makamujo-profile-handover"))).toBe(false);
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+
+      writeFileSync(join(dir, "DevToolsActivePort"), "not-a-port\n");
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+
+      writeFileSync(
+        join(dir, "DevToolsActivePort"),
+        "70000\n/devtools/browser/abc\n",
+      );
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+
+      writeFileSync(join(dir, "DevToolsActivePort"), "41234\n/not-devtools\n");
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
     } finally {
       removeTemporaryDirectory(dir);
     }
-  });
-
-  it("names the busy-profile error for logs", () => {
-    expect(new ProfileBusyError("/profile").name).toBe("ProfileBusyError");
   });
 });
 

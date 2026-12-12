@@ -52,6 +52,12 @@ import {
   STREAM_BASELINE_BASENAME,
   saveStreamBaseline,
 } from "./lib/application/streamBaselineStore";
+import {
+  NOVNC_URL,
+  runSystemctl,
+  setLoginDisplayRunning,
+  setNoVncRunning,
+} from "./lib/Browser/niconicoSession";
 import type { WatchPageProgram } from "./lib/domain/broadcasting/watchPageProgram";
 import {
   type DisplayedStatistics,
@@ -852,9 +858,36 @@ const commentCursorPath = resolve(
   "var",
   COMMENT_CURSOR_BASENAME,
 );
+
+// 常駐コメントブラウザは表示 :11（noVNC）で headed のまま動く。サインアウト
+// したら、人間がそのブラウザの新しいタブで再ログインできるよう noVNC を用意
+// する。読み取り周期ごとに呼ばれるので、起動試行は分単位で間引く（reserve が
+// 終了時に noVNC を止めても、まだサインアウトなら次の試行で戻る）。
+let signInDisplayAttemptedAt = 0;
+const ensureSignInDisplay = async (): Promise<void> => {
+  const now = Date.now();
+  if (now - signInDisplayAttemptedAt < 60_000) {
+    return;
+  }
+  signInDisplayAttemptedAt = now;
+  try {
+    await setLoginDisplayRunning(true, runSystemctl);
+    await setNoVncRunning(true, runSystemctl);
+    console.warn(
+      `[WARN] niconama comment source is signed out; open ${NOVNC_URL} through an SSH tunnel and sign in in a new tab. The comment tab stays open.`,
+    );
+  } catch (err) {
+    console.warn(
+      "[WARN] failed to prepare the noVNC sign-in display:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
 const niconamaCommentSource = startNiconamaCommentSource({
   loadCursor: () => loadCommentCursor(commentCursorPath),
   saveCursor: (cursor) => saveCommentCursor(commentCursorPath, cursor),
+  onSignedOut: ensureSignInDisplay,
   onComments: (comments) => {
     agent.postComments(comments);
     broadcastCurrentPayloadLocal("onComment");
@@ -941,10 +974,10 @@ function stopWatchPageStatistics(): Promise<void> {
 }
 
 /**
- * Close the signed-in comment browser before the process exits. It shares the
- * persistent profile with `bin/x/reserve.ts`; a wedged Chromium would keep the
- * profile locked and make the next process silently fall back to a fresh
- * (signed-out) profile.
+ * Close the signed-in comment browser before the process exits. It owns the
+ * persistent profile shared with `bin/x/reserve.ts`; a wedged Chromium would
+ * keep the profile locked and prevent the next process from starting its
+ * resident browser.
  */
 function stopNiconamaCommentSource(): Promise<void> {
   stoppingNiconamaCommentSource ??= (async () => {

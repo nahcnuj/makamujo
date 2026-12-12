@@ -149,7 +149,8 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 | `lib/domain/comments/watchPageComments.ts`           | domain（純関数） | `RawWatchPageComment`、分類（`classifyWatchPageComment`）、`CommentData` 変換（`toWatchPageCommentData` / `toWatchPageAgentComments`）、`advanceCommentCursor` / カーソル型                                                         |
 | `lib/application/commentCursorStore.ts`              | application      | コメントカーソルの `var/comment-cursor.json` へのロード / アトミック保存                                                                                                                                                            |
 | `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                       |
-| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。`bin/x/reserve.ts` と同じ永続プロファイルで開き、React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                                                                                    |
+| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。永続プロファイルと Chromium プロセスの所有者。headed で表示 `:11` に起動し、CDP エンドポイントを `var/` に公開する。React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                 |
+| `lib/Browser/commentBrowserEndpoint.ts`              | lib              | 常駐コメントブラウザの CDP エンドポイント（`var/niconama-comment-browser.json`、localhost のみ）の読み書きと、同一プロファイル / 生存 PID / `DevToolsActivePort` の検証                                                             |
 | `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン中は一定間隔で開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
 | `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergeWatchPageProgramInfo` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                               |
 
@@ -169,8 +170,8 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - [ ] 番組情報（タイトル/番組URL・ID/開始時刻/放送中判定）が埋め込み JSON から取れるか、開始時刻の単位
 - [ ] コメント一覧の仮想化・古いコメント間引き・自動スクロール要否・MutationObserver で追従できるか
 - [ ] 番組切り替え（同一タイトル次枠）時のページ挙動（自動遷移/開き直し要否）
-- [ ] `reserve.ts` と同一永続プロファイルを共有したときの競合（コメント取得中の reserve 実行、reserve 中/再ログイン後の復旧）
-- [ ] signed-out 検知後の再ログイン手順（noVNC :11）と復旧
+- [ ] `reserve.ts` が常駐ブラウザへ CDP 接続して実行でき、実行中もコメント取得が止まらない（終了後も常駐ブラウザとコメントタブが残る）
+- [ ] signed-out 検知後、noVNC（`:11`）の同じブラウザで新しいタブを開いて再ログインすると、コメントタブはそのまま取得を再開する
 - [ ] 既存 PUT コメント投入経路との二重処理が起きないこと（本機能有効時は PUT を無効化）
 
 **結果（2026-12-12 時点）**: 未実施。本番 unit には
@@ -217,23 +218,42 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 ### プロファイル共有とサインアウト検知
 
-- コメント用ブラウザは `bin/x/reserve.ts` と同じ永続プロファイル
-  （既定 `./playwright/.auth/`、`NICONAMA_COMMENT_PROFILE_DIR` で上書き可）
-  を使う。`bin/x/reserve.ts` からは編集しない。
-- プロファイルは同時に 2 つの Chromium が使うと壊れる。`bin/x/reserve.ts` は
-  起動時に handover marker（`.makamujo-profile-handover`）を書いて現在の
-  所有者に明け渡しを要求し、所有者が消えるまで待つ。コメント用ブラウザは
-  採取周期ごとに marker を確認し、要求されていれば自分のブラウザを捨てて
-  プロファイルを解放する。reserve が使用中の周期は新しいブラウザを作らず、
-  次の周期に再試行する（read loop をブロックしない）。
+- **常駐コメントブラウザが永続プロファイルと Chromium プロセスの唯一の所有者**
+  になる。プロファイルは既定 `./playwright/.auth/`
+  （`NICONAMA_COMMENT_PROFILE_DIR` で上書き可）。起動 / 破棄は
+  `composition/chromiumCommentPageBrowser.ts` が管理し、`bin/x/reserve.ts`
+  はプロファイルを開かない。
+- ブラウザは **headed** で表示 `:11`
+  （`makamujo-login-xvfb.service` / noVNC）に起動する。表示 `:10`（配信）は
+  OBS とゲームのためのものなので共有しない。コメントのタブは開いたまま、
+  人間は同じブラウザの**新しいタブ**で再ログインする。
+- ブラウザは CDP エンドポイントを `var/niconama-comment-browser.json`
+  （`127.0.0.1` のみ、mode 0600）に公開する。内容は `serverPid` /
+  `profileDir` / `port` / `browserWSPath`。`bin/x/reserve.ts` は
+  同一プロファイル・生存 PID・プロファイルの `DevToolsActivePort` の一致を
+  確認してから `connectOverCDP` する。別プロファイルや stale なファイルへは
+  接続しない。
+- `bin/x/reserve.ts` は接続したブラウザに自分のページを 1 枚開き、終了時は
+  **そのページだけ**を閉じる。ブラウザ / コンテキストは閉じず、例外時も
+  殺さない。コメントのタブは開いたままなので取得は止まらない。
+  noVNC は reserve の実行中だけ起動し、終了時に止める。
+- 常駐ブラウザが動いていないとき（機能有効化前 / dev シェル）は、従来どおり
+  reserve が自分で永続プロファイルを開いて単体で動く。この場合だけ終了時に
+  コンテキストを閉じる。
+- handover marker（`.makamujo-profile-handover`）によるプロファイルの
+  明け渡しは**廃止**した。所有権を常駐ブラウザへ固定し、reserve は CDP で
+  相乗りするため、プロファイルを開き直す必要がない。
 - `launchPersistentContext` は ProcessSingleton / SingletonLock で失敗しても
   一時プロファイルへフォールバック**しない**（signed-out の別プロファイルに
   黙って切り替わると再ログインが必要になるため）。ロックファイルを消すのは
   所有 PID が生存していない stale lock のときだけ。
-- サインアウト検知は cookie（`hasNiconicoSession`）と埋め込みの
-  `user.isLoggedIn` の併用。signed-out 検知時は noVNC（表示 :11）で再ログイン
-  するよう警告し、signed-in 検知時に INFO ログを出す。ブラウザは開いたまま
-  なので、同じプロファイルで再ログインすれば次の周期から signed-in に戻る。
+- サインアウト検知は cookie（`hasNiconicoSession`）を優先し、cookie が
+  読めないときだけ埋め込みの `user.isLoggedIn` を使う
+  （`resolveNiconicoLoginState`）。新しいタブでのログインは cookie に即反映
+  され、開いたままのコメントタブが持つ古い埋め込み値に引きずられない。
+- signed-out を検知したら noVNC（`:11`）を用意し、新しいタブでの再ログインを
+  促す。`index.ts` は 1 分間隔で noVNC の起動を試す（reserve が終了時に
+  止めても、まだ signed-out なら戻る）。signed-in に戻ると INFO ログを出す。
 - 統計用ブラウザとは別実体にする。ログイン状態にすると広告の出方が変わり、
   freeze watchdog が測る映像の動きに影響しうるため。
 - `stop()` は読み取り中でも安全に呼べる。ブラウザを先に破棄して wedged な
@@ -248,10 +268,14 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 デプロイ後に実放送で以下を確認し、結果をこの節に追記する。問題が出た場合は
 「切り戻し」で PUT / 経路へ戻す。
 
-- [ ] reserve と同時に起動してもプロファイル競合しない（reserve が待つ /
-      コメント側が明け渡す）。reserve 終了後にコメント取得が自動で再開する。
-- [ ] noVNC（`:11`）で再ログインしたあと、signed-out 警告が signed-in に戻り、
-      コメント取得が再開する。
+- [ ] reserve を実行してもコメント取得が止まらない（CDP で相乗りし、自分の
+      ページだけを閉じる）。reserve 終了後も常駐ブラウザとコメントタブが残る。
+- [ ] reserve が `var/niconama-comment-browser.json` の CDP エンドポイントを
+      検証して接続する。別プロファイル / stale ファイルへは接続せず、外部から
+      エンドポイントへ到達できない（`127.0.0.1` のみ）。
+- [ ] 常駐ブラウザが無い状態（機能有効化前 / dev）でも reserve が単体で動く。
+- [ ] noVNC（`:11`）の同じブラウザで新しいタブを開いて再ログインすると、
+      コメントタブはそのままで signed-out 警告が signed-in に戻り、取得が再開する。
 - [ ] 実ページでクルーズ開始 / 配信終了1分前 / ニコニコ広告 / ギフトの本文が
       想定どおりシステム発話になる（表記ゆれ含む）。
 - [ ] 匿名ギフトで贈り主名を出さない。`a:` ハッシュの `userId` を保存しない。

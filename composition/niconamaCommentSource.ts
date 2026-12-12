@@ -60,6 +60,11 @@ export type NiconamaCommentSourceOptions = {
   onComments: (comments: AgentComment[], program: WatchPageProgram) => void;
   /** 番組情報の変化。オフラインは `isLive=false` の番組。読めないときは呼ばない。 */
   onProgram?: (program: WatchPageProgram | undefined) => void;
+  /**
+   * サインアウトを検知したとき（毎周期）。呼び出し側は noVNC（表示 :11）を
+   * 用意して、常駐ブラウザの新しいタブで再ログインできるようにする。
+   */
+  onSignedOut?: () => void | Promise<void>;
   /** テスト用。 */
   now?: () => number;
 };
@@ -207,25 +212,10 @@ export const startNiconamaCommentSource = (
     return created;
   };
 
-  /**
-   * `bin/x/reserve.ts` asks for the shared profile before it opens Chromium.
-   * Yield immediately instead of making the reservation wait for a read.
-   */
   const takeBrowser = (): CommentPageBrowser | undefined => {
     const value = browser;
     browser = undefined;
     return value;
-  };
-  const yieldProfileWhenRequested = async (): Promise<boolean> => {
-    if (browser?.profileHandoverRequested?.() !== true) {
-      return false;
-    }
-    const current = takeBrowser();
-    log.log(
-      "[INFO] releasing the niconama comment profile to another browser (reserve)",
-    );
-    await current?.discard();
-    return true;
   };
 
   const reportProgram = (program: WatchPageProgram | undefined): void => {
@@ -262,9 +252,6 @@ export const startNiconamaCommentSource = (
     }
     reading = true;
     const run = (async () => {
-      if (await yieldProfileWhenRequested()) {
-        return;
-      }
       const current = await ensureAliveBrowser();
       const result = await current.read();
       if (stopped) {
@@ -277,8 +264,15 @@ export const startNiconamaCommentSource = (
           log.log("[INFO] niconama comment source is signed in");
         } else {
           log.warn(
-            "[WARN] niconama comment source is signed out; run bin/x/reserve.ts (it will take over the shared profile) and sign in on noVNC (display :11). The comment source yields the profile automatically while reserve is running.",
+            "[WARN] niconama comment source is signed out; open a new tab in the browser on noVNC (display :11) and sign in. The comment tab stays open and resumes on its own.",
           );
+        }
+      }
+      if (result.isLoggedIn === false) {
+        try {
+          await options.onSignedOut?.();
+        } catch (error) {
+          reportFailure(error);
         }
       }
 

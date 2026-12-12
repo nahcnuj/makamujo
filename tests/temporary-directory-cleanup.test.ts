@@ -66,7 +66,7 @@ describe("temporary directory ownership", () => {
     expect(chromium).toContain("Do not fall back to a throwaway profile");
     // Stale locks are removed, but a live owner's lock is left alone.
     expect(chromium).toContain("cleanupChromiumLockFiles(userDataDir)");
-    expect(chromium).toContain("isChromiumProfileInUse(userDataDir)");
+    expect(chromium).toContain("isChromiumProfileInUse(safeDir)");
   });
 
   test("the stealth plugin writes into the profile we already own", () => {

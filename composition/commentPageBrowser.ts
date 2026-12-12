@@ -2,6 +2,9 @@
  * 放送者としてログインした状態の配信ページから、コメントと番組情報を読む
  * ブラウザ実体の契約。
  *
+ * この実体が永続プロファイルとプロセスの所有者になる。`bin/x/reserve.ts` は
+ * プロファイルを開き直さず、実装が公開する CDP エンドポイントへ接続する。
+ *
  * 統計用ブラウザ（`composition/watchPageBrowser.ts`）とは別実体にする。
  * 統計はサインアウトの使い捨てブラウザで映像の動きを測っており、ログイン
  * 状態にすると広告の出方が変わって freeze watchdog の観測に影響しうる。
@@ -46,11 +49,6 @@ export type CommentPageBrowser = {
   isAlive: () => boolean;
   /** ブラウザ実体を捨てる。捨てたあとは再利用してはならない。 */
   discard: () => Promise<void>;
-  /**
-   * 別プロセス（`bin/x/reserve.ts` など）が同じ永続プロファイルを待っている
-   * ときに true。呼び出し側はブラウザを捨ててプロファイルを明け渡す。
-   */
-  profileHandoverRequested?: () => boolean;
 };
 
 /** コメントは数秒程度の遅延で拾う。ページは WebSocket で追記される。 */

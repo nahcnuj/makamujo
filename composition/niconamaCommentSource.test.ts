@@ -781,35 +781,28 @@ describe("startNiconamaCommentSource", () => {
     expect(comments[0]?.map((entry) => entry.data.comment)).toEqual(["新着"]);
   });
 
-  it("releases the shared profile when reserve asks for it", async () => {
-    let handover = false;
-    const stub = createStubBrowser([reading()]);
-    const base = await stub.create();
-    stub.calls.created = 0;
-    const source = startNiconamaCommentSource({
-      env: {},
-      enabled: true,
-      log: silentLog,
-      createBrowser: async () => {
-        stub.calls.created += 1;
-        return { ...base, profileHandoverRequested: () => handover };
+  it("asks the caller to prepare the sign-in display while signed out", async () => {
+    const stub = createStubBrowser([
+      reading({ isLoggedIn: false }),
+      reading({ isLoggedIn: false }),
+    ]);
+    let signedOutCalls = 0;
+    const source = startSource(stub, {
+      onSignedOut: () => {
+        signedOutCalls += 1;
       },
-      onComments: () => {},
-      readIntervalMs: 3_600_000,
     });
     await source.ready;
-    expect(stub.calls.opened).toBe(1);
-
-    handover = true;
+    expect(signedOutCalls).toBe(1);
     await source.readOnce();
-    expect(stub.calls.discarded).toBe(1);
-    // Does not try to take the profile back during the handover.
+    expect(signedOutCalls).toBe(2);
+
+    // Re-login happens in a new tab of the same browser, so the comment page
+    // must stay open instead of being torn down and recreated.
+    expect(stub.calls.discarded).toBe(0);
     expect(stub.calls.created).toBe(1);
-
-    handover = false;
-    await source.readOnce();
     await source.stop();
-    expect(stub.calls.created).toBe(2);
+    expect(stub.calls.discarded).toBe(1);
   });
 
   it("logs an unknown comment type instead of silently treating it as system", async () => {

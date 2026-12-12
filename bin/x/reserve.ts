@@ -1,8 +1,15 @@
 #!/usr/bin/env bun
 
 import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { type BrowserContext, chromium, type Page } from "playwright";
 import { launchPersistentContext } from "../../lib/Browser/chromium";
+import {
+  COMMENT_BROWSER_CDP_HOST,
+  defaultCommentBrowserCdpEndpointPath,
+  resolveCommentBrowserCdpEndpoint,
+} from "../../lib/Browser/commentBrowserEndpoint";
 import {
   hasNiconicoSession,
   NOVNC_URL,
@@ -70,10 +77,16 @@ const stopNoVnc = async (): Promise<void> => {
 };
 
 // `exit` alone does not fire on SIGINT/SIGTERM, so an interrupted run would
-// otherwise leave the unauthenticated sign-in display reachable.
+// otherwise leave the unauthenticated sign-in display reachable. It also has to
+// close the page this run opened: an attached run must not leave tabs behind in
+// the resident browser.
+let releaseReservationPage = async (): Promise<void> => {};
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
-    void stopNoVnc().finally(() => process.exit(0));
+    void releaseReservationPage()
+      .catch(() => undefined)
+      .finally(() => stopNoVnc())
+      .finally(() => process.exit(0));
   });
 }
 
@@ -93,14 +106,74 @@ const launchOptions = {
   args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
 };
 
-let ctx = await launchPersistentContext(userDataDir, {
-  headless,
-  ...launchOptions,
-});
+type ReservationSession = {
+  context: BrowserContext;
+  page: Page;
+  /**
+   * True when the page lives in the resident comment browser. That browser owns
+   * the profile and process, so this run closes only its own page.
+   */
+  attached: boolean;
+};
 
-let page = ctx.pages()[0] ?? (await ctx.newPage());
+const launchStandaloneSession = async (
+  visible: boolean,
+): Promise<ReservationSession> => {
+  const context = await launchPersistentContext(userDataDir, {
+    headless: !visible,
+    ...launchOptions,
+  });
+  const page = context.pages()[0] ?? (await context.newPage());
+  return { context, page, attached: false };
+};
 
-const readCookies = () => ctx.cookies("https://www.nicovideo.jp");
+/**
+ * Prefer the resident comment browser: it owns the profile, so opening the
+ * profile here would either be blocked or starve the comment tab. Attaching
+ * over CDP keeps comments flowing while the reservation runs, and this run
+ * closes only the page it opened.
+ *
+ * When the comment browser is not running (feature disabled or a dev shell),
+ * fall back to the standalone launch so `reserve.ts` still works on its own.
+ */
+const openReservationSession = async (): Promise<ReservationSession> => {
+  const endpoint = resolveCommentBrowserCdpEndpoint(
+    defaultCommentBrowserCdpEndpointPath(),
+    resolve(userDataDir),
+  );
+  if (endpoint !== undefined) {
+    try {
+      const browser = await chromium.connectOverCDP(
+        `http://${COMMENT_BROWSER_CDP_HOST}:${endpoint.port}`,
+      );
+      const context = browser.contexts()[0];
+      if (context !== undefined) {
+        const page = await context.newPage();
+        console.debug(
+          `Attached to the resident comment browser over CDP (${COMMENT_BROWSER_CDP_HOST}:${endpoint.port}); the comment tab stays open.`,
+        );
+        return { context, page, attached: true };
+      }
+    } catch (err) {
+      console.warn(
+        "[WARN] failed to attach to the resident comment browser; falling back to a standalone browser:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  console.debug("No resident comment browser; launching a standalone one.");
+  setLoginDisplay(!headless);
+  return await launchStandaloneSession(!headless);
+};
+
+const session = await openReservationSession();
+// Signal handlers exit before the `finally` below runs, so record how to let go
+// of the page this run owns as soon as the session exists.
+releaseReservationPage = session.attached
+  ? () => session.page.close()
+  : () => session.context.close();
+const readCookies = () => session.context.cookies("https://www.nicovideo.jp");
 
 // The garage live history needs a session, so an unauthenticated visit lands on
 // the Niconico sign-in form; visiting it is what puts a login form on the
@@ -128,19 +201,18 @@ let cont = true;
 
 try {
   if (!hasNiconicoSession(await readCookies())) {
-    if (headless) {
+    if (!session.attached && headless) {
       // A headless browser shows nobody a sign-in form, so sign in visibly.
       console.debug("Signed out; relaunching headful on the sign-in display.");
-      await ctx.close();
+      await session.context.close();
       setLoginDisplay(false);
-      ctx = await launchPersistentContext(userDataDir, {
-        headless: false,
-        ...launchOptions,
-      });
-      page = ctx.pages()[0] ?? (await ctx.newPage());
+      Object.assign(session, await launchStandaloneSession(true));
     }
 
-    await page.goto(SIGN_IN_PROMPT_URL);
+    // When attached, this opens a page next to the comment tab in the resident
+    // browser; the human signs in there and the comment tab starts working on
+    // its next read (the login state comes from cookies).
+    await session.page.goto(SIGN_IN_PROMPT_URL);
     console.debug(
       `Not signed in to Niconico. Sign in on ${NOVNC_URL} (display :11), up to 15 minutes...`,
     );
@@ -161,8 +233,10 @@ try {
   do {
     console.debug(`Getting the date of the latest live...`);
     const next = await (async () => {
-      await page.goto(LIVE_PROGRAMS_URL, { waitUntil: "domcontentloaded" });
-      const response = await page.request.get(BROADCAST_HISTORY_URL, {
+      await session.page.goto(LIVE_PROGRAMS_URL, {
+        waitUntil: "domcontentloaded",
+      });
+      const response = await session.page.request.get(BROADCAST_HISTORY_URL, {
         headers: { Accept: "application/json" },
       });
       if (!response.ok()) {
@@ -178,13 +252,13 @@ try {
     })();
     console.debug(next.toLocaleString("ja-JP"));
 
-    await page.goto("https://live.nicovideo.jp/create", {
+    await session.page.goto("https://live.nicovideo.jp/create", {
       waitUntil: "domcontentloaded",
     });
     console.debug(`Creating a reservation...`);
 
     try {
-      const btn = page.getByRole("button", { name: "閉じる" });
+      const btn = session.page.getByRole("button", { name: "閉じる" });
       await btn.waitFor({ state: "visible", timeout: 1_000 });
       await btn.click({ timeout: 100 });
     } catch {
@@ -192,14 +266,18 @@ try {
     }
 
     {
-      const detailButton = page.getByRole("button", { name: "詳細設定を開く" });
+      const detailButton = session.page.getByRole("button", {
+        name: "詳細設定を開く",
+      });
       await detailButton.click();
       await detailButton.waitFor({ state: "hidden" });
       console.debug(`Opened the detail configuration.`);
     }
 
     {
-      const titleInput = page.getByLabel("番組タイトル", { exact: true });
+      const titleInput = session.page.getByLabel("番組タイトル", {
+        exact: true,
+      });
       const _day = Math.ceil(
         (next.getTime() - firstDate.getTime()) / 1000 / 60 / 60 / 24,
       );
@@ -207,12 +285,14 @@ try {
       await titleInput.fill(title);
       console.debug(`Filled title: "${title}"`);
     }
-    await page.getByRole("button", { name: "予約放送を利用する" }).click();
+    await session.page
+      .getByRole("button", { name: "予約放送を利用する" })
+      .click();
     console.debug(`Reservating...`);
 
     {
       console.debug(`Selecting date...`);
-      const selects = page
+      const selects = session.page
         .getByText("放送開始日時")
         .locator("xpath=../..")
         .locator("select");
@@ -253,7 +333,7 @@ try {
     {
       console.debug(`Selecting duration...`);
 
-      const selects = page
+      const selects = session.page
         .getByText("放送時間")
         .locator("xpath=../..")
         .locator("select");
@@ -285,14 +365,14 @@ try {
     }
 
     {
-      const selected = await page
+      const selected = await session.page
         .getByLabel("強度", { exact: true })
         .selectOption({ label: "強" });
       console.debug(`Selected comment filtering strength: ${selected}`);
     }
 
     {
-      const submit = page.getByRole("button", { name: "予約する" });
+      const submit = session.page.getByRole("button", { name: "予約する" });
       if (headless) {
         await submit.click();
       } else {
@@ -308,5 +388,16 @@ try {
   } while (cont);
 } finally {
   await stopNoVnc();
-  await ctx.close();
+  if (session.attached) {
+    // Only this run's page goes away. The resident browser and the comment tab
+    // it keeps open survive, so comment acquisition resumes immediately.
+    await session.page.close().catch((err) => {
+      console.warn(
+        "[WARN] failed to close the reservation page:",
+        err instanceof Error ? err.message : String(err),
+      );
+    });
+  } else {
+    await session.context.close();
+  }
 }

@@ -181,7 +181,7 @@ test("the deploy playbook leaves the sign-in stack alone so CD cannot keep it ru
   }
 });
 
-test("reserve.ts owns the noVNC lifecycle and closes the browser on failure", () => {
+test("reserve.ts owns the noVNC lifecycle and never closes the resident browser", () => {
   const reserve = readFileSync("bin/x/reserve.ts", "utf-8");
 
   expect(reserve).toContain("setNoVncRunning(true, runSystemctl)");
@@ -197,9 +197,24 @@ test("reserve.ts owns the noVNC lifecycle and closes the browser on failure", ()
   expect(startIndex).toBeLessThan(loopIndex);
   expect(stopIndex).toBeGreaterThan(loopIndex);
   expect(finallyIndex).toBeGreaterThan(loopIndex);
-  expect(reserve).toContain(
-    "} finally {\n  await stopNoVnc();\n  await ctx.close();",
-  );
+  // Attached mode closes only its own page; the standalone fallback closes the
+  // context it opened itself. The browser connection is never closed.
+  expect(reserve).toContain("await session.page.close()");
+  expect(reserve).toContain("await session.context.close()");
+  expect(reserve).not.toContain(".browser().close()");
+  expect(reserve).not.toContain("browser.close()");
+});
+
+test("reserve.ts attaches to the resident comment browser over its local CDP endpoint", () => {
+  const reserve = readFileSync("bin/x/reserve.ts", "utf-8");
+
+  expect(reserve).toContain("resolveCommentBrowserCdpEndpoint(");
+  expect(reserve).toContain("chromium.connectOverCDP(");
+  expect(reserve).toContain("await context.newPage()");
+  expect(reserve).toContain("attached: true");
+  // The comment source owns the browser; without it, reserve still works alone.
+  expect(reserve).toContain("attached: false");
+  expect(reserve).toContain("launchStandaloneSession");
 });
 
 test("reserve.ts points Chromium at the sign-in display and starts it before launch", () => {
@@ -231,18 +246,22 @@ test("reserve.ts opens the sign-in page, otherwise nobody can sign in", () => {
   expect(gotoIndex).toBeLessThan(waitIndex);
 });
 
-test("reserve.ts falls back to a visible browser when -y cannot show a sign-in form", () => {
+test("reserve.ts falls back to a visible standalone browser when -y cannot show a sign-in form", () => {
   const reserve = readFileSync("bin/x/reserve.ts", "utf-8");
 
   const signInBranch = reserve.slice(
     reserve.indexOf("if (!hasNiconicoSession(await readCookies()))"),
     reserve.indexOf("} do {"),
   );
-  expect(signInBranch).toContain("if (headless) {");
+  // Attached mode is already headed on :11; only a standalone headless run
+  // needs to relaunch visibly.
+  expect(signInBranch).toContain("if (!session.attached && headless) {");
   expect(signInBranch).toContain("setLoginDisplay(false)");
-  expect(signInBranch).toContain("headless: false");
-  // The relaunched context has to be the one the later steps use.
-  expect(signInBranch).toContain("page = ctx.pages()[0]");
+  expect(signInBranch).toContain("launchStandaloneSession(true)");
+  // The relaunched session has to be the one the later steps use.
+  expect(signInBranch).toContain(
+    "Object.assign(session, await launchStandaloneSession(true));",
+  );
 });
 
 test("reserve.ts stops the sign-in display on SIGINT/SIGTERM, not just on exit", () => {
@@ -253,7 +272,11 @@ test("reserve.ts stops the sign-in display on SIGINT/SIGTERM, not just on exit",
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     expect(reserve).toContain(`"${signal}"`);
   }
-  expect(reserve).toContain("void stopNoVnc().finally(() => process.exit(0));");
+  // The signal path also has to let go of this run's page before exiting, and
+  // still stop the sign-in display.
+  expect(reserve).toContain("void releaseReservationPage()");
+  expect(reserve).toContain(".finally(() => stopNoVnc())");
+  expect(reserve).toContain("process.exit(0)");
 });
 
 test("reserve.ts waits for a human sign-in before touching Niconico", () => {

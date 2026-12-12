@@ -1,9 +1,11 @@
 /**
  * `composition/commentPageBrowser.ts` の Playwright（Chromium）実装。
  *
- * `bin/x/reserve.ts` と同じ永続プロファイル（`--user-data-dir`）を使い、
- * 放送者としてログインした状態の配信ページを開いたままにする。サインイン
- * 切れのときは既存の noVNC（表示 :11）で人間が再ログインする。
+ * 常駐ブラウザが `bin/x/reserve.ts` と同じ永続プロファイル（`--user-data-dir`）
+ * の所有者になる。放送者としてログインした状態の配信ページを開いたままにし、
+ * サインイン切れのときは noVNC（表示 :11）の同じブラウザで新しいタブを開いて
+ * 人間が再ログインする（コメントのタブは開いたまま）。`reserve.ts` はここが
+ * `var/` に公開する CDP エンドポイントへ接続するだけで、プロファイルは開かない。
  *
  * コメント一覧は React が描画しており、生 HTML には本文が無い。行の祖先
  * fiber が持つ `resource`（`text` / `no` / `name` / `userId` / `type` などの
@@ -16,12 +18,24 @@ import {
   chromiumProfileOwnerPid,
   confirmedChromiumProfileOwnerPid,
   EvaluateTimeoutError,
-  isChromiumProfileHandoverRequested,
   isChromiumProfilePathAllowed,
   launchPersistentContext,
+  readDevToolsActivePort,
   withTimeout,
 } from "../lib/Browser/chromium";
-import { hasNiconicoSession } from "../lib/Browser/niconicoSession";
+import {
+  COMMENT_BROWSER_CDP_HOST,
+  defaultCommentBrowserCdpEndpointPath,
+  removeCommentBrowserCdpEndpoint,
+  writeCommentBrowserCdpEndpoint,
+} from "../lib/Browser/commentBrowserEndpoint";
+import {
+  hasNiconicoSession,
+  LOGIN_DISPLAY,
+  resolveNiconicoLoginState,
+  runSystemctl,
+  setLoginDisplayRunning,
+} from "../lib/Browser/niconicoSession";
 import {
   parseWatchPageProgram,
   type WatchPageProgram,
@@ -39,8 +53,26 @@ const COMMENT_LIST_READY_TIMEOUT_MS = 10_000;
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-/** 放送者セッションの永続プロファイル。`bin/x/reserve.ts` と共有する。 */
+/** 放送者セッションの永続プロファイル。常駐ブラウザが所有者になる。 */
 export const DEFAULT_NICONAMA_COMMENT_PROFILE_DIR = "./playwright/.auth/";
+
+export type ChromiumCommentPageBrowserOptions = {
+  /** CDP エンドポイントの公開先。省略時は `var/niconama-comment-browser.json`。 */
+  endpointPath?: string;
+  /** 表示 :11 を用意する（テスト差し替え用）。 */
+  ensureLoginDisplay?: () => Promise<void>;
+};
+
+const currentEnvironment = (): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  );
+
+const ensureLoginDisplay = async (): Promise<void> => {
+  await setLoginDisplayRunning(true, runSystemctl);
+};
 
 type RawPageSnapshot = {
   embeddedDataProps: string | null;
@@ -259,195 +291,228 @@ const isWatchPageUrl = (url: string): boolean => {
   }
 };
 
-export const createChromiumCommentPageBrowser =
-  async (): Promise<CommentPageBrowser> => {
-    const profileDir = resolve(
-      process.cwd(),
-      process.env.NICONAMA_COMMENT_PROFILE_DIR?.trim() ||
-        DEFAULT_NICONAMA_COMMENT_PROFILE_DIR,
+export const createChromiumCommentPageBrowser = async (
+  options: ChromiumCommentPageBrowserOptions = {},
+): Promise<CommentPageBrowser> => {
+  const profileDir = resolve(
+    process.cwd(),
+    process.env.NICONAMA_COMMENT_PROFILE_DIR?.trim() ||
+      DEFAULT_NICONAMA_COMMENT_PROFILE_DIR,
+  );
+  if (!isChromiumProfilePathAllowed(profileDir)) {
+    throw new Error(
+      `NICONAMA_COMMENT_PROFILE_DIR must resolve under cwd, tmpdir, or home: ${profileDir}`,
     );
-    if (!isChromiumProfilePathAllowed(profileDir)) {
-      throw new Error(
-        `NICONAMA_COMMENT_PROFILE_DIR must resolve under cwd, tmpdir, or home: ${profileDir}`,
-      );
-    }
+  }
+  const endpointPath =
+    options.endpointPath ?? defaultCommentBrowserCdpEndpointPath();
 
-    console.log(
-      `[INFO] launching chromium for niconama comments (profile=${profileDir})...`,
+  console.log(
+    `[INFO] launching the resident chromium for niconama comments (profile=${profileDir}, display=${LOGIN_DISPLAY})...`,
+  );
+  // The browser owns the profile, so a stale endpoint from a previous process
+  // must not outlive this launch.
+  removeCommentBrowserCdpEndpoint(endpointPath);
+  await (options.ensureLoginDisplay ?? ensureLoginDisplay)();
+  const context = await launchPersistentContext(profileDir, {
+    headless: false,
+    // 表示 :11 は noVNC で人間が見るサインイン用。DISPLAY=:10（配信）は
+    // OBS とゲームのためのものなので共有しない。
+    env: { ...currentEnvironment(), DISPLAY: LOGIN_DISPLAY },
+    locale: "ja-JP",
+    userAgent: USER_AGENT,
+    viewport: { width: 1600, height: 900 },
+    args: [
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      // コメントはページの WebSocket 更新で増える。バックグラウンドの
+      // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+      // Playwright connects over its own pipe, but the CDP endpoint published
+      // for reserve.ts needs a loopback TCP listener as well.
+      "--remote-debugging-address=127.0.0.1",
+      "--remote-debugging-port=0",
+      "--remote-allow-origins=*",
+    ],
+  });
+  const activePort = readDevToolsActivePort(profileDir);
+  if (activePort === undefined) {
+    await context.close().catch(() => undefined);
+    throw new Error(
+      `the comment browser did not publish its CDP endpoint (profile=${profileDir})`,
     );
-    // `wait`: never block the read loop while `bin/x/reserve.ts` owns the
-    // profile; the caller retries on its next poll.
-    const context = await launchPersistentContext(
-      profileDir,
-      {
-        headless: true,
-        locale: "ja-JP",
-        userAgent: USER_AGENT,
-        viewport: { width: 1600, height: 900 },
-        args: [
-          "--no-sandbox",
-          "--disable-dev-shm-usage",
-          // コメントはページの WebSocket 更新で増える。バックグラウンドの
-          // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
-          "--disable-background-timer-throttling",
-          "--disable-backgrounding-occluded-windows",
-          "--disable-renderer-backgrounding",
-        ],
-      },
-      "wait",
-    );
-    const page = context.pages()[0] ?? (await context.newPage());
-    console.log("[INFO] chromium launched for niconama comments");
+  }
+  writeCommentBrowserCdpEndpoint(endpointPath, {
+    version: 1,
+    serverPid: process.pid,
+    profileDir,
+    host: COMMENT_BROWSER_CDP_HOST,
+    port: activePort.port,
+    browserWSPath: activePort.browserWSPath,
+  });
+  const page = context.pages()[0] ?? (await context.newPage());
+  console.log(
+    `[INFO] resident chromium launched for niconama comments (cdp=${COMMENT_BROWSER_CDP_HOST}:${activePort.port})`,
+  );
 
-    let discarded = false;
-    let discardPromise: Promise<void> | undefined;
-    let warnedDomFallback = false;
-    let warnedCountDivergence = false;
+  let discarded = false;
+  let discardPromise: Promise<void> | undefined;
+  let warnedDomFallback = false;
+  let warnedCountDivergence = false;
 
-    /**
-     * Close the context within a bound, then make sure the Chromium process is
-     * gone. A wedged `page.evaluate` can keep `context.close()` unavailable; the
-     * profile must still be released so reserve/relaunch can proceed.
-     */
-    const discard = (): Promise<void> => {
-      discardPromise ??= (async () => {
-        discarded = true;
-        try {
-          await withTimeout(
-            context.close(),
-            READ_TIMEOUT_MS,
-            "chromium context close",
-          );
-          return;
-        } catch {
-          /* fall through to killing the owner */
-        }
-        const pid = confirmedChromiumProfileOwnerPid(profileDir);
-        if (pid !== undefined && pid !== process.pid) {
-          try {
-            process.kill(pid, "SIGKILL");
-            console.warn(
-              `[WARN] killed the unresponsive chromium profile owner (pid=${pid})`,
-            );
-          } catch (error) {
-            console.warn(
-              "[WARN] failed to kill the unresponsive chromium profile owner:",
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        } else {
-          const rawPid = chromiumProfileOwnerPid(profileDir);
-          if (rawPid !== undefined && rawPid !== process.pid) {
-            console.warn(
-              `[WARN] refusing to SIGKILL pid=${rawPid}: could not confirm it is the Chromium profile owner for ${profileDir}`,
-            );
-          }
-        }
-      })();
-      return discardPromise;
-    };
-
-    return {
-      open: async (watchPageUrl) => {
-        if (discarded) {
-          throw new Error("the comment browser was discarded");
-        }
-        console.log(`[INFO] opening the niconama watch page: ${watchPageUrl}`);
-        const response = await page.goto(watchPageUrl, {
-          waitUntil: "domcontentloaded",
-          timeout: NAVIGATION_TIMEOUT_MS,
-        });
-        console.log(
-          `[INFO] niconama watch page opened (status=${response?.status() ?? "unknown"}, url=${page.url()})`,
+  /**
+   * Close the context within a bound, then make sure the Chromium process is
+   * gone. A wedged `page.evaluate` can keep `context.close()` unavailable; the
+   * profile must still be released so reserve/relaunch can proceed.
+   */
+  const discard = (): Promise<void> => {
+    discardPromise ??= (async () => {
+      discarded = true;
+      // Withdraw the endpoint first: reserve.ts must never connect to a
+      // browser that is being torn down.
+      removeCommentBrowserCdpEndpoint(endpointPath);
+      try {
+        await withTimeout(
+          context.close(),
+          READ_TIMEOUT_MS,
+          "chromium context close",
         );
-        // 埋め込み番組情報が出るまで待つ。さらにコメント行が描画されるまで
-        // 待って、起動直後の最初の読み取りが過去コメントを取り込めるようにする。
-        await page
-          .waitForFunction(
-            () =>
-              document.querySelector("#embedded-data") !== null ||
-              document.querySelector(".table-row[data-comment-type]") !== null,
-            undefined,
-            { timeout: COMMENT_LIST_READY_TIMEOUT_MS },
-          )
-          .catch(() => undefined);
-        await page
-          .waitForSelector(".table-row[data-comment-type]", {
-            timeout: COMMENT_LIST_READY_TIMEOUT_MS,
-          })
-          .catch(() => undefined);
-      },
-      read: async () => {
-        if (discarded) {
-          throw new Error("the comment browser was discarded");
-        }
-        let snapshot: RawPageSnapshot;
+        return;
+      } catch {
+        /* fall through to killing the owner */
+      }
+      const pid = confirmedChromiumProfileOwnerPid(profileDir);
+      if (pid !== undefined && pid !== process.pid) {
         try {
-          snapshot = await withTimeout(
-            page.evaluate(readPageSnapshot),
-            READ_TIMEOUT_MS,
-            "niconama comment read",
+          process.kill(pid, "SIGKILL");
+          console.warn(
+            `[WARN] killed the unresponsive chromium profile owner (pid=${pid})`,
           );
         } catch (error) {
-          if (error instanceof EvaluateTimeoutError) {
-            // A renderer that never answers also never lets `context.close()`
-            // finish gracefully; discard it so the next cycle recreates the
-            // browser instead of leaving a wedged evaluate behind.
-            await discard();
-          }
-          throw error;
-        }
-        if (snapshot.usedDomFallback && !warnedDomFallback) {
-          warnedDomFallback = true;
           console.warn(
-            "[WARN] reading niconama comments from the DOM fallback; commenter name and userId are unavailable until the page structure is fixed",
+            "[WARN] failed to kill the unresponsive chromium profile owner:",
+            error instanceof Error ? error.message : String(error),
           );
         }
-        if (
-          !warnedCountDivergence &&
-          snapshot.rowCount > snapshot.comments.length
-        ) {
-          warnedCountDivergence = true;
+      } else {
+        const rawPid = chromiumProfileOwnerPid(profileDir);
+        if (rawPid !== undefined && rawPid !== process.pid) {
           console.warn(
-            `[WARN] the niconama comment rows and the extracted comments diverge (rows=${snapshot.rowCount}, extracted=${snapshot.comments.length}); the page structure may have changed`,
+            `[WARN] refusing to SIGKILL pid=${rawPid}: could not confirm it is the Chromium profile owner for ${profileDir}`,
           );
         }
-        const embedded = parseEmbeddedData(snapshot.embeddedDataProps);
-        const program: WatchPageProgram | undefined =
-          parseWatchPageProgram(embedded);
-
-        const cookies = await context
-          .cookies("https://www.nicovideo.jp")
-          .catch(() => []);
-        const cookieLoggedIn = hasNiconicoSession(cookies);
-        const embeddedLoggedIn = isEmbeddedLoggedIn(embedded);
-        const isLoggedIn = embeddedLoggedIn ?? cookieLoggedIn;
-
-        const reading: WatchPageCommentReading = {
-          readable:
-            isWatchPageUrl(snapshot.pageUrl) ||
-            snapshot.hasCommentTable ||
-            snapshot.embeddedDataProps !== null,
-          program,
-          comments: snapshot.comments,
-          hasCommentTable: snapshot.hasCommentTable,
-          hasCommentData: snapshot.hasCommentData,
-          usedDomFallback: snapshot.usedDomFallback,
-          isLoggedIn,
-          pageUrl: snapshot.pageUrl,
-          pageTitle: snapshot.pageTitle,
-        };
-        return reading;
-      },
-      isAlive: () => {
-        if (discarded || page.isClosed()) {
-          return false;
-        }
-        const connected = context.browser();
-        return connected === null || connected.isConnected();
-      },
-      discard,
-      profileHandoverRequested: () =>
-        isChromiumProfileHandoverRequested(profileDir),
-    };
+      }
+    })();
+    return discardPromise;
   };
+
+  return {
+    open: async (watchPageUrl) => {
+      if (discarded) {
+        throw new Error("the comment browser was discarded");
+      }
+      console.log(`[INFO] opening the niconama watch page: ${watchPageUrl}`);
+      const response = await page.goto(watchPageUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: NAVIGATION_TIMEOUT_MS,
+      });
+      console.log(
+        `[INFO] niconama watch page opened (status=${response?.status() ?? "unknown"}, url=${page.url()})`,
+      );
+      // 埋め込み番組情報が出るまで待つ。さらにコメント行が描画されるまで
+      // 待って、起動直後の最初の読み取りが過去コメントを取り込めるようにする。
+      await page
+        .waitForFunction(
+          () =>
+            document.querySelector("#embedded-data") !== null ||
+            document.querySelector(".table-row[data-comment-type]") !== null,
+          undefined,
+          { timeout: COMMENT_LIST_READY_TIMEOUT_MS },
+        )
+        .catch(() => undefined);
+      await page
+        .waitForSelector(".table-row[data-comment-type]", {
+          timeout: COMMENT_LIST_READY_TIMEOUT_MS,
+        })
+        .catch(() => undefined);
+    },
+    read: async () => {
+      if (discarded) {
+        throw new Error("the comment browser was discarded");
+      }
+      let snapshot: RawPageSnapshot;
+      try {
+        snapshot = await withTimeout(
+          page.evaluate(readPageSnapshot),
+          READ_TIMEOUT_MS,
+          "niconama comment read",
+        );
+      } catch (error) {
+        if (error instanceof EvaluateTimeoutError) {
+          // A renderer that never answers also never lets `context.close()`
+          // finish gracefully; discard it so the next cycle recreates the
+          // browser instead of leaving a wedged evaluate behind.
+          await discard();
+        }
+        throw error;
+      }
+      if (snapshot.usedDomFallback && !warnedDomFallback) {
+        warnedDomFallback = true;
+        console.warn(
+          "[WARN] reading niconama comments from the DOM fallback; commenter name and userId are unavailable until the page structure is fixed",
+        );
+      }
+      if (
+        !warnedCountDivergence &&
+        snapshot.rowCount > snapshot.comments.length
+      ) {
+        warnedCountDivergence = true;
+        console.warn(
+          `[WARN] the niconama comment rows and the extracted comments diverge (rows=${snapshot.rowCount}, extracted=${snapshot.comments.length}); the page structure may have changed`,
+        );
+      }
+      const embedded = parseEmbeddedData(snapshot.embeddedDataProps);
+      const program: WatchPageProgram | undefined =
+        parseWatchPageProgram(embedded);
+
+      const cookies = await context
+        .cookies("https://www.nicovideo.jp")
+        .catch(() => undefined);
+      // Cookies are authoritative: a sign-in on a new tab (the comment tab
+      // keeps its stale embedded value) must be picked up on the next read.
+      const cookieLoggedIn =
+        cookies === undefined ? undefined : hasNiconicoSession(cookies);
+      const embeddedLoggedIn = isEmbeddedLoggedIn(embedded);
+      const isLoggedIn = resolveNiconicoLoginState(
+        cookieLoggedIn,
+        embeddedLoggedIn,
+      );
+
+      const reading: WatchPageCommentReading = {
+        readable:
+          isWatchPageUrl(snapshot.pageUrl) ||
+          snapshot.hasCommentTable ||
+          snapshot.embeddedDataProps !== null,
+        program,
+        comments: snapshot.comments,
+        hasCommentTable: snapshot.hasCommentTable,
+        hasCommentData: snapshot.hasCommentData,
+        usedDomFallback: snapshot.usedDomFallback,
+        isLoggedIn,
+        pageUrl: snapshot.pageUrl,
+        pageTitle: snapshot.pageTitle,
+      };
+      return reading;
+    },
+    isAlive: () => {
+      if (discarded || page.isClosed()) {
+        return false;
+      }
+      const connected = context.browser();
+      return connected === null || connected.isConnected();
+    },
+    discard,
+  };
+};
