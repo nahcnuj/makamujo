@@ -96,7 +96,7 @@
       <p class="lead">ソースコードから生成した、配信システム「馬可無序（まかむじょ）」の現状の設計ドキュメントです。</p>
       <p class="meta">
         <span class="pill">自動生成</span>
-        生成日: <code>2026-12-10</code>
+        生成日: <code>2026-12-12</code>
         / 対象: <code>@nahcnuj/makamujo</code> <code>0.1.0</code>
         / 生成元: <code>scripts/generate-architecture-doc.ts</code>
       </p>
@@ -120,7 +120,7 @@
       </ul>
       <p class="note">
         このページの図は Mermaid で記述しています。描画用ライブラリは devDependency の
-        <code>mermaid@11.4.1</code> からバージョンと SRI（integrity）を
+        <code>mermaid@12.4.1</code> からバージョンと SRI（integrity）を
         生成時に算出し、jsDelivr CDN からバージョン固定 + integrity 付きで読み込むことで
         サプライチェーンリスクを低減しています。バージョン更新は Dependabot が行います。
       </p>
@@ -344,9 +344,13 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
       <ul><li><code>agentWiring.ts</code></li>
 <li><code>broadcast.ts</code></li>
 <li><code>broadcastFreezeWatchdog.ts</code></li>
+<li><code>chromiumCommentPageBrowser.ts</code></li>
 <li><code>chromiumWatchPageBrowser.ts</code></li>
+<li><code>commentPageBrowser.ts</code></li>
 <li><code>consoleOuterWebSocket.ts</code></li>
 <li><code>idleSpeechTimer.ts</code></li>
+<li><code>niconamaCommentSource.ts</code></li>
+<li><code>signInViewer.ts</code></li>
 <li><code>watchPageBrowser.ts</code></li>
 <li><code>watchPageStatisticsSource.ts</code></li></ul>
       <h3>routes/api/</h3>
@@ -391,16 +395,21 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
         <code>docs/</code> を GitHub Pages へデプロイします。つまり、main のソースコードが変わるたびに
         この設計ページも自動で更新されます。
       </p>
+      <p class="note">
+        <code>GITHUB_TOKEN</code> によるマージでは GitHub Actions の push イベントが発生しないため、
+        その場合でも更新されるように <code>pages.yml</code> は <code>workflow_dispatch</code> でも
+        起動できます。マージ後の <code>cd.yml</code> が <code>pages.yml</code> を明示的に dispatch します。
+      </p>
       <p>
         描画用 Mermaid のバージョンと SRI は、devDependency の <code>mermaid</code>（現在
-        <code>11.4.1</code>）から生成時に算出します。Dependabot が
+        <code>12.4.1</code>）から生成時に算出します。Dependabot が
         <code>package.json</code> / <code>bun.lock</code> を更新すると、次回のデプロイで
         このページの参照バージョンと integrity も自動的に追従します。
       </p>
     </section>
   </main>
   <footer class="wrap">
-    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on 2026-12-10.</p>
+    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on 2026-12-12.</p>
   </footer>
 
   <!--
@@ -409,13 +418,22 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
     The version and hash are derived from the installed mermaid devDependency,
     which Dependabot updates automatically. Do not edit them by hand.
   -->
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"
-    integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I"
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js"
+    integrity="sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO"
     crossorigin="anonymous"></script>
   <script>
     // Render only after the pinned library is available.
     if (window.mermaid) {
-      mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "default" });
+      // Mermaid 12 changed the default layout to ELK and the default look to
+      // "neo". Pin the pre-12 defaults so upgrading Mermaid does not silently
+      // relayout or recolour the published diagrams.
+      mermaid.initialize({
+        startOnLoad: true,
+        securityLevel: "strict",
+        theme: "default",
+        layout: "dagre",
+        look: "classic",
+      });
     } else {
       document.querySelectorAll("pre.mermaid").forEach((el) => {
         var msg = document.createElement("p");

@@ -3,6 +3,10 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: ["main"]
+  # GITHUB_TOKEN によるマージは push イベントを発生させないため、auto-merge 後の
+  # デプロイ（cd.yml）から明示的に dispatch する。workflow_dispatch は
+  # GITHUB_TOKEN / App token でも発火する。
+  workflow_dispatch:
 
 permissions:
   contents: read
