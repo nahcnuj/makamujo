@@ -462,7 +462,8 @@ ${moduleRowsHtml}
       <p class="note">
         <code>GITHUB_TOKEN</code> によるマージでは GitHub Actions の push イベントが発生しないため、
         その場合でも更新されるように <code>pages.yml</code> は <code>workflow_dispatch</code> でも
-        起動できます。マージ後の <code>cd.yml</code> が <code>pages.yml</code> を明示的に dispatch します。
+        起動できます。マージ後の <code>auto-merge.yml</code> が <code>pages.yml</code> を明示的に
+        dispatch します（<code>cd.yml</code> は makamujo 本体のデプロイ専用です）。
       </p>
       <p>
         描画用 Mermaid のバージョンと SRI は、devDependency の <code>mermaid</code>（現在

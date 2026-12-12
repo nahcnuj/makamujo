@@ -18,21 +18,6 @@ permissions:
   actions: write
 
 jobs:
-  dispatch-pages:
-    # GITHUB_TOKEN のマージでは push イベントが発生せず pages.yml が起動しない。
-    # auto-merge はマージ後に cd.yml を dispatch するので、その経路でも Pages を
-    # 更新できるよう明示的に起動する。push 起動時は pages.yml 自身が動くため不要。
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Dispatch GitHub Pages deployment
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          REF_NAME: ${{ github.ref_name }}
-        run: gh workflow run pages.yml --repo "$GH_REPO" --ref "$REF_NAME"
-
   wait-for-ci:
     runs-on: ubuntu-latest
     timeout-minutes: 50
