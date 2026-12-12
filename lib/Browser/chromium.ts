@@ -203,31 +203,59 @@ export class ProfileBusyError extends Error {
   }
 }
 
+/**
+ * Roots under which a Chromium profile may live. These come from the process
+ * environment (`cwd`), the OS (`tmpdir`/`homedir`) and never from user input,
+ * so they can anchor the containment checks below.
+ */
+const allowedChromiumProfileRoots = (): { root: string; prefix: string }[] =>
+  [resolve(process.cwd()), resolve(tmpdir()), resolve(homedir())].map(
+    (root) => ({ root, prefix: `${root}${sep}` }),
+  );
+
 const singletonLockPath = (userDataDir: string): string =>
   join(userDataDir, "SingletonLock");
 
 const handoverMarkerPath = (userDataDir: string): string =>
   join(userDataDir, CHROMIUM_PROFILE_HANDOVER_MARKER);
 
+/**
+ * Read the PID Chromium wrote into `SingletonLock`.
+ *
+ * The containment check and the filesystem reads live in the same function:
+ * CodeQL's `js/path-injection` barrier guard is function-local, so returning a
+ * validated path to another function would re-expose it at the sink. The
+ * positive `startsWith` check on the exact path handed to `fs` is the
+ * recognized barrier (the profile dir may come from
+ * `NICONAMA_COMMENT_PROFILE_DIR`).
+ */
 const readPidFromLock = (userDataDir: string): number | undefined => {
-  const lockPath = singletonLockPath(userDataDir);
-  let raw: string;
-  try {
-    raw = readlinkSync(lockPath);
-  } catch {
-    try {
-      raw = readFileSync(lockPath, "utf8");
-    } catch {
-      return undefined;
-    }
-  }
-  // Chromium writes `<hostname>-<pid>` into SingletonLock.
-  const match = /^(.*)-(\d+)$/.exec(raw.trim());
-  if (match === null || match[1] !== hostname()) {
+  if (!userDataDir || userDataDir.includes("\0")) {
     return undefined;
   }
-  const pid = Number.parseInt(match[2] ?? "", 10);
-  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  const lockPath = singletonLockPath(userDataDir);
+  for (const { prefix } of allowedChromiumProfileRoots()) {
+    if (lockPath.startsWith(prefix)) {
+      let raw: string;
+      try {
+        raw = readlinkSync(lockPath);
+      } catch {
+        try {
+          raw = readFileSync(lockPath, "utf8");
+        } catch {
+          return undefined;
+        }
+      }
+      // Chromium writes `<hostname>-<pid>` into SingletonLock.
+      const match = /^(.*)-(\d+)$/.exec(raw.trim());
+      if (match === null || match[1] !== hostname()) {
+        return undefined;
+      }
+      const pid = Number.parseInt(match[2] ?? "", 10);
+      return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    }
+  }
+  return undefined;
 };
 
 /** True when a live process may still answer for the given PID. */
@@ -257,37 +285,61 @@ export const isChromiumProfileInUse = (userDataDir: string): boolean =>
 
 /** Ask the current owner to release the profile for this process. */
 export const requestChromiumProfileHandover = (userDataDir: string): void => {
-  const dir = resolve(userDataDir);
-  if (!existsSync(dir)) {
+  if (!userDataDir || userDataDir.includes("\0")) {
     return;
   }
-  try {
-    writeFileSync(handoverMarkerPath(dir), String(process.pid), {
-      mode: 0o600,
-    });
-  } catch {
-    /* best effort: launch will surface a ProcessSingleton error instead */
+  const dir = resolve(userDataDir);
+  const marker = handoverMarkerPath(dir);
+  for (const { prefix } of allowedChromiumProfileRoots()) {
+    // Positive `startsWith` branches are the js/path-injection barrier; the
+    // filesystem calls must stay inside them (see `readPidFromLock`).
+    if (dir.startsWith(prefix) && marker.startsWith(prefix)) {
+      if (!existsSync(dir)) {
+        return;
+      }
+      try {
+        writeFileSync(marker, String(process.pid), { mode: 0o600 });
+      } catch {
+        /* best effort: launch will surface a ProcessSingleton error instead */
+      }
+      return;
+    }
   }
 };
 
 export const clearChromiumProfileHandover = (userDataDir: string): void => {
-  try {
-    rmSync(handoverMarkerPath(resolve(userDataDir)), { force: true });
-  } catch {
-    /* best effort */
+  if (!userDataDir || userDataDir.includes("\0")) {
+    return;
+  }
+  const marker = handoverMarkerPath(resolve(userDataDir));
+  for (const { prefix } of allowedChromiumProfileRoots()) {
+    if (marker.startsWith(prefix)) {
+      try {
+        rmSync(marker, { force: true });
+      } catch {
+        /* best effort */
+      }
+      return;
+    }
   }
 };
 
 const readHandoverMarkerPid = (userDataDir: string): number | undefined => {
-  try {
-    const pid = Number.parseInt(
-      readFileSync(handoverMarkerPath(resolve(userDataDir)), "utf8").trim(),
-      10,
-    );
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-  } catch {
+  if (!userDataDir || userDataDir.includes("\0")) {
     return undefined;
   }
+  const marker = handoverMarkerPath(resolve(userDataDir));
+  for (const { prefix } of allowedChromiumProfileRoots()) {
+    if (marker.startsWith(prefix)) {
+      try {
+        const pid = Number.parseInt(readFileSync(marker, "utf8").trim(), 10);
+        return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
 };
 
 /**
@@ -321,9 +373,10 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
     return;
   }
   const resolvedDir = resolve(userDataDir);
-  for (const root of [process.cwd(), tmpdir(), homedir()]) {
-    const resolvedRoot = resolve(root);
-    const rootPrefix = `${resolvedRoot}${sep}`;
+  for (const {
+    root: resolvedRoot,
+    prefix: rootPrefix,
+  } of allowedChromiumProfileRoots()) {
     // Positive startsWith containment check (CodeQL-recognized barrier).
     if (resolvedDir.startsWith(rootPrefix)) {
       const relDir = relative(resolvedRoot, resolvedDir);
