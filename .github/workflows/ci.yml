@@ -299,7 +299,7 @@ jobs:
         if: steps.provisioned-image-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          # The provisioned image is committed with --pause=false. OBS keeps
+          # The provisioned image is committed with --no-pause. OBS keeps
           # rewriting its browser profile cache while it runs, so committing a
           # live container races those writes and fails with a missing file.
           # Stop the services that write to the filesystem before cleaning it;
@@ -318,7 +318,7 @@ jobs:
         if: steps.provisioned-image-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          docker commit --pause=false makamujo makamujo:prod
+          docker commit --no-pause makamujo makamujo:prod
           docker save makamujo:prod | gzip -1 > makamujo-provisioned.tar
 
       - name: Save provisioned image to cache

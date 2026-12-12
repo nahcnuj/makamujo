@@ -1,18 +1,22 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemporaryDirectory } from "../temporaryDirectory";
 import {
   applyGameScreenZoom,
   type BroadcastLayoutOptions,
+  chromiumProfileOwnerPid,
   cleanupChromiumLockFiles,
   createClickByElementId,
   createPopupPageHandler,
   createRedirectToHomeHandler,
   DEFAULT_EVALUATE_TIMEOUT_MS,
   EvaluateTimeoutError,
+  isChromiumProfileInUse,
+  isProcessAlive,
   isVigilantFiestaGameUrl,
+  readDevToolsActivePort,
   resolveEvaluateTimeoutMs,
   withTimeout,
 } from "./chromium";
@@ -39,6 +43,98 @@ describe("cleanupChromiumLockFiles", () => {
     expect(() =>
       cleanupChromiumLockFiles(join(tmpdir(), "missing-chromium-profile")),
     ).not.toThrow();
+  });
+
+  it("keeps a lock owned by a live process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-lock-live-"));
+    try {
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-${process.pid}`);
+      cleanupChromiumLockFiles(dir);
+      expect(existsSync(join(dir, "SingletonLock"))).toBe(true);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("removes a lock whose owner is gone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-lock-stale-"));
+    try {
+      // A PID that cannot be alive on Linux (above pid_max).
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-2147483647`);
+      cleanupChromiumLockFiles(dir);
+      expect(existsSync(join(dir, "SingletonLock"))).toBe(false);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+});
+
+describe("chromium profile ownership", () => {
+  it("recognises live and dead pids", () => {
+    expect(isProcessAlive(process.pid)).toBe(true);
+    expect(isProcessAlive(-1)).toBe(false);
+    expect(isProcessAlive(2147483647)).toBe(false);
+  });
+
+  it("reads the live owner from the SingletonLock", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-owner-"));
+    try {
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-${process.pid}`);
+      expect(chromiumProfileOwnerPid(dir)).toBe(process.pid);
+      expect(isChromiumProfileInUse(dir)).toBe(true);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("ignores a lock owned by a dead process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-dead-owner-"));
+    try {
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-2147483647`);
+      expect(chromiumProfileOwnerPid(dir)).toBeUndefined();
+      expect(isChromiumProfileInUse(dir)).toBe(false);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+});
+
+describe("readDevToolsActivePort", () => {
+  it("reads the port and browser websocket path Chromium writes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-cdp-"));
+    try {
+      writeFileSync(
+        join(dir, "DevToolsActivePort"),
+        "41234\n/devtools/browser/abc-123\n",
+      );
+      expect(readDevToolsActivePort(dir)).toEqual({
+        port: 41_234,
+        browserWSPath: "/devtools/browser/abc-123",
+      });
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("rejects a missing or malformed endpoint", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-cdp-invalid-"));
+    try {
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+
+      writeFileSync(join(dir, "DevToolsActivePort"), "not-a-port\n");
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+
+      writeFileSync(
+        join(dir, "DevToolsActivePort"),
+        "70000\n/devtools/browser/abc\n",
+      );
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+
+      writeFileSync(join(dir, "DevToolsActivePort"), "41234\n/not-devtools\n");
+      expect(readDevToolsActivePort(dir)).toBeUndefined();
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
   });
 });
 

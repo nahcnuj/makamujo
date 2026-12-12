@@ -48,18 +48,25 @@ describe("temporary directory ownership", () => {
     const chromium = read("lib/Browser/chromium.ts");
     const launches = chromium.match(/\.launchPersistentContext\(/g) ?? [];
 
-    // create() and the locked-profile fallback all have to clean up after a
-    // rejected launch.
-    expect(launches.length).toBeGreaterThanOrEqual(3);
+    // The shared launch and the game browser launch both have to clean up
+    // after a rejected launch.
+    expect(launches.length).toBeGreaterThanOrEqual(2);
     expect(
       chromium.match(/\.catch\(\(err: unknown\) => \{/g) ?? [],
     ).toHaveLength(1);
     expect(chromium).toContain(
-      "Never leave the fallback profile behind when the launch fails.",
-    );
-    expect(chromium).toContain(
       "// A failed launch must not leave the profile behind",
     );
+  });
+
+  test("a locked profile is never swapped for a throwaway one", () => {
+    const chromium = read("lib/Browser/chromium.ts");
+
+    // Falling back to a temporary profile would silently sign the user out.
+    expect(chromium).toContain("Do not fall back to a throwaway profile");
+    // Stale locks are removed, but a live owner's lock is left alone.
+    expect(chromium).toContain("cleanupChromiumLockFiles(userDataDir)");
+    expect(chromium).toContain("isChromiumProfileInUse(safeDir)");
   });
 
   test("the stealth plugin writes into the profile we already own", () => {
@@ -69,7 +76,7 @@ describe("temporary directory ownership", () => {
     // `puppeteer_dev_profile-*` directory per launch and only removes it on a
     // graceful disconnect.
     expect(chromium).toContain("withOwnedUserDataDir(launchOpts, userDataDir)");
-    expect(chromium).toContain("withOwnedUserDataDir(launchOpts, tmpDir)");
+    expect(chromium).toContain("return { ...launchOpts, userDataDir };");
   });
 
   test("the server releases its TTS scratch directory on exit", () => {
@@ -105,8 +112,10 @@ describe("temporary directory ownership", () => {
     // filesystem (and so the host) runs out of memory.
     expect(entry).toContain("await watchPageStatisticsSource.stop();");
     expect(entry).toContain("WATCH_PAGE_SHUTDOWN_TIMEOUT_MS");
+    // The statistics browser and the signed-in comment browser share the
+    // process-exit wait, so both sources must close before exit.
     expect(entry).toContain(
-      "void stopWatchPageStatistics().finally(() => process.exit());",
+      "void stopWatchPageBrowsers().finally(() => process.exit());",
     );
   });
 

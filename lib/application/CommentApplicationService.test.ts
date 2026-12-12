@@ -227,6 +227,31 @@ describe("CommentApplicationService system speech paths", () => {
     );
     expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
   });
+
+  test("does not treat a normal viewer comment mentioning system text as system", async () => {
+    const { speech, service } = createService();
+
+    service.listen([
+      comment({
+        comment: "終了1分前だね",
+        no: 20,
+        anonymity: false,
+        hasGift: false,
+      }),
+      comment({
+        comment: "生放送クルーズの引用を開始しますって言ってた",
+        no: 21,
+        anonymity: false,
+        hasGift: false,
+      }),
+    ]);
+    await flushRecord();
+
+    // No cruise/end system speeches should fire; normal comments are not system-handled.
+    for (const text of [...CRUISE_WELCOME_SPEECHES, ...STREAM_END_SPEECHES]) {
+      expect(speech.speech).not.toHaveBeenCalledWith(text);
+    }
+  });
 });
 describe("AgentSession defaults", () => {
   test("initializes comment tracking and n-gram fields", () => {

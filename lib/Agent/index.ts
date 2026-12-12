@@ -256,6 +256,13 @@ export class MakaMujo {
     this.#stream.onAir(state);
   }
 
+  /** 配信ページから読んだ番組情報をセッションへ反映する（数値統計は触らない）。 */
+  applyProgramInfo(
+    program: Parameters<StreamApplicationService["applyProgramInfo"]>[0],
+  ) {
+    this.#stream.applyProgramInfo(program);
+  }
+
   get speechable() {
     const session = this.#session;
     return evaluateSpeechable({

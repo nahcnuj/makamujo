@@ -30,8 +30,18 @@ import {
   startBroadcastFreezeWatchdog,
 } from "./composition/broadcastFreezeWatchdog";
 import { startIdleSpeechTimer } from "./composition/idleSpeechTimer";
+import {
+  isNiconamaCommentSourceEnabled,
+  startNiconamaCommentSource,
+} from "./composition/niconamaCommentSource";
+import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
+import {
+  COMMENT_CURSOR_BASENAME,
+  loadCommentCursor,
+  saveCommentCursor,
+} from "./lib/application/commentCursorStore";
 import {
   COMPOSITE_FREEZE_STATE_BASENAME,
   loadCompositeFreezeState,
@@ -44,6 +54,12 @@ import {
   saveStreamBaseline,
 } from "./lib/application/streamBaselineStore";
 import {
+  isNoVncReserveOwned,
+  runSystemctl,
+  setNoVncRunning,
+} from "./lib/Browser/niconicoSession";
+import type { WatchPageProgram } from "./lib/domain/broadcasting/watchPageProgram";
+import {
   type DisplayedStatistics,
   retainDefinedStatistics,
 } from "./lib/domain/broadcasting/watchPageStatistics";
@@ -53,6 +69,7 @@ import {
   extractMetaPostBody,
   GENERATED_SPEECH_HISTORY_SSE_SIZE,
   mergePublishedProgramInfo,
+  mergeWatchPageProgramInfo,
 } from "./lib/domain/publication/assemblePublishedPayload";
 import { FallbackTTS, MakaMujo, MarkovChainModel, TTS } from "./lib/server";
 import { normalizePublishedStreamState } from "./lib/streamState";
@@ -197,6 +214,9 @@ const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
 // `automated-gameplay-transmitter` agent later and replace this fallback
 // when possible.
 let lastPublishedStreamState: unknown;
+// 配信ページから読んだ最新の番組情報。`getCurrentStreamPayload` で
+// `niconama` にマージし、POST /api/meta が持たない項目だけを補う。
+let watchPageProgramInfo: WatchPageProgram | undefined;
 // 未取得なら undefined のまま。`POST /api/meta` へフォールバックする。
 let watchPageDisplayedStatistics: DisplayedStatistics | undefined;
 // ページが `-` でも、PUT / POST に無い統計は消さない。
@@ -224,8 +244,14 @@ const broadcastCurrentPayloadLocal = (logContext: string) =>
 
 const getCurrentStreamPayload = () => {
   return assemblePublishedPayload({
-    lastPublished: lastPublishedStreamState,
-    agentStreamState: agent.getStreamState?.(),
+    lastPublished: mergeWatchPageProgramInfo(
+      lastPublishedStreamState,
+      watchPageProgramInfo,
+    ),
+    agentStreamState: mergeWatchPageProgramInfo(
+      agent.getStreamState?.(),
+      watchPageProgramInfo,
+    ),
     displayedStatistics: watchPageDisplayedStatistics,
     retainedStatistics: retainedWatchPageStatistics,
     streamer: {
@@ -371,6 +397,14 @@ if (!Number.isFinite(portNumber) || portNumber < 1 || portNumber > 65535) {
   );
   process.exit(1);
 }
+
+/**
+ * コメント取得は `NICONAMA_COMMENT_SOURCE_ENABLED=1` のとき有効。本番は
+ * systemd unit で有効化する（デプロイ後に実放送で確認）。無効時は既存の
+ * PUT /（わんコメ）経路を使う。有効時は PUT 経路を止めて二重処理を防ぐ。
+ */
+const niconamaCommentSourceEnabled = isNiconamaCommentSourceEnabled();
+let warnedPutCommentIngressDisabled = false;
 
 // Hono app for API routes (delegated from the '/api/*' route below).
 const apiApp = new Hono()
@@ -643,8 +677,19 @@ const mainApp = new Hono()
       console.error("response data was unprocessed", comments);
       return Response.json({}, { status: 500 });
     }
-    agent.postComments(comments);
-    broadcastCurrentPayloadLocal("onComment");
+    if (niconamaCommentSourceEnabled) {
+      // The watch page is the sole comment source while it is enabled; feeding
+      // the PUT payload too would learn / speak / record every comment twice.
+      if (!warnedPutCommentIngressDisabled) {
+        warnedPutCommentIngressDisabled = true;
+        console.warn(
+          "[WARN] ignoring PUT / comments because NICONAMA_COMMENT_SOURCE_ENABLED=1; the watch page is the comment source",
+        );
+      }
+    } else {
+      agent.postComments(comments);
+      broadcastCurrentPayloadLocal("onComment");
+    }
 
     persistTalkModel(modelFile, () => streamer.talkModel.toJSON());
 
@@ -801,6 +846,54 @@ const watchPageStatisticsSource = startWatchPageStatisticsSource({
   },
 });
 
+// コメントと番組情報は、放送者としてログインした状態の配信ページから読む。
+// 統計用ブラウザとは別実体にする（ログイン状態にすると広告の出方が変わり、
+// freeze watchdog が測る映像の動きに影響しうるため）。カーソルは `var/` に
+// 残し、再起動 / ページ再読み込みで過去コメントを二重処理しない。
+// コードの既定は無効だが、本番の systemd unit が
+// `NICONAMA_COMMENT_SOURCE_ENABLED=1` を設定するため、デプロイで有効になる。
+// 統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効。
+const commentCursorPath = resolve(
+  process.cwd(),
+  "var",
+  COMMENT_CURSOR_BASENAME,
+);
+
+// 常駐コメントブラウザは表示 :11 で headed のまま動く。サインアウトしたら、
+// 人間がそのブラウザの新しいタブで再ログインできるよう noVNC を用意する。
+// 読み取り周期ごとに呼ばれるので、起動/停止は分単位で間引く。reserve が
+// 終了時に noVNC を止めても、まだサインアウトなら次の試行で戻す。signed-in 中に
+// 止め損ねても再試行する。reserve が使っている間は止めない（所有者マーカー）。
+// noVNC を止めても表示 :11 と常駐ブラウザは止まらない（両者は常駐側が所有）。
+const signInViewer = createSignInViewer({
+  start: () => setNoVncRunning(true, runSystemctl),
+  stop: () => setNoVncRunning(false, runSystemctl),
+  isOwnedByOther: () => isNoVncReserveOwned(),
+});
+
+const niconamaCommentSource = startNiconamaCommentSource({
+  loadCursor: () => loadCommentCursor(commentCursorPath),
+  saveCursor: (cursor) => saveCommentCursor(commentCursorPath, cursor),
+  onSignedOut: () => signInViewer.onSignedOut(),
+  onSignedIn: () => signInViewer.onSignedIn(),
+  onComments: (comments) => {
+    agent.postComments(comments);
+    broadcastCurrentPayloadLocal("onComment");
+  },
+  onProgram: (program) => {
+    watchPageProgramInfo = program;
+    try {
+      streamer.applyProgramInfo(program);
+    } catch (err) {
+      console.warn(
+        "[WARN] failed to apply the program info from the watch page:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    broadcastCurrentPayloadLocal("onProgramInfo");
+  },
+});
+
 // 配信画面の合成出力（XSHM キャプチャを x264 に通したもの）が固まり続ける状態に
 // なると、セッション内の監視では検知も回復もできないまま配信画面だけ静止する。
 // 上の統計用ブラウザが開いたままの配信ページで映像の動きを機会良く測らせ、
@@ -842,6 +935,7 @@ startBroadcastFreezeWatchdog({
 const WATCH_PAGE_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 let stoppingWatchPageStatistics: Promise<void> | undefined;
+let stoppingNiconamaCommentSource: Promise<void> | undefined;
 
 /**
  * Close the watch page statistics browser before the process exits.
@@ -865,6 +959,31 @@ function stopWatchPageStatistics(): Promise<void> {
     }
   })();
   return stoppingWatchPageStatistics;
+}
+
+/**
+ * Close the signed-in comment browser before the process exits. It owns the
+ * persistent profile shared with `bin/x/reserve.ts`; a wedged Chromium would
+ * keep the profile locked and prevent the next process from starting its
+ * resident browser.
+ */
+function stopNiconamaCommentSource(): Promise<void> {
+  stoppingNiconamaCommentSource ??= (async () => {
+    try {
+      await niconamaCommentSource.stop();
+    } catch (err) {
+      console.warn(
+        "[WARN] failed to stop the niconama comment source:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  })();
+  return stoppingNiconamaCommentSource;
+}
+
+/** Wait for both watch page browsers to close (or time out). */
+async function stopWatchPageBrowsers(): Promise<void> {
+  await Promise.all([stopWatchPageStatistics(), stopNiconamaCommentSource()]);
 }
 
 /**
@@ -902,7 +1021,7 @@ function exitHandler(
     }
     // Start the asynchronous browser close now; `process.exit()` below waits
     // for it. The `exit` event path cannot await, so this is best-effort there.
-    void stopWatchPageStatistics();
+    void stopWatchPageBrowsers();
   }
 
   if (typeof exitCode === "number") {
@@ -910,14 +1029,14 @@ function exitHandler(
   }
 
   if (options.exit) {
-    // Wait for the browser to close (and Playwright to remove its profile)
+    // Wait for the browsers to close (and Playwright to remove its profile)
     // before exiting. A wedged browser must not hold shutdown forever.
     const forceExit = setTimeout(
       () => process.exit(),
       WATCH_PAGE_SHUTDOWN_TIMEOUT_MS,
     );
     forceExit.unref?.();
-    void stopWatchPageStatistics().finally(() => process.exit());
+    void stopWatchPageBrowsers().finally(() => process.exit());
   }
 }
 

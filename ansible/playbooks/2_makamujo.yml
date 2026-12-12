@@ -126,6 +126,16 @@
           --env=XDG_RUNTIME_DIR=/run/user/0
       changed_when: true
 
+    - name: Install makamujo login Xvfb unit from repo
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../etc/systemd/makamujo-login-xvfb.service"
+        dest: /etc/systemd/system/makamujo-login-xvfb.service
+        mode: "0644"
+
+    - name: Reload systemd to apply the login Xvfb unit
+      ansible.builtin.systemd:
+        daemon_reload: true
+
     - name: Restart streaming infra
       ansible.builtin.systemd:
         name: "{{ item }}"

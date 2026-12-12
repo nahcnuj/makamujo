@@ -4,6 +4,8 @@ import {
   attachReplyTargetToPublished,
   extractMetaPostBody,
   mergePublishedProgramInfo,
+  mergeWatchPageProgramInfo,
+  watchPageProgramToPublished,
 } from "./assemblePublishedPayload";
 
 const streamer = {
@@ -377,6 +379,209 @@ describe("mergePublishedProgramInfo", () => {
           url: "https://example/lv1",
           start: 1,
           total: { listeners: 12, gift: 9, ad: 8 },
+        },
+      },
+    });
+  });
+});
+
+describe("watchPageProgramToPublished", () => {
+  const program = {
+    programId: "lv123",
+    title: "タイトル",
+    url: "https://live.nicovideo.jp/watch/lv123",
+    startTime: 1_700_000_000,
+    isLive: true,
+    status: "ON_AIR",
+    providerId: "14171889",
+  };
+
+  it("turns the program info into a niconama live update", () => {
+    expect(watchPageProgramToPublished(program)).toEqual({
+      niconama: {
+        type: "live",
+        meta: {
+          title: "タイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
+        },
+      },
+    });
+  });
+
+  it("leaves out fields the page did not provide", () => {
+    expect(
+      watchPageProgramToPublished({
+        programId: "lv123",
+        title: "",
+        url: "",
+        isLive: true,
+        status: "ON_AIR",
+      }),
+    ).toEqual({ niconama: { type: "live" } });
+  });
+
+  it("marks an offline program without carrying stale metadata", () => {
+    expect(
+      watchPageProgramToPublished({
+        ...program,
+        isLive: false,
+        status: "ENDED",
+      }),
+    ).toEqual({ niconama: { type: "offline" } });
+  });
+
+  it("keeps the numeric statistics when merged into a published payload", () => {
+    const previous = {
+      niconama: {
+        type: "live",
+        meta: {
+          title: "古いタイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1,
+          total: { listeners: 3, gift: 9, ad: 8 },
+        },
+      },
+    };
+
+    expect(
+      mergePublishedProgramInfo(previous, watchPageProgramToPublished(program)),
+    ).toEqual({
+      niconama: {
+        type: "live",
+        meta: {
+          title: "タイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
+          total: { listeners: 3, gift: 9, ad: 8 },
+        },
+      },
+    });
+  });
+
+  it("does not publish a liveness when the status is unknown", () => {
+    expect(
+      watchPageProgramToPublished({
+        ...program,
+        isLive: undefined,
+        status: "",
+      }),
+    ).toEqual({
+      niconama: {
+        meta: {
+          title: "タイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
+        },
+      },
+    });
+  });
+});
+
+describe("mergeWatchPageProgramInfo", () => {
+  const previous = {
+    niconama: {
+      type: "live",
+      meta: {
+        title: "わんコメのタイトル",
+        url: "https://live.nicovideo.jp/watch/lv123",
+        start: 1,
+        total: { listeners: 3, gift: 9, ad: 8 },
+      },
+    },
+  };
+  const program = {
+    programId: "lv123",
+    title: "ページのタイトル",
+    url: "https://live.nicovideo.jp/watch/lv123",
+    startTime: 1_700_000_000,
+    isLive: true,
+    status: "ON_AIR",
+    providerId: "14171889",
+  };
+
+  it("fills only the fields the existing payload is missing", () => {
+    expect(mergeWatchPageProgramInfo(previous, program)).toEqual(previous);
+  });
+
+  it("fills a missing title, url and start from the page", () => {
+    const missing = {
+      niconama: { type: "live", meta: { total: { listeners: 3 } } },
+    };
+    expect(mergeWatchPageProgramInfo(missing, program)).toEqual({
+      niconama: {
+        type: "live",
+        meta: {
+          title: "ページのタイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
+          total: { listeners: 3 },
+        },
+      },
+    });
+  });
+
+  it("does not mark the program offline when the status is unknown", () => {
+    expect(
+      mergeWatchPageProgramInfo(previous, {
+        ...program,
+        isLive: undefined,
+        status: "",
+      }),
+    ).toEqual(previous);
+  });
+
+  it("marks the program offline only on an explicit offline status", () => {
+    const merged = mergeWatchPageProgramInfo(previous, {
+      ...program,
+      isLive: false,
+      status: "ENDED",
+    }) as { niconama: { type: string; meta: Record<string, unknown> } };
+    expect(merged.niconama.type).toBe("offline");
+    // 数値統計は落とさない。
+    expect(merged.niconama.meta.total).toEqual({
+      listeners: 3,
+      gift: 9,
+      ad: 8,
+    });
+    // 古い番組の同定情報は残さない。
+    expect(merged.niconama.meta.title).toBeUndefined();
+    expect(merged.niconama.meta.url).toBeUndefined();
+    expect(merged.niconama.meta.start).toBeUndefined();
+  });
+
+  it("takes the page's program fields when the program URL changed", () => {
+    const merged = mergeWatchPageProgramInfo(previous, {
+      ...program,
+      programId: "lv999",
+      url: "https://live.nicovideo.jp/watch/lv999",
+      title: "次枠",
+    }) as { niconama: { meta: Record<string, unknown> } };
+    expect(merged.niconama.meta.title).toBe("次枠");
+    expect(merged.niconama.meta.url).toBe(
+      "https://live.nicovideo.jp/watch/lv999",
+    );
+  });
+
+  it("keeps the previous payload when there is no program info", () => {
+    expect(mergeWatchPageProgramInfo(previous, undefined)).toEqual(previous);
+  });
+
+  it("does not invent a lastPublished when the status is unknown", () => {
+    expect(
+      mergeWatchPageProgramInfo(undefined, {
+        ...program,
+        isLive: undefined,
+        status: "",
+      }),
+    ).toBeUndefined();
+    expect(mergeWatchPageProgramInfo(undefined, program)).toEqual({
+      niconama: {
+        type: "live",
+        meta: {
+          title: "ページのタイトル",
+          url: "https://live.nicovideo.jp/watch/lv123",
+          start: 1_700_000_000,
         },
       },
     });

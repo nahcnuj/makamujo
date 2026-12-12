@@ -22,6 +22,10 @@
   伝播するので、`Requires=` のままだと xvfb の再起動が screen（watchdog の
   実体）の再起動に変わり、回復ラングの残りの unit 再起動が実行されない
   （`architecture/README.md` の「配信画面の停止回復」参照）。
+- `makamujo-login-xvfb.service` — サインイン用表示 `:11`（on-demand）。常駐
+  コメントブラウザが headed で動く表示を所有する。noVNC の停止に巻き込まれ
+  ないよう `PartOf=makamujo-novnc.service` を付けない。CD デプロイ
+  （`ansible/playbooks/2_makamujo.yml`）でも配備される。
 
 ローカル開発では従来どおり `bin/start` / `bin/stop` も利用できます。
 
