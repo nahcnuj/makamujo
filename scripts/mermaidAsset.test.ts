@@ -38,8 +38,8 @@ describe("computeSri", () => {
 
 describe("buildMermaidCdnUrl", () => {
   it("pins the version in the jsDelivr URL", () => {
-    expect(buildMermaidCdnUrl("11.4.1")).toBe(
-      "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js",
+    expect(buildMermaidCdnUrl("12.4.1")).toBe(
+      "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js",
     );
   });
 });

@@ -483,7 +483,16 @@ ${moduleRowsHtml}
   <script>
     // Render only after the pinned library is available.
     if (window.mermaid) {
-      mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "default" });
+      // Mermaid 12 changed the default layout to ELK and the default look to
+      // "neo". Pin the pre-12 defaults so upgrading Mermaid does not silently
+      // relayout or recolour the published diagrams.
+      mermaid.initialize({
+        startOnLoad: true,
+        securityLevel: "strict",
+        theme: "default",
+        layout: "dagre",
+        look: "classic",
+      });
     } else {
       document.querySelectorAll("pre.mermaid").forEach((el) => {
         var msg = document.createElement("p");
