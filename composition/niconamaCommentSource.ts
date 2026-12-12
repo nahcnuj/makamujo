@@ -264,7 +264,7 @@ export const startNiconamaCommentSource = (
         return;
       }
 
-      const previousSignedIn = signedIn;
+      // (state tracked in signedIn; we notify on every signed-in read)
       if (result.isLoggedIn !== signedIn) {
         signedIn = result.isLoggedIn;
         if (signedIn) {
@@ -275,7 +275,10 @@ export const startNiconamaCommentSource = (
           );
         }
       }
-      if (previousSignedIn === false && signedIn === true) {
+      if (result.isLoggedIn === true) {
+        // Also called when already signed in (not only on the transition) so a
+        // failed stop or a stale viewer left by another actor is retried, while
+        // the viewer throttles and refuses to stop a reserve-owned viewer.
         try {
           await options.onSignedIn?.();
         } catch (error) {

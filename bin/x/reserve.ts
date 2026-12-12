@@ -10,7 +10,9 @@ import {
   inspectCommentBrowserCdpEndpoint,
 } from "../../lib/Browser/commentBrowserEndpoint";
 import {
+  clearNoVncReserveOwner,
   hasNiconicoSession,
+  markNoVncReserveOwner,
   NOVNC_URL,
   runSystemctl,
   setLoginDisplay,
@@ -48,14 +50,18 @@ if (!statSync(userDataDir).isDirectory()) {
 }
 
 // noVNC has no authentication, so it is exposed only for this run and only for
-// the sign-in display; the streaming display :10 stays untouched.
+// the sign-in display; the streaming display :10 stays untouched. The owner
+// marker tells the resident comment source not to stop the viewer while this
+// run is using it (and a stale marker is ignored if this process crashes).
 let noVncStarted = false;
 const startNoVnc = async (): Promise<void> => {
   try {
+    markNoVncReserveOwner();
     await setNoVncRunning(true, runSystemctl);
     noVncStarted = true;
     console.debug(`noVNC started. Open ${NOVNC_URL} through an SSH tunnel.`);
   } catch (err) {
+    clearNoVncReserveOwner();
     console.warn(
       "[WARN] failed to start noVNC; interactive sign-in is unavailable:",
       err instanceof Error ? err.message : String(err),
@@ -63,7 +69,10 @@ const startNoVnc = async (): Promise<void> => {
   }
 };
 const stopNoVnc = async (): Promise<void> => {
-  if (!noVncStarted) return;
+  if (!noVncStarted) {
+    clearNoVncReserveOwner();
+    return;
+  }
   try {
     await setNoVncRunning(false, runSystemctl);
     noVncStarted = false;
@@ -74,6 +83,7 @@ const stopNoVnc = async (): Promise<void> => {
       err instanceof Error ? err.message : String(err),
     );
   }
+  clearNoVncReserveOwner();
 };
 
 // `exit` alone does not fire on SIGINT/SIGTERM, so an interrupted run would

@@ -1,3 +1,11 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 /**
@@ -31,6 +39,62 @@ export const NOVNC_UNIT = "makamujo-novnc.service";
 
 export const NOVNC_URL =
   "http://127.0.0.1:6080/vnc.html?path=websockify&autoconnect=true&resize=scale";
+
+export const defaultNoVncReserveOwnerPath = (): string =>
+  "var/novnc-reserve-owner";
+
+/**
+ * reserve.ts marks the noVNC viewer as its own while it is using it. The
+ * resident sign-in viewer must not stop the viewer during that window; it will
+ * retry after reserve clears the marker (or crashes and leaves a stale one).
+ */
+export const markNoVncReserveOwner = (
+  path = defaultNoVncReserveOwnerPath(),
+): void => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${process.pid}\n`, "utf-8");
+};
+
+export const clearNoVncReserveOwner = (
+  path = defaultNoVncReserveOwnerPath(),
+): void => {
+  try {
+    unlinkSync(path);
+  } catch {
+    // already gone
+  }
+};
+
+const isProcessAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * True only while a live reserve.ts process owns the noVNC viewer. A stale
+ * marker left behind by a crashed/killed reserve is ignored so the resident
+ * viewer can recover it.
+ */
+export const isNoVncReserveOwned = (
+  path = defaultNoVncReserveOwnerPath(),
+): boolean => {
+  if (!existsSync(path)) return false;
+  try {
+    const pid = Number.parseInt(readFileSync(path, "utf-8").trim(), 10);
+    if (Number.isFinite(pid) && pid > 0) {
+      return isProcessAlive(pid);
+    }
+  } catch {
+    // unreadable marker: treat as owned only while the file exists? safer to
+    // allow stop so a broken marker does not pin the viewer open forever.
+    return false;
+  }
+  return false;
+};
 
 /** Minimal cookie shape, so callers may pass Playwright cookies directly. */
 export interface CookieLike {

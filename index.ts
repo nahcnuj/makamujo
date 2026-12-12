@@ -53,7 +53,11 @@ import {
   STREAM_BASELINE_BASENAME,
   saveStreamBaseline,
 } from "./lib/application/streamBaselineStore";
-import { runSystemctl, setNoVncRunning } from "./lib/Browser/niconicoSession";
+import {
+  isNoVncReserveOwned,
+  runSystemctl,
+  setNoVncRunning,
+} from "./lib/Browser/niconicoSession";
 import type { WatchPageProgram } from "./lib/domain/broadcasting/watchPageProgram";
 import {
   type DisplayedStatistics,
@@ -857,13 +861,14 @@ const commentCursorPath = resolve(
 
 // 常駐コメントブラウザは表示 :11 で headed のまま動く。サインアウトしたら、
 // 人間がそのブラウザの新しいタブで再ログインできるよう noVNC を用意する。
-// 読み取り周期ごとに呼ばれるので、起動試行は分単位で間引く（reserve が
-// 終了時に noVNC を止めても、まだサインアウトなら次の試行で戻る）。
+// 読み取り周期ごとに呼ばれるので、起動/停止は分単位で間引く。reserve が
+// 終了時に noVNC を止めても、まだサインアウトなら次の試行で戻す。signed-in 中に
+// 止め損ねても再試行する。reserve が使っている間は止めない（所有者マーカー）。
 // noVNC を止めても表示 :11 と常駐ブラウザは止まらない（両者は常駐側が所有）。
-// サインインに戻ったら、ここで起動したビューアだけを止める。
 const signInViewer = createSignInViewer({
   start: () => setNoVncRunning(true, runSystemctl),
   stop: () => setNoVncRunning(false, runSystemctl),
+  isOwnedByOther: () => isNoVncReserveOwned(),
 });
 
 const niconamaCommentSource = startNiconamaCommentSource({

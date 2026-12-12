@@ -806,10 +806,11 @@ describe("startNiconamaCommentSource", () => {
     expect(stub.calls.discarded).toBe(1);
   });
 
-  it("asks the caller to stop the sign-in viewer after signing in again", async () => {
+  it("notifies signed-in on every signed-in read so stop can be retried", async () => {
     const stub = createStubBrowser([
       reading({ isLoggedIn: true }),
       reading({ isLoggedIn: false }),
+      reading({ isLoggedIn: true }),
       reading({ isLoggedIn: true }),
     ]);
     let signedInCalls = 0;
@@ -819,14 +820,17 @@ describe("startNiconamaCommentSource", () => {
       },
     });
     await source.ready;
-    // The first read is already signed in; no viewer was shown for it.
-    expect(signedInCalls).toBe(0);
-
-    await source.readOnce();
-    expect(signedInCalls).toBe(0);
-
-    await source.readOnce();
+    // Signed in on startup: notify so a stale/failed-stop viewer can be retried.
     expect(signedInCalls).toBe(1);
+
+    await source.readOnce(); // signed out
+    expect(signedInCalls).toBe(1);
+
+    await source.readOnce(); // signed in again
+    expect(signedInCalls).toBe(2);
+
+    await source.readOnce(); // still signed in (retry/throttling is viewer's job)
+    expect(signedInCalls).toBe(3);
     await source.stop();
   });
 
