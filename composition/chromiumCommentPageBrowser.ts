@@ -14,8 +14,10 @@
 import { resolve } from "node:path";
 import {
   chromiumProfileOwnerPid,
+  confirmedChromiumProfileOwnerPid,
   EvaluateTimeoutError,
   isChromiumProfileHandoverRequested,
+  isChromiumProfilePathAllowed,
   launchPersistentContext,
   withTimeout,
 } from "../lib/Browser/chromium";
@@ -264,6 +266,11 @@ export const createChromiumCommentPageBrowser =
       process.env.NICONAMA_COMMENT_PROFILE_DIR?.trim() ||
         DEFAULT_NICONAMA_COMMENT_PROFILE_DIR,
     );
+    if (!isChromiumProfilePathAllowed(profileDir)) {
+      throw new Error(
+        `NICONAMA_COMMENT_PROFILE_DIR must resolve under cwd, tmpdir, or home: ${profileDir}`,
+      );
+    }
 
     console.log(
       `[INFO] launching chromium for niconama comments (profile=${profileDir})...`,
@@ -315,7 +322,7 @@ export const createChromiumCommentPageBrowser =
         } catch {
           /* fall through to killing the owner */
         }
-        const pid = chromiumProfileOwnerPid(profileDir);
+        const pid = confirmedChromiumProfileOwnerPid(profileDir);
         if (pid !== undefined && pid !== process.pid) {
           try {
             process.kill(pid, "SIGKILL");
@@ -326,6 +333,13 @@ export const createChromiumCommentPageBrowser =
             console.warn(
               "[WARN] failed to kill the unresponsive chromium profile owner:",
               error instanceof Error ? error.message : String(error),
+            );
+          }
+        } else {
+          const rawPid = chromiumProfileOwnerPid(profileDir);
+          if (rawPid !== undefined && rawPid !== process.pid) {
+            console.warn(
+              `[WARN] refusing to SIGKILL pid=${rawPid}: could not confirm it is the Chromium profile owner for ${profileDir}`,
             );
           }
         }

@@ -83,18 +83,14 @@ export const isKnownWatchPageCommentType = (type: string): boolean =>
 
 /**
  * システム系メッセージかどうかを、type と本文の両方から判定する。
- * 広告 / ギフトは type、クルーズ / 終了1分前は本文から判定する。
+ * type が判別できる場合は type を優先する。クルーズ / 終了1分前は専用 type が
+ * ないため、type が取れない（未知）場合だけ本文の完全一致（表示ゆれ吸収あり）
+ * でフォールバック判定する。既知の chat/system type では本文で上書きしない
+ * （視聴者が定型文を投稿した通常コメントを誤判定しないため）。
  */
 export const classifyWatchPageComment = (
   raw: RawWatchPageComment,
 ): WatchPageCommentKind => {
-  const text = raw.text.trim();
-  if (isCruiseQuoteStart(text)) {
-    return "cruise";
-  }
-  if (isStreamEndOneMinute(text)) {
-    return "streamEnd";
-  }
   if (raw.type === "nicoad") {
     return "nicoad";
   }
@@ -107,10 +103,16 @@ export const classifyWatchPageComment = (
   if (CHAT_TYPES.has(raw.type)) {
     return "chat";
   }
-  // 既知のシステム通知は本文をそのまま渡し、既存のシステム発話（完全一致
-  // するものだけ）に委ねる。未知の型は通常コメントとして残す。
   if (SYSTEM_TYPES.has(raw.type)) {
     return "system";
+  }
+  // 未知の type: 本文の完全一致フォールバックのみ試し、それ以外は通常コメント。
+  const text = raw.text.trim();
+  if (isCruiseQuoteStart(text)) {
+    return "cruise";
+  }
+  if (isStreamEndOneMinute(text)) {
+    return "streamEnd";
   }
   return "chat";
 };
@@ -170,11 +172,12 @@ export const toWatchPageCommentData = (
     kind === "streamEnd" ||
     kind === "system"
   ) {
+    const anonymity = kind === "gift" && isAnonymousGift(raw);
     const base: WatchPageAgentComment["data"] = {
       comment,
       // ギフトは匿名の贈り主でも本文に名前が出ることがある。贈り主名で
       // お礼を言わないよう、匿名性は行のフラグ / `a:` ハッシュから引き継ぐ。
-      anonymity: kind === "gift" && isAnonymousGift(raw),
+      anonymity,
       hasGift: kind === "gift",
       userId: "onecomme.system",
       no,
@@ -182,7 +185,7 @@ export const toWatchPageCommentData = (
     if (kind === "cruise") {
       base.name = "生放送クルーズ";
     }
-    if (kind === "gift") {
+    if (kind === "gift" && !anonymity) {
       const advertiserName = extractGiftAdvertiserName(comment);
       if (advertiserName !== undefined) {
         base.origin = { message: { gift: { advertiserName } } };

@@ -23,16 +23,30 @@ export const STREAM_END_SPEECHES = [
 const normalizeForMatch = (rawComment: string): string =>
   rawComment.normalize("NFKC").replace(/\s+/g, " ").trim();
 
-export const isCruiseQuoteStart = (rawComment: string): boolean => {
-  const text = normalizeForMatch(rawComment);
-  return text.includes("生放送クルーズ") && text.includes("引用を開始");
-};
+const normalizeForExactMatch = (rawComment: string): string =>
+  normalizeForMatch(rawComment).replace(/ /g, "");
+
+const CRUISE_QUOTE_START_EXACT = normalizeForExactMatch(
+  CRUISE_QUOTE_START_COMMENT,
+);
+const STREAM_END_ONE_MINUTE_EXACT = normalizeForExactMatch(
+  STREAM_END_ONE_MINUTE_COMMENT,
+);
+
+export const isCruiseQuoteStart = (rawComment: string): boolean =>
+  normalizeForExactMatch(rawComment) === CRUISE_QUOTE_START_EXACT;
 
 export const isStreamEndOneMinute = (rawComment: string): boolean =>
-  /終了\s*1\s*分前/.test(normalizeForMatch(rawComment));
+  normalizeForExactMatch(rawComment) === STREAM_END_ONE_MINUTE_EXACT;
 
-export const isAdCompletedComment = (rawComment: string): boolean =>
-  /広告.*(?:しました|完了)/.test(normalizeForMatch(rawComment));
+export const isAdCompletedComment = (rawComment: string): boolean => {
+  const text = normalizeForMatch(rawComment);
+  // 実際の広告完了システムメッセージは「...さんが...広告...しました/完了」の定型。
+  // 視聴者の通常コメント（例: 「広告見ました」）を誤判定しないよう構造で照合する。
+  return /(?:^|】).+さんが.*?広告(?:しました|が完了しました|をリクエストして広告が完了しました)$/.test(
+    text,
+  );
+};
 
 /** Extract advertiser display name from ad system comment (legacy slice rules). */
 export const extractAdName = (rawComment: string): string => {

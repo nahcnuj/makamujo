@@ -250,6 +250,30 @@ export const mergeWatchPageProgramInfo = (
     prevUrl !== undefined &&
     pageUrl !== undefined &&
     normalizeProgramUrl(prevUrl) !== normalizeProgramUrl(pageUrl);
+  // Previous meta had no URL, so we cannot prove same-program by URL.
+  // When the page reports a live program, prefer the page identity over stale
+  // carried-over title/start from an unknown previous program.
+  const shouldReplaceIdentity =
+    programChanged ||
+    (program.isLive === true && pageUrl !== undefined && prevUrl === undefined);
+
+  // When explicitly offline, do not keep stale program identity fields.
+  if (program.isLive === false) {
+    const meta: Record<string, unknown> = { ...prevMeta };
+    delete meta.title;
+    delete meta.url;
+    delete meta.start;
+    const niconama: Record<string, unknown> = {
+      ...prevNiconama,
+      type: "offline",
+    };
+    if (Object.keys(meta).length > 0) {
+      niconama.meta = meta;
+    } else {
+      delete niconama.meta;
+    }
+    return { ...prev, niconama };
+  }
 
   const meta: Record<string, unknown> = { ...prevMeta };
   const isFilled = (value: unknown): boolean =>
@@ -261,7 +285,7 @@ export const mergeWatchPageProgramInfo = (
     if (value === undefined) {
       return;
     }
-    if (programChanged || !isFilled(meta[key])) {
+    if (shouldReplaceIdentity || !isFilled(meta[key])) {
       meta[key] = value;
     }
   };
@@ -275,11 +299,9 @@ export const mergeWatchPageProgramInfo = (
   );
 
   let type = prevNiconama.type;
-  if (program.isLive === false) {
-    type = "offline";
-  } else if (
+  if (
     program.isLive === true &&
-    (type === undefined || type !== "live" || programChanged)
+    (type === undefined || type !== "live" || shouldReplaceIdentity)
   ) {
     type = "live";
   }

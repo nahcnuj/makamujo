@@ -544,6 +544,10 @@ describe("mergeWatchPageProgramInfo", () => {
       gift: 9,
       ad: 8,
     });
+    // 古い番組の同定情報は残さない。
+    expect(merged.niconama.meta.title).toBeUndefined();
+    expect(merged.niconama.meta.url).toBeUndefined();
+    expect(merged.niconama.meta.start).toBeUndefined();
   });
 
   it("takes the page's program fields when the program URL changed", () => {

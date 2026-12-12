@@ -38,17 +38,28 @@ const comment = (
 });
 
 describe("classifyWatchPageComment", () => {
-  it("classifies by exact system text before the row type", () => {
+  it("classifies system messages by exact text only when the row type is unknown", () => {
     expect(
       classifyWatchPageComment(
-        comment({ text: "「生放送クルーズさん」が引用を開始しました" }),
+        comment({
+          type: "unknownType",
+          text: "「生放送クルーズさん」が引用を開始しました",
+        }),
       ),
     ).toBe("cruise");
     expect(
       classifyWatchPageComment(
-        comment({ text: "配信終了1分前です", type: "nicoad" }),
+        comment({ type: "unknownType", text: "配信終了1分前です" }),
       ),
     ).toBe("streamEnd");
+  });
+
+  it("prefers the row type over body text when the type is decisive", () => {
+    expect(
+      classifyWatchPageComment(
+        comment({ text: "配信終了1分前です", type: "nicoad" }),
+      ),
+    ).toBe("nicoad");
     expect(
       classifyWatchPageComment(
         comment({
@@ -56,7 +67,21 @@ describe("classifyWatchPageComment", () => {
           type: "nicoad",
         }),
       ),
-    ).toBe("cruise");
+    ).toBe("nicoad");
+  });
+
+  it("does not misclassify a normal comment that merely mentions system text", () => {
+    expect(classifyWatchPageComment(comment({ text: "終了1分前だね" }))).toBe(
+      "chat",
+    );
+    expect(
+      classifyWatchPageComment(
+        comment({ text: "生放送クルーズの引用を開始しますって言ってた" }),
+      ),
+    ).toBe("chat");
+    expect(
+      classifyWatchPageComment(comment({ text: "配信終了1分前ですか？" })),
+    ).toBe("chat");
   });
 
   it("classifies advertisements and gifts by type", () => {
@@ -258,31 +283,31 @@ describe("toWatchPageCommentData", () => {
   });
 
   it("marks a gift anonymous when the page flags it", () => {
-    expect(
-      toWatchPageCommentData(
-        comment({
-          type: "gift",
-          text: "花子さんがギフト「ハート（100pt）」を贈りました",
-          anonymity: true,
-          no: undefined,
-        }),
-        program,
-      )?.data.anonymity,
-    ).toBe(true);
+    const result = toWatchPageCommentData(
+      comment({
+        type: "gift",
+        text: "花子さんがギフト「ハート（100pt）」を贈りました",
+        anonymity: true,
+        no: undefined,
+      }),
+      program,
+    );
+    expect(result?.data.anonymity).toBe(true);
+    expect(result?.data.origin).toBeUndefined();
   });
 
   it("marks a gift anonymous when only an a: hashed user id is exposed", () => {
-    expect(
-      toWatchPageCommentData(
-        comment({
-          type: "gift",
-          text: "花子さんがギフト「ハート（100pt）」を贈りました",
-          userId: "a:deadbeef",
-          no: undefined,
-        }),
-        program,
-      )?.data.anonymity,
-    ).toBe(true);
+    const result = toWatchPageCommentData(
+      comment({
+        type: "gift",
+        text: "花子さんがギフト「ハート（100pt）」を贈りました",
+        userId: "a:deadbeef",
+        no: undefined,
+      }),
+      program,
+    );
+    expect(result?.data.anonymity).toBe(true);
+    expect(result?.data.origin).toBeUndefined();
   });
 
   it("does not mark a gift anonymous when the page exposes a user id", () => {
@@ -299,11 +324,11 @@ describe("toWatchPageCommentData", () => {
     ).toBe(false);
   });
 
-  it("names the cruise system comment", () => {
+  it("names the cruise system comment when type is unknown", () => {
     expect(
       toWatchPageCommentData(
         comment({
-          type: "normal",
+          type: "someUnknownType",
           text: "「生放送クルーズさん」が引用を開始しました",
         }),
         program,
@@ -320,10 +345,14 @@ describe("toWatchPageCommentData", () => {
     });
   });
 
-  it("keeps the stream-end message as a system comment", () => {
+  it("keeps the stream-end message as a system comment when type is unknown", () => {
     expect(
       toWatchPageCommentData(
-        comment({ text: "配信終了1分前です", no: undefined }),
+        comment({
+          text: "配信終了1分前です",
+          type: "someUnknownType",
+          no: undefined,
+        }),
         program,
       ),
     ).toEqual({
@@ -335,6 +364,15 @@ describe("toWatchPageCommentData", () => {
         no: undefined,
       },
     });
+  });
+
+  it("does not turn a normal chat row into a system comment by body alone", () => {
+    const result = toWatchPageCommentData(
+      comment({ text: "配信終了1分前です", type: "normal" }),
+      program,
+    );
+    expect(result?.data.userId).not.toBe("onecomme.system");
+    expect(result?.data.anonymity).toBe(true);
   });
 
   it("drops a blank row and a non-positive comment number", () => {

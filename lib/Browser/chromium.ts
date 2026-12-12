@@ -213,6 +213,16 @@ const allowedChromiumProfileRoots = (): { root: string; prefix: string }[] =>
     (root) => ({ root, prefix: `${root}${sep}` }),
   );
 
+export const isChromiumProfilePathAllowed = (userDataDir: string): boolean => {
+  if (!userDataDir || userDataDir.includes("\0")) {
+    return false;
+  }
+  const dir = resolve(userDataDir);
+  return allowedChromiumProfileRoots().some(
+    ({ root, prefix }) => dir === root || dir.startsWith(prefix),
+  );
+};
+
 const singletonLockPath = (userDataDir: string): string =>
   join(userDataDir, "SingletonLock");
 
@@ -271,12 +281,59 @@ export const isProcessAlive = (pid: number): boolean => {
   }
 };
 
+const isLikelyChromiumProfileOwner = (
+  pid: number,
+  userDataDir: string,
+): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  // Confirm identity before SIGKILL to avoid killing an unrelated reused PID.
+  // Linux: inspect /proc/<pid>/cmdline for a chromium-like executable and the
+  // exact --user-data-dir argument. If we cannot confirm, do not kill.
+  if (process.platform !== "linux") {
+    return false;
+  }
+  const procPath = `/proc/${pid}/cmdline`;
+  try {
+    const cmdline = readFileSync(procPath, "utf8");
+    const args = cmdline.split("\0").filter((a) => a.length > 0);
+    const looksChromium = args.some((a) =>
+      /(?:^|[\\/])(chromium|chromium-browser|chrome|google-chrome|headless_shell|playwright)(?:$|[\\s])/i.test(
+        a,
+      ),
+    );
+    const ownsProfile = args.some(
+      (a) => a === `--user-data-dir=${userDataDir}` || a === userDataDir,
+    );
+    return looksChromium && ownsProfile;
+  } catch {
+    return false;
+  }
+};
+
 /** PID of the live Chromium process that owns the profile, if known. */
 export const chromiumProfileOwnerPid = (
   userDataDir: string,
 ): number | undefined => {
   const pid = readPidFromLock(resolve(userDataDir));
   return pid !== undefined && isProcessAlive(pid) ? pid : undefined;
+};
+
+/**
+ * PID of the live Chromium process that owns the profile, only when the process
+ * identity can be confirmed. Used before SIGKILL to avoid killing an unrelated
+ * process after PID reuse.
+ */
+export const confirmedChromiumProfileOwnerPid = (
+  userDataDir: string,
+): number | undefined => {
+  const resolvedDir = resolve(userDataDir);
+  const pid = readPidFromLock(resolvedDir);
+  if (pid === undefined || !isProcessAlive(pid)) {
+    return undefined;
+  }
+  return isLikelyChromiumProfileOwner(pid, resolvedDir) ? pid : undefined;
 };
 
 /** True when a live Chromium process currently owns the profile. */
