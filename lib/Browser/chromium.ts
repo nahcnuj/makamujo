@@ -1,6 +1,13 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { Browser } from "automated-gameplay-transmitter";
 import type { Page, ViewportSize } from "playwright";
@@ -10,7 +17,6 @@ import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import {
   createTemporaryDirectory,
   GAME_BROWSER_TEMPORARY_DIRECTORY_PREFIX,
-  PLAYWRIGHT_FALLBACK_TEMPORARY_DIRECTORY_PREFIX,
   removeTemporaryDirectory,
 } from "../temporaryDirectory";
 
@@ -184,25 +190,235 @@ function withOwnedUserDataDir<T extends ChromiumLaunchOptions>(
 }
 
 /**
+ * Roots under which a Chromium profile may live. These come from the process
+ * environment (`cwd`), the OS (`tmpdir`/`homedir`) and never from user input,
+ * so they can anchor the containment checks below.
+ */
+const allowedChromiumProfileRoots = (): { root: string; prefix: string }[] =>
+  [resolve(process.cwd()), resolve(tmpdir()), resolve(homedir())].map(
+    (root) => ({ root, prefix: `${root}${sep}` }),
+  );
+
+export const isChromiumProfilePathAllowed = (userDataDir: string): boolean => {
+  if (!userDataDir || userDataDir.includes("\0")) {
+    return false;
+  }
+  const dir = resolve(userDataDir);
+  return allowedChromiumProfileRoots().some(
+    ({ root, prefix }) => dir === root || dir.startsWith(prefix),
+  );
+};
+
+const singletonLockPath = (userDataDir: string): string =>
+  join(userDataDir, "SingletonLock");
+
+/**
+ * Read the PID Chromium wrote into `SingletonLock`.
+ *
+ * The containment check and the filesystem reads live in the same function:
+ * CodeQL's `js/path-injection` barrier guard is function-local, so returning a
+ * validated path to another function would re-expose it at the sink. The
+ * positive `startsWith` check on the exact path handed to `fs` is the
+ * recognized barrier (the profile dir may come from
+ * `NICONAMA_COMMENT_PROFILE_DIR`).
+ */
+const readPidFromLock = (userDataDir: string): number | undefined => {
+  if (!userDataDir || userDataDir.includes("\0")) {
+    return undefined;
+  }
+  const lockPath = singletonLockPath(userDataDir);
+  for (const { prefix } of allowedChromiumProfileRoots()) {
+    if (lockPath.startsWith(prefix)) {
+      let raw: string;
+      try {
+        raw = readlinkSync(lockPath);
+      } catch {
+        try {
+          raw = readFileSync(lockPath, "utf8");
+        } catch {
+          return undefined;
+        }
+      }
+      // Chromium writes `<hostname>-<pid>` into SingletonLock.
+      const match = /^(.*)-(\d+)$/.exec(raw.trim());
+      if (match === null || match[1] !== hostname()) {
+        return undefined;
+      }
+      const pid = Number.parseInt(match[2] ?? "", 10);
+      return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    }
+  }
+  return undefined;
+};
+
+/** True when a live process may still answer for the given PID. */
+export const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const isLikelyChromiumProfileOwner = (
+  pid: number,
+  userDataDir: string,
+): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  // Confirm identity before SIGKILL to avoid killing an unrelated reused PID.
+  // Linux: inspect /proc/<pid>/cmdline for a chromium-like executable and the
+  // exact --user-data-dir argument. If we cannot confirm, do not kill.
+  if (process.platform !== "linux") {
+    return false;
+  }
+  const procPath = `/proc/${pid}/cmdline`;
+  try {
+    const cmdline = readFileSync(procPath, "utf8");
+    const args = cmdline.split("\0").filter((a) => a.length > 0);
+    const looksChromium = args.some((a) =>
+      /(?:^|[\\/])(chromium|chromium-browser|chrome|google-chrome|headless_shell|playwright)(?:$|[\\s])/i.test(
+        a,
+      ),
+    );
+    const ownsProfile = args.some(
+      (a) => a === `--user-data-dir=${userDataDir}` || a === userDataDir,
+    );
+    return looksChromium && ownsProfile;
+  } catch {
+    return false;
+  }
+};
+
+/** PID of the live Chromium process that owns the profile, if known. */
+export const chromiumProfileOwnerPid = (
+  userDataDir: string,
+): number | undefined => {
+  const pid = readPidFromLock(resolve(userDataDir));
+  return pid !== undefined && isProcessAlive(pid) ? pid : undefined;
+};
+
+/**
+ * PID of the live Chromium process that owns the profile, only when the process
+ * identity can be confirmed. Used before SIGKILL to avoid killing an unrelated
+ * process after PID reuse.
+ */
+export const confirmedChromiumProfileOwnerPid = (
+  userDataDir: string,
+): number | undefined => {
+  const resolvedDir = resolve(userDataDir);
+  const pid = readPidFromLock(resolvedDir);
+  if (pid === undefined || !isProcessAlive(pid)) {
+    return undefined;
+  }
+  return isLikelyChromiumProfileOwner(pid, resolvedDir) ? pid : undefined;
+};
+
+/** True when a live Chromium process currently owns the profile. */
+export const isChromiumProfileInUse = (userDataDir: string): boolean =>
+  chromiumProfileOwnerPid(userDataDir) !== undefined;
+
+/** The CDP endpoint Chromium writes into its profile on launch. */
+export type DevToolsActivePort = {
+  port: number;
+  browserWSPath: string;
+};
+
+/**
+ * Read the CDP port/path Chromium wrote into the profile.
+ *
+ * The profile directory may come from `NICONAMA_COMMENT_PROFILE_DIR`, so every
+ * filesystem access stays inside a positive `startsWith` containment branch
+ * (the CodeQL-recognized barrier; see `readPidFromLock`).
+ */
+export const readDevToolsActivePort = (
+  userDataDir: string,
+): DevToolsActivePort | undefined => {
+  if (!userDataDir || userDataDir.includes("\0")) {
+    return undefined;
+  }
+  const activePortPath = join(resolve(userDataDir), "DevToolsActivePort");
+  for (const { prefix } of allowedChromiumProfileRoots()) {
+    if (activePortPath.startsWith(prefix)) {
+      let raw: string;
+      try {
+        raw = readFileSync(activePortPath, "utf8");
+      } catch {
+        return undefined;
+      }
+      const [portLine, pathLine] = raw.trim().split(/\r?\n/);
+      const port = Number.parseInt(portLine ?? "", 10);
+      if (
+        !Number.isInteger(port) ||
+        port <= 0 ||
+        port > 65_535 ||
+        pathLine === undefined ||
+        !pathLine.startsWith("/devtools/browser/")
+      ) {
+        return undefined;
+      }
+      return { port, browserWSPath: pathLine };
+    }
+  }
+  return undefined;
+};
+
+/**
  * Remove stale Chromium profile lock files that can block relaunch after a crash
  * (ProcessSingleton / SingletonLock errors). Ported from main #425.
+ *
+ * A lock held by a live process is never removed: deleting it would allow two
+ * Chromium instances to use (and corrupt) the same profile. The long-lived
+ * comment browser owns the profile; `bin/x/reserve.ts` attaches to it over CDP
+ * instead of opening the profile a second time.
  */
 export function cleanupChromiumLockFiles(userDataDir: string): void {
-  if (!existsSync(userDataDir)) {
+  if (!userDataDir || userDataDir.includes("\0")) {
     return;
   }
-  const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
-  for (const lockFile of lockFiles) {
-    const lockPath = join(userDataDir, lockFile);
-    if (!existsSync(lockPath)) continue;
-    try {
-      rmSync(lockPath, { force: true, recursive: true });
-      console.warn(`[WARN] cleaned up lock file: ${lockPath}`);
-    } catch (err) {
-      console.warn(
-        `[WARN] failed to clean up lock file ${lockPath}:`,
-        err instanceof Error ? err.message : String(err),
-      );
+  const resolvedDir = resolve(userDataDir);
+  for (const {
+    root: resolvedRoot,
+    prefix: rootPrefix,
+  } of allowedChromiumProfileRoots()) {
+    // Positive startsWith containment check (CodeQL-recognized barrier).
+    if (resolvedDir.startsWith(rootPrefix)) {
+      const relDir = relative(resolvedRoot, resolvedDir);
+      if (!relDir || relDir.startsWith("..") || isAbsolute(relDir)) {
+        return;
+      }
+      // Rebuild from trusted root + validated relative path for fs operations.
+      const safeDir = join(resolvedRoot, relDir);
+      if (!existsSync(safeDir)) {
+        return;
+      }
+      if (isChromiumProfileInUse(safeDir)) {
+        return;
+      }
+      const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
+      for (const lockFile of lockFiles) {
+        const relLock = relative(safeDir, join(safeDir, lockFile));
+        if (!relLock || relLock.startsWith("..") || isAbsolute(relLock)) {
+          continue;
+        }
+        const safeLockPath = join(safeDir, relLock);
+        if (!existsSync(safeLockPath)) continue;
+        try {
+          rmSync(safeLockPath, { force: true, recursive: true });
+          console.warn(`[WARN] cleaned up lock file: ${safeLockPath}`);
+        } catch (err) {
+          console.warn(
+            `[WARN] failed to clean up lock file ${safeLockPath}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
+      return;
     }
   }
 }
@@ -214,12 +430,22 @@ const isTransientLaunchError = (message: string): boolean =>
 
 /**
  * Launch a persistent context with the correct executable resolution.
- * Retries transient subprocess errors and cleans stale lock files (#425, #431 from main).
+ * Retries transient subprocess errors and cleans stale lock files (#425, #431
+ * from main). A profile held by a live process is never stolen: the long-lived
+ * comment browser owns it and `bin/x/reserve.ts` attaches over CDP. A fallback
+ * launch fails loudly instead of opening a second instance.
  */
 export async function launchPersistentContext(
   userDataDir: string,
   options: Record<string, unknown> = {},
 ) {
+  return await launchPersistentContextInner(userDataDir, options);
+}
+
+const launchPersistentContextInner = async (
+  userDataDir: string,
+  options: Record<string, unknown> = {},
+) => {
   cleanupChromiumLockFiles(userDataDir);
 
   const baseOptions = { ...options };
@@ -256,35 +482,10 @@ export async function launchPersistentContext(
       const message = err instanceof Error ? err.message : String(err);
       lastError = err instanceof Error ? err : new Error(message);
 
-      if (/ProcessSingleton|SingletonLock/i.test(message)) {
-        const tmpDir = createTemporaryDirectory(
-          PLAYWRIGHT_FALLBACK_TEMPORARY_DIRECTORY_PREFIX,
-        );
-        try {
-          cleanupChromiumLockFiles(tmpDir);
-          console.warn(
-            "[WARN] userDataDir locked, retrying with temp dir",
-            tmpDir,
-          );
-          const fallbackContext = await launchWithFallback(
-            () =>
-              chromium.launchPersistentContext(
-                tmpDir,
-                withOwnedUserDataDir(launchOpts, tmpDir),
-              ),
-            () =>
-              playwright.chromium.launchPersistentContext(tmpDir, launchOpts),
-          );
-          fallbackContext.on("close", () => {
-            removeTemporaryDirectory(tmpDir);
-          });
-          return fallbackContext;
-        } catch {
-          // Never leave the fallback profile behind when the launch fails.
-          removeTemporaryDirectory(tmpDir);
-        }
-      }
-
+      // Do not fall back to a throwaway profile on ProcessSingleton: doing so
+      // silently turns a signed-in reservation/comment profile into a signed-out
+      // one. The resident comment browser owns the profile; if a second launch
+      // still happens, fail loudly instead of writing into the wrong profile.
       if (isTransientLaunchError(message) && attempt < maxRetries - 1) {
         const delayMs = baseRetryDelayMs * 2 ** attempt;
         console.warn(
@@ -298,7 +499,7 @@ export async function launchPersistentContext(
     }
   }
   throw lastError ?? new Error("launchPersistentContext failed");
-}
+};
 
 /**
  * Keep the game window painting while it is backgrounded or occluded.

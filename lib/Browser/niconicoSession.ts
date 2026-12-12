@@ -1,3 +1,11 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 /**
@@ -19,10 +27,74 @@ export const NICONICO_SESSION_COOKIE_PREFIX = "user_session";
 /** X display owned by `makamujo-login-xvfb.service`, used only for sign-in. */
 export const LOGIN_DISPLAY = ":11";
 
+/**
+ * The long-lived comment browser is headed on the sign-in display, so that a
+ * human can open a new tab there (through noVNC) and re-login without touching
+ * the comment tab. The Xvfb unit itself is on-demand, so the browser starts it
+ * before launching Chromium.
+ */
+export const LOGIN_XVFB_UNIT = "makamujo-login-xvfb.service";
+
 export const NOVNC_UNIT = "makamujo-novnc.service";
 
 export const NOVNC_URL =
   "http://127.0.0.1:6080/vnc.html?path=websockify&autoconnect=true&resize=scale";
+
+export const defaultNoVncReserveOwnerPath = (): string =>
+  "var/novnc-reserve-owner";
+
+/**
+ * reserve.ts marks the noVNC viewer as its own while it is using it. The
+ * resident sign-in viewer must not stop the viewer during that window; it will
+ * retry after reserve clears the marker (or crashes and leaves a stale one).
+ */
+export const markNoVncReserveOwner = (
+  path = defaultNoVncReserveOwnerPath(),
+): void => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${process.pid}\n`, "utf-8");
+};
+
+export const clearNoVncReserveOwner = (
+  path = defaultNoVncReserveOwnerPath(),
+): void => {
+  try {
+    unlinkSync(path);
+  } catch {
+    // already gone
+  }
+};
+
+const isProcessAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * True only while a live reserve.ts process owns the noVNC viewer. A stale
+ * marker left behind by a crashed/killed reserve is ignored so the resident
+ * viewer can recover it.
+ */
+export const isNoVncReserveOwned = (
+  path = defaultNoVncReserveOwnerPath(),
+): boolean => {
+  if (!existsSync(path)) return false;
+  try {
+    const pid = Number.parseInt(readFileSync(path, "utf-8").trim(), 10);
+    if (Number.isFinite(pid) && pid > 0) {
+      return isProcessAlive(pid);
+    }
+  } catch {
+    // unreadable marker: treat as owned only while the file exists? safer to
+    // allow stop so a broken marker does not pin the viewer open forever.
+    return false;
+  }
+  return false;
+};
 
 /** Minimal cookie shape, so callers may pass Playwright cookies directly. */
 export interface CookieLike {
@@ -79,6 +151,18 @@ export async function waitForNiconicoSession(
 
 export type SystemctlRunner = (args: readonly string[]) => Promise<number>;
 
+const setUnitRunning = async (
+  unit: string,
+  running: boolean,
+  run: SystemctlRunner,
+): Promise<void> => {
+  const action = running ? "start" : "stop";
+  const code = await run(["systemctl", action, unit]);
+  if (code !== 0) {
+    throw new Error(`systemctl ${action} ${unit} exited with ${code}`);
+  }
+};
+
 /**
  * Start or stop the on-demand noVNC unit. Throws on a non-zero exit so the
  * caller can decide whether the missing viewer is fatal.
@@ -87,12 +171,32 @@ export async function setNoVncRunning(
   running: boolean,
   run: SystemctlRunner,
 ): Promise<void> {
-  const action = running ? "start" : "stop";
-  const code = await run(["systemctl", action, NOVNC_UNIT]);
-  if (code !== 0) {
-    throw new Error(`systemctl ${action} ${NOVNC_UNIT} exited with ${code}`);
-  }
+  await setUnitRunning(NOVNC_UNIT, running, run);
 }
+
+/**
+ * Start the sign-in X display that hosts the headed comment browser (the noVNC
+ * unit requires it, but the browser itself needs it before noVNC is started).
+ */
+export async function setLoginDisplayRunning(
+  running: boolean,
+  run: SystemctlRunner,
+): Promise<void> {
+  await setUnitRunning(LOGIN_XVFB_UNIT, running, run);
+}
+
+/**
+ * Resolve the login state when both the cookie jar and the page's embedded
+ * `user.isLoggedIn` are available.
+ *
+ * Cookies are authoritative: signing in on a new tab updates them immediately,
+ * while the already-open comment tab keeps its stale embedded value until it
+ * reloads. Only fall back to the embedded flag when the cookie read failed.
+ */
+export const resolveNiconicoLoginState = (
+  cookieLoggedIn: boolean | undefined,
+  embeddedLoggedIn: boolean | undefined,
+): boolean => cookieLoggedIn ?? embeddedLoggedIn ?? false;
 
 /** `systemctl` runner backed by Bun.spawn; exported for reuse and testing. */
 export const runSystemctl: SystemctlRunner = async (args) => {

@@ -19,20 +19,45 @@ export const STREAM_END_SPEECHES = [
   "次回の配信もお楽しみに！",
 ] as const;
 
+/** 表示ゆれ（全角数字・空白）を吸収してから比較する。 */
+const normalizeForMatch = (rawComment: string): string =>
+  rawComment.normalize("NFKC").replace(/\s+/g, " ").trim();
+
+const normalizeForExactMatch = (rawComment: string): string =>
+  normalizeForMatch(rawComment).replace(/ /g, "");
+
+const CRUISE_QUOTE_START_EXACT = normalizeForExactMatch(
+  CRUISE_QUOTE_START_COMMENT,
+);
+const STREAM_END_ONE_MINUTE_EXACT = normalizeForExactMatch(
+  STREAM_END_ONE_MINUTE_COMMENT,
+);
+
 export const isCruiseQuoteStart = (rawComment: string): boolean =>
-  rawComment === CRUISE_QUOTE_START_COMMENT;
+  normalizeForExactMatch(rawComment) === CRUISE_QUOTE_START_EXACT;
 
 export const isStreamEndOneMinute = (rawComment: string): boolean =>
-  rawComment === STREAM_END_ONE_MINUTE_COMMENT;
+  normalizeForExactMatch(rawComment) === STREAM_END_ONE_MINUTE_EXACT;
 
-export const isAdCompletedComment = (rawComment: string): boolean =>
-  rawComment.endsWith("広告しました");
+export const isAdCompletedComment = (rawComment: string): boolean => {
+  const text = normalizeForMatch(rawComment);
+  // 実際の広告完了システムメッセージは「...さんが...広告...しました/完了」の定型。
+  // 視聴者の通常コメント（例: 「広告見ました」）を誤判定しないよう構造で照合する。
+  return /(?:^|】).+さんが.*?広告(?:しました|が完了しました|をリクエストして広告が完了しました)$/.test(
+    text,
+  );
+};
 
 /** Extract advertiser display name from ad system comment (legacy slice rules). */
 export const extractAdName = (rawComment: string): string => {
-  return rawComment.slice(
-    rawComment.indexOf("】") + "】".length,
-    rawComment.lastIndexOf("さんが"),
+  const text = normalizeForMatch(rawComment);
+  const name = /^(.+?)さんが/.exec(text.slice(text.lastIndexOf("】") + 1));
+  if (name?.[1] !== undefined) {
+    return name[1];
+  }
+  return text.slice(
+    text.indexOf("】") + "】".length,
+    text.lastIndexOf("さんが"),
   );
 };
 

@@ -1,4 +1,8 @@
 import { normalizePublishedStreamState } from "../../streamState";
+import {
+  normalizeProgramUrl,
+  type WatchPageProgram,
+} from "../broadcasting/watchPageProgram";
 import type { DisplayedStatistics } from "../broadcasting/watchPageStatistics";
 import type {
   PublishedStreamPayload,
@@ -33,6 +37,9 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 
 const definedNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+const definedString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
 
 /**
  * ページの今回値 → PUT / POST にある値 → 直前の自己収集、の順で採る。
@@ -172,6 +179,141 @@ export const mergePublishedProgramInfo = (
     ...incoming,
     niconama: mergeNiconama(prev.niconama, incoming.niconama),
   };
+};
+
+/**
+ * 配信ページから読んだ番組情報を、公開ペイロードの `niconama` 更新へ変換する。
+ * 数値統計（視聴者数など）は含めない。既存の `mergePublishedProgramInfo` と
+ * 組み合わせて、POST /api/meta が持っていない項目だけを補う。
+ */
+export const watchPageProgramToPublished = (
+  program: WatchPageProgram,
+): unknown => {
+  const meta: Record<string, unknown> = {};
+  if (program.title.length > 0) {
+    meta.title = program.title;
+  }
+  if (program.url.length > 0) {
+    meta.url = program.url;
+  }
+  if (program.startTime !== undefined && program.startTime > 0) {
+    meta.start = program.startTime;
+  }
+  if (program.isLive === false) {
+    return { niconama: { type: "offline" } };
+  }
+  return {
+    niconama: {
+      ...(program.isLive === true ? { type: "live" } : {}),
+      ...(Object.keys(meta).length > 0 ? { meta } : {}),
+    },
+  };
+};
+
+/**
+ * 配信ページから読んだ番組情報を、既存の公開ペイロードへ「持たない項目だけ」
+ * 補う。POST /api/meta（わんコメ）が持つタイトル / URL / 開始時刻は上書き
+ * しない。番組が切り替わった（URL が変わった）場合だけ、ページ側を新しい
+ * 番組として反映する。
+ *
+ * status が読めない（isLive === undefined）周期では、既存の live / offline を
+ * 維持する。明示的にオフラインと読めたときだけ offline へ落とす。
+ */
+export const mergeWatchPageProgramInfo = (
+  previous: unknown,
+  program: WatchPageProgram | undefined,
+): unknown => {
+  if (program === undefined) {
+    return previous;
+  }
+  const prev = asRecord(previous);
+  if (prev === undefined) {
+    // 状態が読めない周期で空の lastPublished を作ると、base 選択が
+    // lastPublished に切り替わって agent 側の niconama を落とす。何も
+    // 公開していないときは undefined のままにして agent 側を土台にする。
+    return program.isLive === undefined
+      ? previous
+      : watchPageProgramToPublished(program);
+  }
+  const prevNiconama = asRecord(prev.niconama);
+  if (prevNiconama === undefined) {
+    return {
+      ...prev,
+      ...(watchPageProgramToPublished(program) as Record<string, unknown>),
+    };
+  }
+
+  const prevMeta = asRecord(prevNiconama.meta) ?? {};
+  const prevUrl = definedString(prevMeta.url);
+  const pageUrl = definedString(program.url);
+  const programChanged =
+    prevUrl !== undefined &&
+    pageUrl !== undefined &&
+    normalizeProgramUrl(prevUrl) !== normalizeProgramUrl(pageUrl);
+  // Previous meta had no URL, so we cannot prove same-program by URL.
+  // When the page reports a live program, prefer the page identity over stale
+  // carried-over title/start from an unknown previous program.
+  const shouldReplaceIdentity =
+    programChanged ||
+    (program.isLive === true && pageUrl !== undefined && prevUrl === undefined);
+
+  // When explicitly offline, do not keep stale program identity fields.
+  if (program.isLive === false) {
+    const meta: Record<string, unknown> = { ...prevMeta };
+    delete meta.title;
+    delete meta.url;
+    delete meta.start;
+    const niconama: Record<string, unknown> = {
+      ...prevNiconama,
+      type: "offline",
+    };
+    if (Object.keys(meta).length > 0) {
+      niconama.meta = meta;
+    } else {
+      delete niconama.meta;
+    }
+    return { ...prev, niconama };
+  }
+
+  const meta: Record<string, unknown> = { ...prevMeta };
+  const isFilled = (value: unknown): boolean =>
+    value !== undefined && value !== null && value !== "";
+  const fillIfMissing = (
+    key: "title" | "url" | "start",
+    value: unknown,
+  ): void => {
+    if (value === undefined) {
+      return;
+    }
+    if (shouldReplaceIdentity || !isFilled(meta[key])) {
+      meta[key] = value;
+    }
+  };
+  fillIfMissing("title", definedString(program.title));
+  fillIfMissing("url", pageUrl);
+  fillIfMissing(
+    "start",
+    program.startTime !== undefined && program.startTime > 0
+      ? program.startTime
+      : undefined,
+  );
+
+  let type = prevNiconama.type;
+  if (
+    program.isLive === true &&
+    (type === undefined || type !== "live" || shouldReplaceIdentity)
+  ) {
+    type = "live";
+  }
+
+  const niconama: Record<string, unknown> = { ...prevNiconama };
+  if (type !== undefined) {
+    niconama.type = type;
+  }
+  if (Object.keys(meta).length > 0) {
+    niconama.meta = meta;
+  }
+  return { ...prev, niconama };
 };
 
 /**
