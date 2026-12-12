@@ -459,6 +459,12 @@ ${moduleRowsHtml}
         <code>docs/</code> を GitHub Pages へデプロイします。つまり、main のソースコードが変わるたびに
         この設計ページも自動で更新されます。
       </p>
+      <p class="note">
+        <code>GITHUB_TOKEN</code> によるマージでは GitHub Actions の push イベントが発生しないため、
+        その場合でも更新されるように <code>pages.yml</code> は <code>workflow_dispatch</code> でも
+        起動できます。マージ後の <code>auto-merge.yml</code> が <code>pages.yml</code> を明示的に
+        dispatch します（<code>cd.yml</code> は makamujo 本体のデプロイ専用です）。
+      </p>
       <p>
         描画用 Mermaid のバージョンと SRI は、devDependency の <code>mermaid</code>（現在
         <code>${esc(mermaidAsset.version)}</code>）から生成時に算出します。Dependabot が

@@ -7,7 +7,8 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  # 呼び出し先の workflow が `gh workflow run` で cd.yml を dispatch するため必須。
+  # 呼び出し先の workflow と dispatch-pages ジョブが `gh workflow run` で
+  # cd.yml / pages.yml を dispatch するため必須。
   # ここを grants しないと workflow 自体の検証エラー（startup_failure）になる。
   actions: write
 
@@ -21,3 +22,32 @@ jobs:
       merge-method: squash
       # GITHUB_TOKEN のマージでは push イベントが起きないため、デプロイは明示的に起動する
       post-merge-dispatch: cd.yml
+
+  dispatch-pages:
+    # cd.yml は makamujo 本体のデプロイ専用なので、ドキュメントの Pages 配信は
+    # ここで起動する。GITHUB_TOKEN によるマージでは push イベントが発生せず、
+    # pages.yml の push トリガーだけでは空更新になるため。
+    needs: enable
+    if: >-
+      always() &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.draft == false &&
+      github.event.review.state == 'approved' &&
+      github.event.review.author_association == 'OWNER'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch GitHub Pages deployment if merged
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          state="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json state --jq .state)"
+          if [ "$state" != "MERGED" ]; then
+            echo "$GH_REPO#$PR_NUMBER is not merged yet; skipping pages dispatch"
+            exit 0
+          fi
+          echo "dispatching pages.yml for $GH_REPO#$PR_NUMBER"
+          gh workflow run pages.yml --repo "$GH_REPO" --ref main
