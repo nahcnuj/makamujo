@@ -65,6 +65,12 @@ export type NiconamaCommentSourceOptions = {
    * 用意して、常駐ブラウザの新しいタブで再ログインできるようにする。
    */
   onSignedOut?: () => void | Promise<void>;
+  /**
+   * サインアウト後に再ログインできたことを検知したとき（signed-out ->
+   * signed-in の遷移）。呼び出し側はサインイン用に起動した noVNC ビューアを
+   * 止める。表示 :11 と常駐ブラウザは止めない。
+   */
+  onSignedIn?: () => void | Promise<void>;
   /** テスト用。 */
   now?: () => number;
 };
@@ -258,6 +264,7 @@ export const startNiconamaCommentSource = (
         return;
       }
 
+      const previousSignedIn = signedIn;
       if (result.isLoggedIn !== signedIn) {
         signedIn = result.isLoggedIn;
         if (signedIn) {
@@ -266,6 +273,13 @@ export const startNiconamaCommentSource = (
           log.warn(
             "[WARN] niconama comment source is signed out; open a new tab in the browser on noVNC (display :11) and sign in. The comment tab stays open and resumes on its own.",
           );
+        }
+      }
+      if (previousSignedIn === false && signedIn === true) {
+        try {
+          await options.onSignedIn?.();
+        } catch (error) {
+          reportFailure(error);
         }
       }
       if (result.isLoggedIn === false) {

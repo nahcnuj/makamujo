@@ -34,6 +34,7 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
+import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
 import {
@@ -52,12 +53,7 @@ import {
   STREAM_BASELINE_BASENAME,
   saveStreamBaseline,
 } from "./lib/application/streamBaselineStore";
-import {
-  NOVNC_URL,
-  runSystemctl,
-  setLoginDisplayRunning,
-  setNoVncRunning,
-} from "./lib/Browser/niconicoSession";
+import { runSystemctl, setNoVncRunning } from "./lib/Browser/niconicoSession";
 import type { WatchPageProgram } from "./lib/domain/broadcasting/watchPageProgram";
 import {
   type DisplayedStatistics,
@@ -850,44 +846,31 @@ const watchPageStatisticsSource = startWatchPageStatisticsSource({
 // 統計用ブラウザとは別実体にする（ログイン状態にすると広告の出方が変わり、
 // freeze watchdog が測る映像の動きに影響しうるため）。カーソルは `var/` に
 // 残し、再起動 / ページ再読み込みで過去コメントを二重処理しない。
-// 既定では無効。実機の signed-in VPS で検証したうえで
-// `NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示したときだけ有効になる
-// （統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効）。
+// コードの既定は無効だが、本番の systemd unit が
+// `NICONAMA_COMMENT_SOURCE_ENABLED=1` を設定するため、デプロイで有効になる。
+// 統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効。
 const commentCursorPath = resolve(
   process.cwd(),
   "var",
   COMMENT_CURSOR_BASENAME,
 );
 
-// 常駐コメントブラウザは表示 :11（noVNC）で headed のまま動く。サインアウト
-// したら、人間がそのブラウザの新しいタブで再ログインできるよう noVNC を用意
-// する。読み取り周期ごとに呼ばれるので、起動試行は分単位で間引く（reserve が
+// 常駐コメントブラウザは表示 :11 で headed のまま動く。サインアウトしたら、
+// 人間がそのブラウザの新しいタブで再ログインできるよう noVNC を用意する。
+// 読み取り周期ごとに呼ばれるので、起動試行は分単位で間引く（reserve が
 // 終了時に noVNC を止めても、まだサインアウトなら次の試行で戻る）。
-let signInDisplayAttemptedAt = 0;
-const ensureSignInDisplay = async (): Promise<void> => {
-  const now = Date.now();
-  if (now - signInDisplayAttemptedAt < 60_000) {
-    return;
-  }
-  signInDisplayAttemptedAt = now;
-  try {
-    await setLoginDisplayRunning(true, runSystemctl);
-    await setNoVncRunning(true, runSystemctl);
-    console.warn(
-      `[WARN] niconama comment source is signed out; open ${NOVNC_URL} through an SSH tunnel and sign in in a new tab. The comment tab stays open.`,
-    );
-  } catch (err) {
-    console.warn(
-      "[WARN] failed to prepare the noVNC sign-in display:",
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-};
+// noVNC を止めても表示 :11 と常駐ブラウザは止まらない（両者は常駐側が所有）。
+// サインインに戻ったら、ここで起動したビューアだけを止める。
+const signInViewer = createSignInViewer({
+  start: () => setNoVncRunning(true, runSystemctl),
+  stop: () => setNoVncRunning(false, runSystemctl),
+});
 
 const niconamaCommentSource = startNiconamaCommentSource({
   loadCursor: () => loadCommentCursor(commentCursorPath),
   saveCursor: (cursor) => saveCommentCursor(commentCursorPath, cursor),
-  onSignedOut: ensureSignInDisplay,
+  onSignedOut: () => signInViewer.onSignedOut(),
+  onSignedIn: () => signInViewer.onSignedIn(),
   onComments: (comments) => {
     agent.postComments(comments);
     broadcastCurrentPayloadLocal("onComment");

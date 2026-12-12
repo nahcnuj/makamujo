@@ -1,0 +1,15 @@
+[Unit]
+Description=Makamujo Niconico sign-in display :11 (on-demand)
+After=network.target
+# The display is owned by the resident comment browser, not by the noVNC
+# viewer. Do NOT make this unit part of the noVNC unit: stopping the viewer
+# would stop this Xvfb and take the headed browser (and comments) with it.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/Xvfb :11 -screen 0 1280x1024x24 -ac +extension GLX +render -noreset
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

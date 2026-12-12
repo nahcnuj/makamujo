@@ -10,6 +10,7 @@ import {
   type NiconamaCommentSourceOptions,
   startNiconamaCommentSource,
 } from "./niconamaCommentSource";
+import { createSignInViewer } from "./signInViewer";
 
 const program = (
   overrides: Partial<WatchPageProgram> = {},
@@ -803,6 +804,58 @@ describe("startNiconamaCommentSource", () => {
     expect(stub.calls.created).toBe(1);
     await source.stop();
     expect(stub.calls.discarded).toBe(1);
+  });
+
+  it("asks the caller to stop the sign-in viewer after signing in again", async () => {
+    const stub = createStubBrowser([
+      reading({ isLoggedIn: true }),
+      reading({ isLoggedIn: false }),
+      reading({ isLoggedIn: true }),
+    ]);
+    let signedInCalls = 0;
+    const source = startSource(stub, {
+      onSignedIn: () => {
+        signedInCalls += 1;
+      },
+    });
+    await source.ready;
+    // The first read is already signed in; no viewer was shown for it.
+    expect(signedInCalls).toBe(0);
+
+    await source.readOnce();
+    expect(signedInCalls).toBe(0);
+
+    await source.readOnce();
+    expect(signedInCalls).toBe(1);
+    await source.stop();
+  });
+
+  it("starts the sign-in viewer on sign-out and stops it after re-login", async () => {
+    const stub = createStubBrowser([
+      reading({ isLoggedIn: false }),
+      reading({ isLoggedIn: true }),
+    ]);
+    const viewerCalls: string[] = [];
+    const viewer = createSignInViewer({
+      start: async () => {
+        viewerCalls.push("start");
+      },
+      stop: async () => {
+        viewerCalls.push("stop");
+      },
+      log: silentLog,
+    });
+    const source = startSource(stub, {
+      onSignedOut: () => viewer.onSignedOut(),
+      onSignedIn: () => viewer.onSignedIn(),
+    });
+
+    await source.ready;
+    expect(viewerCalls).toEqual(["start"]);
+
+    await source.readOnce();
+    expect(viewerCalls).toEqual(["start", "stop"]);
+    await source.stop();
   });
 
   it("logs an unknown comment type instead of silently treating it as system", async () => {

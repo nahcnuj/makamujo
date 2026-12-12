@@ -7,6 +7,7 @@ import {
   COMMENT_BROWSER_CDP_HOST,
   type CommentBrowserCdpEndpoint,
   defaultCommentBrowserCdpEndpointPath,
+  inspectCommentBrowserCdpEndpoint,
   isCommentBrowserEndpointForProfile,
   parseCommentBrowserCdpEndpoint,
   readCommentBrowserCdpEndpoint,
@@ -126,6 +127,47 @@ describe("comment browser CDP endpoint", () => {
       expect(
         resolveCommentBrowserCdpEndpoint(endpointPath, profileDir),
       ).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(profileDir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a live same-profile endpoint as in use even while its port is stale", () => {
+    const profileDir = createProfile();
+    const dir = mkdtempSync(join(tmpdir(), "comment-endpoint-inspect-"));
+    try {
+      const endpointPath = join(dir, COMMENT_BROWSER_CDP_ENDPOINT_BASENAME);
+      const endpoint = endpointFor({
+        profileDir,
+        serverPid: process.pid,
+      });
+      writeCommentBrowserCdpEndpoint(endpointPath, endpoint);
+      expect(
+        inspectCommentBrowserCdpEndpoint(endpointPath, profileDir),
+      ).toEqual({ live: true, endpoint });
+
+      // The browser may recreate itself; the server still owns the profile, so
+      // reserve must try to attach instead of launching a second browser.
+      writeFileSync(
+        join(profileDir, "DevToolsActivePort"),
+        "41235\n/devtools/browser/other\n",
+      );
+      expect(
+        inspectCommentBrowserCdpEndpoint(endpointPath, profileDir),
+      ).toEqual({ live: true, endpoint });
+
+      // Another profile or a dead owner is not in use.
+      expect(
+        inspectCommentBrowserCdpEndpoint(endpointPath, `${profileDir}-other`),
+      ).toEqual({ live: false });
+      writeCommentBrowserCdpEndpoint(endpointPath, {
+        ...endpoint,
+        serverPid: 2_147_483_647,
+      });
+      expect(
+        inspectCommentBrowserCdpEndpoint(endpointPath, profileDir),
+      ).toEqual({ live: false });
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(profileDir, { recursive: true, force: true });

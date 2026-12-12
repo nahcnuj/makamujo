@@ -3,12 +3,11 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type BrowserContext, chromium, type Page } from "playwright";
+import { chromium, type Page } from "playwright";
 import { launchPersistentContext } from "../../lib/Browser/chromium";
 import {
-  COMMENT_BROWSER_CDP_HOST,
   defaultCommentBrowserCdpEndpointPath,
-  resolveCommentBrowserCdpEndpoint,
+  inspectCommentBrowserCdpEndpoint,
 } from "../../lib/Browser/commentBrowserEndpoint";
 import {
   hasNiconicoSession,
@@ -18,6 +17,7 @@ import {
   setNoVncRunning,
   waitForNiconicoSession,
 } from "../../lib/Browser/niconicoSession";
+import { openReservationSession } from "../../lib/Browser/reservationSession";
 import { findLatestProgramEndAt } from "../../lib/domain/broadcasting/broadcastHistory";
 
 const {
@@ -107,13 +107,15 @@ const launchOptions = {
 };
 
 type ReservationSession = {
-  context: BrowserContext;
+  context: Awaited<ReturnType<typeof launchPersistentContext>>;
   page: Page;
   /**
    * True when the page lives in the resident comment browser. That browser owns
    * the profile and process, so this run closes only its own page.
    */
   attached: boolean;
+  /** Close only the page (attached) or context (standalone) this run opened. */
+  release: () => Promise<void>;
 };
 
 const launchStandaloneSession = async (
@@ -124,8 +126,19 @@ const launchStandaloneSession = async (
     ...launchOptions,
   });
   const page = context.pages()[0] ?? (await context.newPage());
-  return { context, page, attached: false };
+  return {
+    context,
+    page,
+    attached: false,
+    release: () => context.close(),
+  };
 };
+
+const profileDir = resolve(userDataDir);
+const endpointPresence = inspectCommentBrowserCdpEndpoint(
+  defaultCommentBrowserCdpEndpointPath(),
+  profileDir,
+);
 
 /**
  * Prefer the resident comment browser: it owns the profile, so opening the
@@ -133,46 +146,22 @@ const launchStandaloneSession = async (
  * over CDP keeps comments flowing while the reservation runs, and this run
  * closes only the page it opened.
  *
- * When the comment browser is not running (feature disabled or a dev shell),
- * fall back to the standalone launch so `reserve.ts` still works on its own.
+ * When no live resident browser owns this profile (feature disabled or a dev
+ * shell), fall back to the standalone launch so `reserve.ts` still works on
+ * its own. A live endpoint that cannot be attached to is an error: launching a
+ * standalone browser would collide with the profile the resident process owns.
  */
-const openReservationSession = async (): Promise<ReservationSession> => {
-  const endpoint = resolveCommentBrowserCdpEndpoint(
-    defaultCommentBrowserCdpEndpointPath(),
-    resolve(userDataDir),
-  );
-  if (endpoint !== undefined) {
-    try {
-      const browser = await chromium.connectOverCDP(
-        `http://${COMMENT_BROWSER_CDP_HOST}:${endpoint.port}`,
-      );
-      const context = browser.contexts()[0];
-      if (context !== undefined) {
-        const page = await context.newPage();
-        console.debug(
-          `Attached to the resident comment browser over CDP (${COMMENT_BROWSER_CDP_HOST}:${endpoint.port}); the comment tab stays open.`,
-        );
-        return { context, page, attached: true };
-      }
-    } catch (err) {
-      console.warn(
-        "[WARN] failed to attach to the resident comment browser; falling back to a standalone browser:",
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-  }
-
-  console.debug("No resident comment browser; launching a standalone one.");
-  setLoginDisplay(!headless);
-  return await launchStandaloneSession(!headless);
-};
-
-const session = await openReservationSession();
+const session = await openReservationSession({
+  endpoint: endpointPresence.live ? endpointPresence.endpoint : undefined,
+  connectOverCDP: (url) => chromium.connectOverCDP(url),
+  launchStandalone: async () => {
+    setLoginDisplay(!headless);
+    return await launchStandaloneSession(!headless);
+  },
+});
 // Signal handlers exit before the `finally` below runs, so record how to let go
 // of the page this run owns as soon as the session exists.
-releaseReservationPage = session.attached
-  ? () => session.page.close()
-  : () => session.context.close();
+releaseReservationPage = () => session.release();
 const readCookies = () => session.context.cookies("https://www.nicovideo.jp");
 
 // The garage live history needs a session, so an unauthenticated visit lands on
@@ -388,16 +377,13 @@ try {
   } while (cont);
 } finally {
   await stopNoVnc();
-  if (session.attached) {
-    // Only this run's page goes away. The resident browser and the comment tab
-    // it keeps open survive, so comment acquisition resumes immediately.
-    await session.page.close().catch((err) => {
-      console.warn(
-        "[WARN] failed to close the reservation page:",
-        err instanceof Error ? err.message : String(err),
-      );
-    });
-  } else {
-    await session.context.close();
-  }
+  // Only this run's page goes away when attached. The resident browser and the
+  // comment tab it keeps open survive, so comment acquisition resumes
+  // immediately. A standalone run closes the context it opened itself.
+  await session.release().catch((err) => {
+    console.warn(
+      "[WARN] failed to close the reservation page:",
+      err instanceof Error ? err.message : String(err),
+    );
+  });
 }

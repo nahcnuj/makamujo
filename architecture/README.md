@@ -162,7 +162,12 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 `getCurrentStreamPayload` でもマージされる（`POST /api/meta` が持たない
 項目を補う）。
 
-### 実機確認チェックリスト（未実施なら既定無効のまま）
+### 実機確認チェックリスト（デプロイ後に実放送で確認）
+
+本番 unit は `NICONAMA_COMMENT_SOURCE_ENABLED=1` を設定済みなので、
+マージ＝デプロイで有効になる。以下はデプロイ後の実放送で確認し、結果を
+この節へ追記する運用にする（コードの既定は無効のままで、有効化は unit が
+明示的に行う）。
 
 - [ ] 放送者ログイン状態の配信ページでコメント一覧 DOM から `CommentData` 各項目が取れるか（`comment` / `no` / `name` / `anonymity` / `isOwner` / `userId` / `hasGift`）
 - [ ] 匿名コメントで `a:` ハッシュ等の個人識別情報を保存しないこと（現行挙動維持）
@@ -171,13 +176,11 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - [ ] コメント一覧の仮想化・古いコメント間引き・自動スクロール要否・MutationObserver で追従できるか
 - [ ] 番組切り替え（同一タイトル次枠）時のページ挙動（自動遷移/開き直し要否）
 - [ ] `reserve.ts` が常駐ブラウザへ CDP 接続して実行でき、実行中もコメント取得が止まらない（終了後も常駐ブラウザとコメントタブが残る）
-- [ ] signed-out 検知後、noVNC（`:11`）の同じブラウザで新しいタブを開いて再ログインすると、コメントタブはそのまま取得を再開する
+- [ ] signed-out 検知後、noVNC（`:11`）の同じブラウザで新しいタブを開いて再ログインすると、コメントタブはそのまま取得を再開し、サインイン復帰後に noVNC ビューアだけが止まる（表示 `:11` と常駐ブラウザは残る）
 - [ ] 既存 PUT コメント投入経路との二重処理が起きないこと（本機能有効時は PUT を無効化）
 
-**結果（2026-12-12 時点）**: 未実施。本番 unit には
-`NICONAMA_COMMENT_SOURCE_ENABLED=1` を設定済み（マージ=デプロイで有効化）。
-デプロイ後に実放送で上記を確認し、結果をここへ追記する。問題が出た場合は
-下の「切り戻し」で PUT / 経路へ戻す。
+**結果（2026-12-12 時点）**: 未実施。デプロイ後に実放送で上記を確認し、
+結果をここへ追記する。問題が出た場合は下の「切り戻し」で PUT / 経路へ戻す。
 
 ### カーソル契約
 
@@ -199,6 +202,10 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - カーソルは配信より先に永続化する。保存に失敗したらその周期は配信しない
   （次周期で再試行できる）。配信に失敗したらカーソルを保存前へ戻して次周期で
   拾い直す。
+- カーソルの保証は **at-most-once 寄り**: 保存後・配信前のクラッシュではその
+  一群が失われ得る。`onComments` が部分処理後に例外を投げた場合はカーソルを
+  戻すため、再試行で二重処理になり得る。二重学習・二重発話を避けることを
+  優先した設計で、厳密な exactly-once は保証しない。
 - コメントは数秒程度の遅延で拾う（既定 2 秒）。次枠はページの WebSocket
   更新で増えるため、次の周期で拾う。コメント番号は単調増加とは限らない。
 
@@ -230,16 +237,25 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - ブラウザは CDP エンドポイントを `var/niconama-comment-browser.json`
   （`127.0.0.1` のみ、mode 0600）に公開する。内容は `serverPid` /
   `profileDir` / `port` / `browserWSPath`。`bin/x/reserve.ts` は
-  同一プロファイル・生存 PID・プロファイルの `DevToolsActivePort` の一致を
-  確認してから `connectOverCDP` する。別プロファイルや stale なファイルへは
-  接続しない。
+  同一プロファイル・生存 PID を確認してから `connectOverCDP` する。別
+  プロファイルや stale なファイルへは接続しない。`DevToolsActivePort` が
+  一時的にずれていても、所有者が生きていれば接続を試す（standalone 起動で
+  同じプロファイルを二重に開かないため）。
 - `bin/x/reserve.ts` は接続したブラウザに自分のページを 1 枚開き、終了時は
   **そのページだけ**を閉じる。ブラウザ / コンテキストは閉じず、例外時も
   殺さない。コメントのタブは開いたままなので取得は止まらない。
   noVNC は reserve の実行中だけ起動し、終了時に止める。
-- 常駐ブラウザが動いていないとき（機能有効化前 / dev シェル）は、従来どおり
-  reserve が自分で永続プロファイルを開いて単体で動く。この場合だけ終了時に
-  コンテキストを閉じる。
+- **noVNC の停止はビューア（x11vnc / websockify）だけに閉じる。** 表示 `:11`
+  を所有する `makamujo-login-xvfb.service` に
+  `PartOf=makamujo-novnc.service` を付けない。付けると reserve や
+  サインイン復帰時の noVNC 停止が Xvfb を止め、その上の常駐ブラウザごと
+  落ちる。`makamujo-login-xvfb.service` の更新は CD の
+  `ansible/playbooks/2_makamujo.yml` でも配備する。
+- 常駐ブラウザが動いていないとき（エンドポイント無し / プロセス不在 /
+  別プロファイル、機能有効化前 / dev シェル）は、従来どおり reserve が
+  自分で永続プロファイルを開いて単体で動く。この場合だけ終了時に
+  コンテキストを閉じる。**エンドポイントが生きているのに接続へ失敗した
+  場合は単体起動へ落ちず、エラーとして表面化させる。**
 - handover marker（`.makamujo-profile-handover`）によるプロファイルの
   明け渡しは**廃止**した。所有権を常駐ブラウザへ固定し、reserve は CDP で
   相乗りするため、プロファイルを開き直す必要がない。
@@ -252,8 +268,9 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   （`resolveNiconicoLoginState`）。新しいタブでのログインは cookie に即反映
   され、開いたままのコメントタブが持つ古い埋め込み値に引きずられない。
 - signed-out を検知したら noVNC（`:11`）を用意し、新しいタブでの再ログインを
-  促す。`index.ts` は 1 分間隔で noVNC の起動を試す（reserve が終了時に
-  止めても、まだ signed-out なら戻る）。signed-in に戻ると INFO ログを出す。
+  促す。`composition/signInViewer.ts` は 1 分間隔で起動を試し、サインインに
+  戻ったら**自分が起動したビューアだけ**を止める（reserve が別途起動した
+  ビューアや、表示 :11・常駐ブラウザには触れない）。
 - 統計用ブラウザとは別実体にする。ログイン状態にすると広告の出方が変わり、
   freeze watchdog が測る映像の動きに影響しうるため。
 - `stop()` は読み取り中でも安全に呼べる。ブラウザを先に破棄して wedged な
@@ -324,6 +341,20 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   - カーソル保存に失敗した周期は配信せず、配信失敗時はカーソルを戻す。
   - `recentCommentIds` は新しい側を残す。
   - status 不明（`isLive=undefined`）で番組状態を閉じない。
+  - signed-out -> signed-in の遷移で `onSignedIn` を 1 回だけ呼ぶ。
+- 外部依存（systemd / noVNC / Xvfb / CDP / ブラウザ / サインイン状態）は
+  テストダブルで CI に載せる。`bun run test` は `tests/` 配下を
+  `e2e` / `integration` 以外すべて拾う（`ansible-novnc` / `systemd-obs-xvfb`
+  も含む）。次の回帰を固定している:
+  - `makamujo-login-xvfb.service` に `PartOf=makamujo-novnc.service` が無く、
+    表示そのものは noVNC 停止で落ちない。CD のデプロイ経路でも配備される。
+  - `openReservationSession` は接続時に自分のページだけを閉じ、standalone 時
+    だけコンテキストを閉じる。CDP 接続失敗やコンテキスト不在では単体起動へ
+    落ちず reject する（`lib/Browser/reservationSession.test.ts`）。
+  - 同一プロファイルの所有者が生きていれば、公開ポートが一時的にずれていても
+    「使用中」と判定する（`lib/Browser/commentBrowserEndpoint.test.ts`）。
+  - サインイン用ビューアは signed-out で起動し、signed-in 復帰時に自分が
+    起動した場合だけ止める（`composition/signInViewer.test.ts`）。
 - 実ページの signed-in DOM 挙動、仮想化、プログラム遷移の実挙動は本環境では
   未検証。単体テストはモック DOM で固定値として担保する。本番は unit で
   有効化するため、デプロイ後に実放送で確認して結果を追記する。

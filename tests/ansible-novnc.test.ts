@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 const NOVNC_UNIT_DEST = "/etc/systemd/system/makamujo-novnc.service";
-const LOGIN_XVFB_UNIT_DEST = "/etc/systemd/system/makamujo-login-xvfb.service";
+const LOGIN_XVFB_UNIT_FILE = "etc/systemd/makamujo-login-xvfb.service";
 const LOGIN_X11VNC_UNIT_DEST =
   "/etc/systemd/system/makamujo-login-x11vnc.service";
 
@@ -57,14 +57,13 @@ test("noVNC packages are provisioned by the desktop playbook", () => {
 });
 
 test("the sign-in display is a dedicated :11 Xvfb, not the streaming display :10", () => {
-  const unit = extractUnitContent(
-    "ansible/playbooks/0_desktop.yml",
-    LOGIN_XVFB_UNIT_DEST,
-  );
+  const unit = readFileSync(LOGIN_XVFB_UNIT_FILE, "utf-8");
 
   expect(unit).toContain("ExecStart=/usr/bin/Xvfb :11");
   expect(unit).toContain("1280x1024x24");
-  expect(unit).toContain("PartOf=makamujo-novnc.service");
+  // The resident comment browser owns this display. Stopping noVNC must not
+  // take Xvfb (and the headed browser on it) down.
+  expect(unit).not.toContain("PartOf=makamujo-novnc.service");
   expect(unit).not.toContain(":10");
   expect(unit).not.toContain("makamujo-xvfb.service");
   expect(unit).not.toContain("makamujo-x11vnc.service");
@@ -161,11 +160,21 @@ test("noVNC and the sign-in display are installed but never enabled at boot", ()
   }
 });
 
-test("the deploy playbook leaves the sign-in stack alone so CD cannot keep it running", () => {
+test("the deploy playbook installs the updated sign-in display unit without starting it", () => {
   const deploy = readFileSync("ansible/playbooks/2_makamujo.yml", "utf-8");
+
+  // CD runs only this playbook, so the PartOf-free login-xvfb unit has to be
+  // installed here or the VPS keeps the old unit forever.
+  expect(deploy).toContain(
+    'src: "{{ makamujo_src }}/etc/systemd/makamujo-login-xvfb.service"',
+  );
+  expect(deploy).toContain(
+    "dest: /etc/systemd/system/makamujo-login-xvfb.service",
+  );
+  expect(deploy).toContain("daemon_reload: true");
+
   const infraIndex = deploy.indexOf("Restart streaming infra");
   expect(infraIndex).toBeGreaterThanOrEqual(0);
-
   const infraBlock = deploy.slice(
     infraIndex,
     deploy.indexOf("wait_for", infraIndex),
@@ -177,8 +186,21 @@ test("the deploy playbook leaves the sign-in stack alone so CD cannot keep it ru
     "makamujo-login-x11vnc.service",
   ]) {
     expect(infraBlock).not.toContain(unit);
+  }
+
+  // Installing is fine; enabling/starting the viewer or display at deploy time
+  // is not. The comment browser starts the display on demand.
+  for (const unit of [
+    "makamujo-novnc.service",
+    "makamujo-login-x11vnc.service",
+  ]) {
     expect(deploy).not.toContain(unit);
   }
+  const appUnitIndex = deploy.indexOf("Enable and start makamujo app units");
+  expect(appUnitIndex).toBeGreaterThanOrEqual(0);
+  expect(deploy.slice(appUnitIndex)).not.toContain(
+    "makamujo-login-xvfb.service",
+  );
 });
 
 test("reserve.ts owns the noVNC lifecycle and never closes the resident browser", () => {
@@ -199,22 +221,24 @@ test("reserve.ts owns the noVNC lifecycle and never closes the resident browser"
   expect(finallyIndex).toBeGreaterThan(loopIndex);
   // Attached mode closes only its own page; the standalone fallback closes the
   // context it opened itself. The browser connection is never closed.
-  expect(reserve).toContain("await session.page.close()");
-  expect(reserve).toContain("await session.context.close()");
+  expect(reserve).toContain("await session.release()");
   expect(reserve).not.toContain(".browser().close()");
   expect(reserve).not.toContain("browser.close()");
+  // Stopping noVNC must not stop the owned display :11 either.
+  expect(reserve).not.toContain("setLoginDisplayRunning(false");
+  expect(reserve).not.toContain("LOGIN_XVFB_UNIT");
 });
 
-test("reserve.ts attaches to the resident comment browser over its local CDP endpoint", () => {
+test("reserve.ts attaches to a live resident comment browser over its local CDP endpoint", () => {
   const reserve = readFileSync("bin/x/reserve.ts", "utf-8");
 
-  expect(reserve).toContain("resolveCommentBrowserCdpEndpoint(");
+  expect(reserve).toContain("inspectCommentBrowserCdpEndpoint(");
+  expect(reserve).toContain("openReservationSession(");
   expect(reserve).toContain("chromium.connectOverCDP(");
-  expect(reserve).toContain("await context.newPage()");
-  expect(reserve).toContain("attached: true");
-  // The comment source owns the browser; without it, reserve still works alone.
-  expect(reserve).toContain("attached: false");
   expect(reserve).toContain("launchStandaloneSession");
+  // A live endpoint that cannot be attached to is an error, not a fallback that
+  // would collide with the profile the resident process owns.
+  expect(reserve).not.toContain("falling back to a standalone browser");
 });
 
 test("reserve.ts points Chromium at the sign-in display and starts it before launch", () => {
