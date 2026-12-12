@@ -3,10 +3,14 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: ["main"]
-  # GITHUB_TOKEN によるマージは push イベントを発生させないため、auto-merge 後に
-  # auto-merge.yml から明示的に dispatch する。workflow_dispatch は
-  # GITHUB_TOKEN / App token でも発火する。
+  # GITHUB_TOKEN によるマージは push イベントを発生させないため、workflow_dispatch
+  # で手動/外部 dispatch できるようにし、さらに CD 完了後にも更新する（CD は
+  # auto-merge 後に dispatch されるため、main 反映の確実なフックになる）。
   workflow_dispatch:
+  workflow_run:
+    workflows: ["CD"]
+    types: [completed]
+    branches: ["main"]
 
 permissions:
   contents: read
@@ -19,6 +23,8 @@ concurrency:
 
 jobs:
   deploy:
+    # workflow_run 経由では CD が成功した場合だけ配信する。push / 手動 dispatch は従来どおり実行する。
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
