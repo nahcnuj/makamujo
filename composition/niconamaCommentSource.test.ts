@@ -583,7 +583,10 @@ describe("startNiconamaCommentSource", () => {
         hasCommentData: false,
       }),
       reading({
-        comments: [textComment("c1", 1), textComment("c2", 2)],
+        comments: [
+          { ...textComment("c1", 1), isNew: true },
+          { ...textComment("c2", 2), isNew: true },
+        ],
         hasCommentTable: true,
         hasCommentData: true,
       }),
@@ -603,6 +606,8 @@ describe("startNiconamaCommentSource", () => {
     await source.readOnce();
     await source.stop();
 
+    // Cursor was not bound during the empty-resource cycle, so the first
+    // enumerable batch is still treated as a fresh startup (backlog rules apply).
     expect(comments).toHaveLength(1);
     expect(comments[0]?.map((entry) => entry.data.comment)).toEqual([
       "c1",
@@ -702,6 +707,78 @@ describe("startNiconamaCommentSource", () => {
 
     expect(comments).toHaveLength(1);
     expect(comments[0]?.map((entry) => entry.data.comment)).toEqual(["一度目"]);
+  });
+
+  it("keeps the first comments of a new program after an empty-resource cycle", async () => {
+    const stub = createStubBrowser([
+      // Program is visible but comment resources are still empty.
+      reading({ comments: [], hasCommentTable: true, hasCommentData: false }),
+      // Resources become readable: this is the first real batch of the new program.
+      reading({
+        comments: [textComment("a", 1, "最初")],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+    ]);
+    const comments: AgentComment[][] = [];
+    const saved: CommentCursor[] = [];
+    const source = startNiconamaCommentSource({
+      env: {},
+      enabled: true,
+      log: silentLog,
+      createBrowser: stub.create,
+      loadCursor: () => ({
+        programId: "lv-old",
+        latestCommentNo: 99,
+        recentCommentIds: ["old"],
+      }),
+      saveCursor: (cursor) => saved.push(cursor),
+      onComments: (batch) => comments.push(batch),
+      readIntervalMs: 3_600_000,
+    });
+    await source.ready;
+    expect(comments).toHaveLength(0);
+    await source.readOnce();
+    await source.stop();
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.map((entry) => entry.data.comment)).toEqual(["最初"]);
+    expect(saved.at(-1)?.programId).toBe("lv123");
+    expect(saved.at(-1)?.latestCommentNo).toBe(1);
+  });
+
+  it("does not replay backlog on first startup after an empty-resource cycle", async () => {
+    const stub = createStubBrowser([
+      reading({ comments: [], hasCommentTable: true, hasCommentData: false }),
+      reading({
+        comments: [
+          { ...textComment("old", 1, "過去"), isNew: false },
+          { ...textComment("new", 2, "新着"), isNew: true },
+        ],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+    ]);
+    const comments: AgentComment[][] = [];
+    const source = startNiconamaCommentSource({
+      env: {},
+      enabled: true,
+      log: silentLog,
+      createBrowser: stub.create,
+      loadCursor: () => ({
+        programId: undefined,
+        latestCommentNo: 0,
+        recentCommentIds: [],
+      }),
+      onComments: (batch) => comments.push(batch),
+      readIntervalMs: 3_600_000,
+    });
+    await source.ready;
+    await source.readOnce();
+    await source.stop();
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.map((entry) => entry.data.comment)).toEqual(["新着"]);
   });
 
   it("releases the shared profile when reserve asks for it", async () => {

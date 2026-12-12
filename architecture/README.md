@@ -108,7 +108,7 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 （`CommentApplicationService.listen`）へそのまま流す。コメントの
 投稿 / 放送者操作の自動化は非対象。
 
-### 調査結果（確定）
+### 調査結果（実装前提。実機未検証項目あり）
 
 - **読める `CommentData` 相当**（`lib/domain/comments/watchPageComments.ts`
   の `toWatchPageCommentData`）: `comment`（NFC 正規化 + trim）、`anonymity`、
@@ -118,25 +118,28 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   場合は `a:` ハッシュの `userId` 自体を読まない。DOM フォールバック時は
   名前 / `userId` が取れないので匿名として扱い、警告を 1 回出す。
 - **システムメッセージの判別**: 行の `data-comment-type`（`nicoad` / `gift` /
-  `operator` など）と本文（クルーズ「…」が引用を開始しました、配信終了1分前
-  です、広告しました）の併用。本文は NFKC 正規化 + 空白圧縮をしてから照合し、
-  実ページの表記ゆれ（全角英数字 / 連続空白）を吸収する。判別したものは
-  `userId: "onecomme.system"` を付け、既存のシステム発話処理
+  `operator` など）と本文の併用。クルーズ / 終了1分前 / 広告完了は NFKC 正規化 +
+  空白圧縮後にパターン照合する（表記ゆれを吸収するが、実ページ文面は未検証）。
+  判別したものは `userId: "onecomme.system"` を付け、既存のシステム発話処理
   （`lib/domain/comments/SystemSpeechScripts.ts`）に委譲する。判別できない型は
   `chat` として本文をそのまま渡し、未知の型名は 1 種類につき 1 回 warn する
   （黙って `system` 扱いしない）。
 - **番組情報**: 配信ページの `<script id="embedded-data" data-props="...">`
   の JSON から `program`（`nicoliveProgramId` / `title` / `status` / 開始時刻 /
   `watchPageUrl` / `supplier.programProviderId`）と `user.isLoggedIn` を読む。
-  `status === "ON_AIR"` を `isLive` とする。
+  `status === "ON_AIR"` を `isLive === true`、明示的な非 `ON_AIR` を
+  `isLive === false`、`status` 欠落/空は `isLive === undefined`（既存状態を
+  壊さない）とする。開始時刻の単位は未検証（現実装は Unix 秒を想定）。
 - **コメント行の読取**: 行は React 描画で、生 HTML に本文が無い。行の祖先
   React fiber が持つ `resource`（`text` / `name` / `no` / `time` / `type` /
   `isNew` / `userId` / `id` などの accessor）から読む。壊れたときだけ DOM の
   `.comment-text` / `.comment-number` へフォールバックする（名前 / ユーザー ID は取れない）。
   行数と列挙できたコメント数の乖離、DOM フォールバック、未知の型は warn で
   可視化する。
-- **仮想化 / 自動スクロール / MutationObserver は本環境では未検証**。実ページの
-  挙動は単体テスト（モック DOM）と本番運用での確認を想定する。
+- **未検証（実機確認が必要）**: signed-in DOM の実構造、React fiber の
+  `resource` 形状、`data-comment-type` の実値、埋め込み JSON の項目名・開始時刻
+  の単位、コメント一覧の仮想化/自動スクロール/MutationObserver の要否、
+  番組切り替え時のページ挙動（同一タブ遷移 / 開き直し要否）。
 
 ### 契約（モジュール）
 
@@ -157,6 +160,20 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 `streamer.applyProgramInfo` と公開ペイロードへ反映する。`onProgram` で読めた番組情報は
 `getCurrentStreamPayload` でもマージされる（`POST /api/meta` が持たない
 項目を補う）。
+
+### 実機確認チェックリスト（未実施なら既定無効のまま）
+
+- [ ] 放送者ログイン状態の配信ページでコメント一覧 DOM から `CommentData` 各項目が取れるか（`comment` / `no` / `name` / `anonymity` / `isOwner` / `userId` / `hasGift`）
+- [ ] 匿名コメントで `a:` ハッシュ等の個人識別情報を保存しないこと（現行挙動維持）
+- [ ] システムメッセージ（ニコニ広告完了/広告主名、ギフト/贈り主名、クルーズ、終了1分前）の実文面と `data-comment-type` 実値
+- [ ] 番組情報（タイトル/番組URL・ID/開始時刻/放送中判定）が埋め込み JSON から取れるか、開始時刻の単位
+- [ ] コメント一覧の仮想化・古いコメント間引き・自動スクロール要否・MutationObserver で追従できるか
+- [ ] 番組切り替え（同一タイトル次枠）時のページ挙動（自動遷移/開き直し要否）
+- [ ] `reserve.ts` と同一永続プロファイルを共有したときの競合（コメント取得中の reserve 実行、reserve 中/再ログイン後の復旧）
+- [ ] signed-out 検知後の再ログイン手順（noVNC :11）と復旧
+- [ ] 既存 PUT コメント投入経路との二重処理が起きないこと（本機能有効時は PUT を無効化）
+
+**結果（2026-12-12 時点）**: 未実施。実機 signed-in VPS での確認が済むまで `NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示しない限り既定で無効。
 
 ### カーソル契約
 

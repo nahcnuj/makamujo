@@ -277,7 +277,7 @@ export const startNiconamaCommentSource = (
           log.log("[INFO] niconama comment source is signed in");
         } else {
           log.warn(
-            "[WARN] niconama comment source is signed out; reading comments as a guest until a human signs in on noVNC (display :11)",
+            "[WARN] niconama comment source is signed out; run bin/x/reserve.ts (it will take over the shared profile) and sign in on noVNC (display :11). The comment source yields the profile automatically while reserve is running.",
           );
         }
       }
@@ -346,18 +346,24 @@ export const startNiconamaCommentSource = (
         return;
       }
 
-      const previousCursor = cursor;
-      // 空 resource の周期を挟んだ番組では、最初に列挙できた一覧を
-      // 過去扱いしない（起動直後の新着を取りこぼさない）。
-      const startingCursor =
-        deferredPrimeProgramId === programId && cursor.programId !== programId
-          ? {
-              programId,
-              latestCommentNo: 0,
-              recentCommentIds: [] as string[],
-            }
-          : cursor;
+      // Only defer-priming a real program transition (we already had a cursor
+      // for a different program). On a genuinely fresh startup there is no
+      // previous program to transition from; keep the cursor empty so
+      // advanceCommentCursor treats it as first-ever and picks only isNew rows.
+      const deferredPrime =
+        deferredPrimeProgramId === programId &&
+        cursor.programId !== programId &&
+        cursor.programId !== undefined;
       deferredPrimeProgramId = undefined;
+      // 空 resource の周期を挟んだ番組遷移では、最初に列挙できた一覧を
+      // 過去扱いしない（次枠開始直後の取りこぼし防止）。
+      const startingCursor = deferredPrime
+        ? {
+            programId,
+            latestCommentNo: 0,
+            recentCommentIds: [] as string[],
+          }
+        : cursor;
       const advanced = advanceCommentCursor({
         programId,
         comments: result.comments,
@@ -366,8 +372,9 @@ export const startNiconamaCommentSource = (
       });
 
       // カーソルを先に永続化する。保存に失敗したら配信しない（次周期で
-      // 同じコメントを新着として再試行できる）。配信してから保存すると、
-      // 保存前にクラッシュしたときに再起動後もう一度発話してしまう。
+      // 同じコメントを新着として再試行できる）。配信後に保存すると
+      // 保存前クラッシュで再起動後に再処理されるため。
+      const previousCursor = cursor;
       if (advanced.cursorChanged) {
         try {
           options.saveCursor?.(advanced.cursor);
@@ -394,13 +401,6 @@ export const startNiconamaCommentSource = (
             /* best effort: in-memory cursor is still rolled back */
           }
           throw error;
-        }
-      }
-      if (advanced.selected.length > 0 && !advanced.cursorChanged) {
-        try {
-          options.saveCursor?.(advanced.cursor);
-        } catch (error) {
-          reportFailure(error);
         }
       }
     })();
