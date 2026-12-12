@@ -164,9 +164,11 @@ test("the deploy playbook installs the updated sign-in display unit without star
   const deploy = readFileSync("ansible/playbooks/2_makamujo.yml", "utf-8");
 
   // CD runs only this playbook, so the PartOf-free login-xvfb unit has to be
-  // installed here or the VPS keeps the old unit forever.
+  // installed here or the VPS keeps the old unit forever. The file is new in
+  // this branch, so copy it from the controller checkout (not the cloned repo,
+  // which may still be main during provisioning).
   expect(deploy).toContain(
-    'src: "{{ makamujo_src }}/etc/systemd/makamujo-login-xvfb.service"',
+    'src: "{{ playbook_dir }}/../../etc/systemd/makamujo-login-xvfb.service"',
   );
   expect(deploy).toContain(
     "dest: /etc/systemd/system/makamujo-login-xvfb.service",

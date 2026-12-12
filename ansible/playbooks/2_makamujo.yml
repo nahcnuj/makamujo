@@ -128,9 +128,8 @@
 
     - name: Install makamujo login Xvfb unit from repo
       ansible.builtin.copy:
-        src: "{{ makamujo_src }}/etc/systemd/makamujo-login-xvfb.service"
+        src: "{{ playbook_dir }}/../../etc/systemd/makamujo-login-xvfb.service"
         dest: /etc/systemd/system/makamujo-login-xvfb.service
-        remote_src: true
         mode: "0644"
 
     - name: Reload systemd to apply the login Xvfb unit
