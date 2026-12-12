@@ -56,7 +56,7 @@ if (!statSync(userDataDir).isDirectory()) {
 let noVncStarted = false;
 const startNoVnc = async (): Promise<void> => {
   try {
-    markNoVncReserveOwner();
+    await markNoVncReserveOwner();
     await setNoVncRunning(true, runSystemctl);
     noVncStarted = true;
     console.debug(`noVNC started. Open ${NOVNC_URL} through an SSH tunnel.`);

@@ -271,6 +271,16 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   促す。`composition/signInViewer.ts` は 1 分間隔で起動を試し、サインインに
   戻ったら**自分が起動したビューアだけ**を止める（reserve が別途起動した
   ビューアや、表示 :11・常駐ブラウザには触れない）。
+- **所有確認と noVNC 停止の間にも競合窓を残さない。** reserve は起動前に
+  `var/novnc-reserve-owner` を書き、常駐側はサインイン復帰時にそのマーカーを
+  見て停止を諦める。確認と停止を別々に行うと、その隙に reserve がマーカーを
+  書いて起動を完了したビューアを止めうる。そこで両者は
+  `var/novnc-reserve-owner.lock` の排他ロック（`lib/Browser/noVncViewerLock.ts`）
+  を共有し、reserve はマーカー書き込みを、常駐側はマーカー確認と
+  `systemctl stop` を同じロック内で行う。reserve が先にロックを取れば停止側は
+  マーカーを見て止めず、停止側が先に取れば reserve は停止完了後にマーカーを
+  書いて起動するため、停止が reserve の起動後に入り込むことはない。ロック
+  保持者が死んだ場合は stale ロックとして回収する。
 - 統計用ブラウザとは別実体にする。ログイン状態にすると広告の出方が変わり、
   freeze watchdog が測る映像の動きに影響しうるため。
 - `stop()` は読み取り中でも安全に呼べる。ブラウザを先に破棄して wedged な
@@ -354,7 +364,12 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   - 同一プロファイルの所有者が生きていれば、公開ポートが一時的にずれていても
     「使用中」と判定する（`lib/Browser/commentBrowserEndpoint.test.ts`）。
   - サインイン用ビューアは signed-out で起動し、signed-in 復帰時に自分が
-    起動した場合だけ止める（`composition/signInViewer.test.ts`）。
+    起動した場合だけ止める（`composition/signInViewer.test.ts`）。所有確認後に
+    reserve がマーカーを書いた場合も停止しない。
+  - reserve のマーカー書き込みと常駐側の確認・停止は同じロックで直列化され、
+    ロック保持中は reserve がマーカーを書けない（`lib/Browser/noVncViewerLock.test.ts`、
+    `lib/Browser/niconicoSession.test.ts`）。ロック保持者が死んだ stale
+    ロックは回収する。
 - 実ページの signed-in DOM 挙動、仮想化、プログラム遷移の実挙動は本環境では
   未検証。単体テストはモック DOM で固定値として担保する。本番は unit で
   有効化するため、デプロイ後に実放送で確認して結果を追記する。

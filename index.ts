@@ -57,6 +57,7 @@ import {
   isNoVncReserveOwned,
   runSystemctl,
   setNoVncRunning,
+  stopNoVncUnlessReserveOwned,
 } from "./lib/Browser/niconicoSession";
 import type { WatchPageProgram } from "./lib/domain/broadcasting/watchPageProgram";
 import {
@@ -868,6 +869,7 @@ const commentCursorPath = resolve(
 const signInViewer = createSignInViewer({
   start: () => setNoVncRunning(true, runSystemctl),
   stop: () => setNoVncRunning(false, runSystemctl),
+  stopIfUnowned: () => stopNoVncUnlessReserveOwned(runSystemctl),
   isOwnedByOther: () => isNoVncReserveOwned(),
 });
 
