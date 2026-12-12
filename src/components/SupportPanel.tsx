@@ -27,7 +27,7 @@ export function SupportPanel({ announcements }: SupportPanelProps) {
   }
 
   return (
-    <div className="mb-1 flex flex-col gap-0.5" data-support-panel>
+    <div className="mb-1 flex flex-col space-y-0.5" data-support-panel>
       {recent.map((announcement, index) => (
         <div
           key={announcement.id}
