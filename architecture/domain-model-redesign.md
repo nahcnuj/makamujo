@@ -241,10 +241,10 @@ classDiagram
 | 5    | `data.no \|\| data.isOwner` なら `learn(\`${comment}。\`)`                                                                                                  | truthy `no`（`0` は学習しない）。**オーナーは no なしでも学習**                                                                     |
 | 6    | `data.no \|\| (userId==='onecomme.system' && name==='生放送クルーズ')` なら topic 抽選 → `topic` truthy なら replyTarget 設定 + `speech(generate(topic,n))` | クルーズ通常コメントはここで返信しうる                                                                                              |
 | 7a   | system かつ原文が `「生放送クルーズさん」が引用を開始しました` → 定型 4 発話 → **`continue`**                                                               | step 8–9 スキップ                                                                                                                   |
-| 7b   | system かつ原文 `endsWith('広告しました')` → `isAd=true`、名前抽出、広告お礼を記録 + 発話 → **`continue`**                                                  | 匿名は名前を記録・表示・発話しない                                                                                                  |
+| 7b   | system かつ原文 `endsWith('広告しました')` → `isAd=true`、名前抽出、広告お礼 → **`continue`**                                                               |                                                                                                                                     |
 | 7c   | system かつ原文 `=== '配信終了1分前です'` → 定型 4 発話 → **`continue`**                                                                                    |                                                                                                                                     |
 | 8    | `no > 0` かつ `currentProgramUrl` あり → `currentProgramLatestCommentNo = no`（**Math.max しない**）し meta.total.comments 更新                             | 順序逆転で減少しうる                                                                                                                |
-| 9    | `hasGift && !isAd` → ギフトお礼（匿名分岐）を記録 + 発話 → **`continue`**                                                                                   | 広告 continue 後は到達しない。記録は配信画面の直近履歴に使う                                                                        |
+| 9    | `hasGift && !isAd` → ギフトお礼（匿名分岐）→ **`continue`**                                                                                                 | 広告 continue 後は到達しない                                                                                                        |
 
 **クルーズの二重経路**: step 6 で name=生放送クルーズの一般文に返信し、step 7a の「引用開始」固定文は **continue 前に step 6 も実行済み**（固定文に `no` が無ければ step 6 の第一条件は false; name がクルーズなら step 6 第二条件で topic 発話した **後に** 7a の歓迎 4 発話が積み上がる）。characterization で固定文 + name の組み合わせを固定する。
 
@@ -292,8 +292,6 @@ export type PublishedStreamPayload = {
   nGramRaw: number;
   speech: { speech: string; silent: boolean } | unknown;
   speechHistory: unknown[];
-  /** 直近の広告 / ギフトのお礼（新しい順）。匿名は名前を持たない。 */
-  supportAnnouncements: SupportAnnouncement[];
   replyTargetComment?: ReplyTargetComment;
   commentCount?: number;
 };
@@ -354,8 +352,6 @@ agentBase = normalize(agentStreamState) as object | {}
 | `replyTargetComment` | base にあればそれ、**なければ agentBase**（streamer ではない）     |
 | `commentCount`       | `base.commentCount ?? streamer.streamState?.meta?.total?.comments` |
 
-`supportAnnouncements` は `streamer.supportAnnouncements ?? []`（セッションの直近履歴）を返す。
-
 **Characterization fixture（必須）**: `lastPublished` 非 null + 内部 state のみに `replyTargetComment` がある場合 → 公開の replyTarget は agent 経路から出る。`niconama` は lastPublished 側のまま。
 
 ### POST `/api/meta` パイプライン（番号付き）
@@ -387,8 +383,6 @@ agentBase = normalize(agentStreamState) as object | {}
 | `CommentPipeline` steps の判定ヘルパ | `domain/comments`              | 分類は pipeline の一部として順序固定                           |
 | `SystemSpeechScripts`                | `domain/comments`              | 文言定数                                                       |
 | 空発話ルール                         | `domain/speech/emptySpeech.ts` | trim 空 → TTS スキップ（キュー実装は application）             |
-
-`SupportAnnouncement`（`domain/comments`）は広告 / ギフトのお礼の表示名・種別・発話文を持ち、匿名は名前を保持しない。
 
 ### Application / adapters
 
