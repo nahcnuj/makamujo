@@ -5,6 +5,12 @@ import {
   initialNGramSize,
   initialNGramSizeRaw,
 } from "../domain/broadcasting/NGramPolicy";
+import {
+  appendSupportAnnouncement,
+  createSupportAnnouncement,
+  type SupportAnnouncement,
+  type SupportKind,
+} from "../domain/comments/SupportAnnouncement";
 import { type StreamBaseline, toDate } from "./streamBaselineStore";
 
 export type PlayingGame = {
@@ -34,9 +40,14 @@ export class AgentSession {
   /** Final comment count of the previous stream (for broadcast voltage). */
   previousStreamCommentCount = 0;
 
+  /** 直近の広告 / ギフトのお礼（新しい順）。プロセス内だけで保持する。 */
+  supportAnnouncements: SupportAnnouncement[] = [];
+
   currentNGramSize = initialNGramSize();
   currentNGramSizeRaw = initialNGramSizeRaw();
   hasPromptedCommentForViewerIncrease = false;
+
+  #supportAnnouncementSequence = 0;
 
   constructor(baseline?: StreamBaseline) {
     if (baseline !== undefined) {
@@ -75,5 +86,32 @@ export class AgentSession {
     this.currentProgramUrl = baseline.currentProgramUrl;
     this.currentProgramLatestCommentNo = baseline.currentProgramLatestCommentNo;
     this.lastCommentAt = toDate(baseline.lastCommentAt);
+  }
+
+  /** 広告 / ギフトのお礼を記録し、同じ内容を発話にも使える形で返す。 */
+  recordSupportAnnouncement(input: {
+    kind: SupportKind;
+    name?: string;
+    anonymous: boolean;
+    at?: number;
+  }): SupportAnnouncement {
+    this.#supportAnnouncementSequence += 1;
+    const announcement = createSupportAnnouncement({
+      id: `support-${this.#supportAnnouncementSequence}`,
+      kind: input.kind,
+      name: input.name,
+      anonymous: input.anonymous,
+      at: input.at ?? Date.now(),
+    });
+    this.supportAnnouncements = appendSupportAnnouncement(
+      this.supportAnnouncements,
+      announcement,
+    );
+    return announcement;
+  }
+
+  /** 番組が切り替わったとき、前の枠のお礼を残さない。 */
+  clearSupportAnnouncements(): void {
+    this.supportAnnouncements = [];
   }
 }

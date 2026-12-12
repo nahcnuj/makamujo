@@ -1,4 +1,5 @@
 import type { ReplyTargetComment, StreamMeta } from "../../Agent/State";
+import type { SupportAnnouncement } from "../comments/SupportAnnouncement";
 
 /** onAir / MakaMujo.streamState — agent-internal (offline = undefined). */
 export type AgentInternalStreamState = {
@@ -18,6 +19,7 @@ export type PublishedStreamPayload = {
   nGramRaw: number;
   speech: unknown;
   speechHistory: unknown[];
+  supportAnnouncements: SupportAnnouncement[];
   replyTargetComment?: ReplyTargetComment;
   commentCount?: number;
   previousStreamCommentCount?: number;
@@ -30,4 +32,5 @@ export type StreamerPublicationSnapshot = {
   currentNGramSizeRaw: number;
   commentCount?: number;
   previousStreamCommentCount?: number;
+  supportAnnouncements?: readonly SupportAnnouncement[];
 };

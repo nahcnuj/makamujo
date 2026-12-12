@@ -3,6 +3,7 @@ import { Games } from "../../lib/Agent/games";
 import { HighlightOnChange } from "../agt-compat";
 import { useAgentContext } from "../contexts/AgentContext";
 import { DeliveryVoltage } from "./DeliveryVoltage";
+import { SupportPanel } from "./SupportPanel";
 
 const _formatDuration = (d: Date) =>
   `${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`;
@@ -57,6 +58,7 @@ export function GamePanel() {
     commentCount,
     previousStreamCommentCount,
     nGram,
+    supportAnnouncements,
   } = useAgentContext();
 
   // console.log(playing);
@@ -70,13 +72,15 @@ export function GamePanel() {
         {playing && <Component state={playing.state as SelectedGameState} />}
       </div>
       <div className="flex-none">
+        <SupportPanel announcements={supportAnnouncements} />
         <DeliveryVoltage
           commentCount={commentCount ?? 0}
           previousStreamCommentCount={previousStreamCommentCount ?? 0}
           nGram={nGram}
         />
-        <div className="flex">
-          <div className="flex-1 text-right">
+        <div className="flex items-baseline gap-2">
+          <div className="flex flex-1 items-baseline justify-end gap-1 text-right">
+            <span className="flex-none text-sm opacity-60">ギフト</span>
             <HighlightOnChange
               timeout={30_000}
               classNameOnChanged="text-yellow-300"
@@ -84,7 +88,8 @@ export function GamePanel() {
               {formatCountWithIcon(streamState?.meta?.total?.gift, "🎁")}
             </HighlightOnChange>
           </div>
-          <div className="flex-1 text-right">
+          <div className="flex flex-1 items-baseline justify-end gap-1 text-right">
+            <span className="flex-none text-sm opacity-60">広告</span>
             <HighlightOnChange
               timeout={60_000}
               classNameOnChanged="text-yellow-300"

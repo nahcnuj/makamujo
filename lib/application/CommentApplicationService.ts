@@ -8,8 +8,6 @@ import { recordComment } from "../domain/comments/CommentRecorder";
 import {
   CRUISE_WELCOME_SPEECHES,
   extractAdName,
-  formatAdThanks,
-  formatGiftThanks,
   isAdCompletedComment,
   isCruiseQuoteStart,
   isStreamEndOneMinute,
@@ -123,9 +121,15 @@ export class CommentApplicationService {
         if (isAdCompletedComment(commentData.comment)) {
           isAd = true;
           const name = extractAdName(commentData.comment);
+          const anonymous = Boolean(commentData.anonymity);
+          const announcement = this.#session.recordSupportAnnouncement({
+            kind: "ad",
+            name,
+            anonymous,
+          });
 
-          console.log("[INFO]", `AD ${name}`);
-          void this.#speech.speech(formatAdThanks(name));
+          console.log("[INFO]", `AD ${anonymous ? "(anonymous)" : name}`);
+          void this.#speech.speech(announcement.speech);
           continue;
         }
 
@@ -169,10 +173,14 @@ export class CommentApplicationService {
             origin?: { message?: { gift?: { advertiserName?: string } } };
           }
         ).origin?.message?.gift?.advertiserName;
-        console.log(`[GIFT] ${name}`);
-        void this.#speech.speech(
-          formatGiftThanks(name, Boolean(data.anonymity)),
-        );
+        const anonymous = Boolean(data.anonymity);
+        const announcement = this.#session.recordSupportAnnouncement({
+          kind: "gift",
+          name,
+          anonymous,
+        });
+        console.log("[GIFT]", anonymous ? "(anonymous)" : name);
+        void this.#speech.speech(announcement.speech);
       }
     }
   }

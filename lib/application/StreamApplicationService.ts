@@ -64,6 +64,7 @@ export class StreamApplicationService {
         this.#session.currentProgramUrl = undefined;
         this.#session.currentProgramLatestCommentNo = 0;
         this.#session.streamState = undefined;
+        this.#session.clearSupportAnnouncements();
         this.#onBaselineChange?.(this.#session.toStreamBaseline());
       }
       return;
@@ -82,6 +83,7 @@ export class StreamApplicationService {
       this.#session.currentProgramUrl = url;
       this.#session.currentProgramLatestCommentNo = 0;
       this.#session.hasPromptedCommentForViewerIncrease = false;
+      this.#session.clearSupportAnnouncements();
       this.#onBaselineChange?.(this.#session.toStreamBaseline());
     }
 
@@ -143,6 +145,7 @@ export class StreamApplicationService {
             this.#session.currentProgramUrl = url;
             this.#session.currentProgramLatestCommentNo = 0;
             this.#session.hasPromptedCommentForViewerIncrease = false;
+            this.#session.clearSupportAnnouncements();
             this.#onBaselineChange?.(this.#session.toStreamBaseline());
           }
 
@@ -186,6 +189,7 @@ export class StreamApplicationService {
           this.#session.listenersStaleSince = undefined;
           this.#session.currentProgramUrl = undefined;
           this.#session.currentProgramLatestCommentNo = 0;
+          this.#session.clearSupportAnnouncements();
           this.#onBaselineChange?.(this.#session.toStreamBaseline());
         }
 

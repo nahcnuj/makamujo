@@ -55,3 +55,47 @@ describe("AgentSession stream baseline", () => {
     expect(session.toStreamBaseline().lastCommentAt).toEqual(receivedAt);
   });
 });
+
+describe("AgentSession support announcements", () => {
+  test("records newest first with stable ids", () => {
+    const session = new AgentSession();
+    const ad = session.recordSupportAnnouncement({
+      kind: "ad",
+      name: "スポンサーA",
+      anonymous: false,
+      at: 1,
+    });
+    const gift = session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+      at: 2,
+    });
+
+    expect([ad.id, gift.id]).toEqual(["support-1", "support-2"]);
+    expect(session.supportAnnouncements.map((item) => item.kind)).toEqual([
+      "gift",
+      "ad",
+    ]);
+  });
+
+  test("clears announcements without reusing old ids", () => {
+    const session = new AgentSession();
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+    });
+
+    session.clearSupportAnnouncements();
+
+    expect(session.supportAnnouncements).toEqual([]);
+    expect(
+      session.recordSupportAnnouncement({
+        kind: "ad",
+        name: "スポンサーA",
+        anonymous: false,
+      }).id,
+    ).toBe("support-2");
+  });
+});
