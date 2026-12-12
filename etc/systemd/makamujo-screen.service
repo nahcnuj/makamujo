@@ -20,6 +20,10 @@ Environment=DISPLAY=:10
 Environment=XDG_RUNTIME_DIR=/run/user/0
 Environment=PULSE_SERVER=unix:/run/user/0/pulse/native
 Environment=PULSE_RUNTIME_PATH=/run/user/0/pulse
+# Enable VPS-only comment/program acquisition from the signed-in watch page.
+# Roll back by removing this line (or setting =0) and redeploying; comments then
+# fall back to the existing PUT / route.
+Environment=NICONAMA_COMMENT_SOURCE_ENABLED=1
 ExecStart=/root/.bun/bin/bun start
 StandardOutput=journal
 StandardError=journal

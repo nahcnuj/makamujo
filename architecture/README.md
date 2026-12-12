@@ -173,7 +173,10 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - [ ] signed-out 検知後の再ログイン手順（noVNC :11）と復旧
 - [ ] 既存 PUT コメント投入経路との二重処理が起きないこと（本機能有効時は PUT を無効化）
 
-**結果（2026-12-12 時点）**: 未実施。実機 signed-in VPS での確認が済むまで `NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示しない限り既定で無効。
+**結果（2026-12-12 時点）**: 未実施。本番 unit には
+`NICONAMA_COMMENT_SOURCE_ENABLED=1` を設定済み（マージ=デプロイで有効化）。
+デプロイ後に実放送で上記を確認し、結果をここへ追記する。問題が出た場合は
+下の「切り戻し」で PUT / 経路へ戻す。
 
 ### カーソル契約
 
@@ -240,9 +243,10 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 ### 実機（signed-in VPS）での確認チェックリスト
 
-この機能は実機で未検証の前提を含むため、既定では無効
-（`NICONAMA_COMMENT_SOURCE_ENABLED=1` で明示的に有効化）。以下を実機で確認し、
-結果をこの節に追記してから既定を変更する。
+本番は `etc/systemd/makamujo-screen.service` で
+`NICONAMA_COMMENT_SOURCE_ENABLED=1` を設定して有効化する（マージ=デプロイ）。
+デプロイ後に実放送で以下を確認し、結果をこの節に追記する。問題が出た場合は
+「切り戻し」で PUT / 経路へ戻す。
 
 - [ ] reserve と同時に起動してもプロファイル競合しない（reserve が待つ /
       コメント側が明け渡す）。reserve 終了後にコメント取得が自動で再開する。
@@ -259,18 +263,30 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
       （有効時は PUT 側のコメント転送を止める）。
 
 結果（未実施）: 実機確認はまだ実施していない。上記は未検証の前提であり、
-機能は既定で無効のままとする。
+デプロイ後の実放送で確認して結果を追記する。
 
 ### 環境変数
 
-| 変数                                          | 既定                              | 意味                                                                              |
-| --------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------- |
-| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効）                 | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止） |
-| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                    |
-| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                                                  |
-| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                                                  |
-| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                  |
-| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                  |
+| 変数                                          | 既定                              | 意味                                                                                                            |
+| --------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効。unit では `1`）  | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止）。本番は systemd unit で有効化 |
+| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                                                  |
+| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                                                                                |
+| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                                                                                |
+| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                                                |
+| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                                                |
+
+### デプロイ後の確認と切り戻し
+
+- デプロイ直後に journal で有効化・signed-in 状態を確認する:
+  - `journalctl -u makamujo-screen.service -n 200 --no-pager | grep 'niconama comment'`
+  - 有効なら `[INFO] niconama comment source started: ...` が出る。無効なら `niconama comment source is disabled ...; comments stay on the PUT route` が出る。
+  - signed-in なら `[INFO] niconama comment source is signed in`、signed-out なら reserve/noVNC 再ログイン案内の WARN が出る。
+- 実放送でコメントが取得され、既存 PUT 経路と二重処理にならないことを確認する（有効時は PUT / のコメント転送は無効化される）。
+- 切り戻し（問題が出た場合）:
+  1. `etc/systemd/makamujo-screen.service` から `Environment=NICONAMA_COMMENT_SOURCE_ENABLED=1` を外す（または `=0` にする）か、この変更を revert して再デプロイする。Ansible デプロイが repo の unit を `/etc/systemd/system/` へコピーして `makamujo-screen.service` を再起動する。
+  2. 再デプロイ後、journal で `niconama comment source is disabled ...; comments stay on the PUT route` を確認する。コメントは既存の PUT /（わんコメ）経路へ戻る。
+  3. VPS 上で unit を手動編集しただけでは次回デプロイで上書きされるため、恒久的な切り戻しは repo 側の変更/revert で行う。
 
 ### 検証
 
@@ -285,7 +301,8 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   - `recentCommentIds` は新しい側を残す。
   - status 不明（`isLive=undefined`）で番組状態を閉じない。
 - 実ページの signed-in DOM 挙動、仮想化、プログラム遷移の実挙動は本環境では
-  未検証。単体テストはモック DOM で固定値として担保する。機能は既定で無効。
+  未検証。単体テストはモック DOM で固定値として担保する。本番は unit で
+  有効化するため、デプロイ後に実放送で確認して結果を追記する。
 
 ## 配信画面の停止回復
 

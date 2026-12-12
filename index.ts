@@ -393,9 +393,9 @@ if (!Number.isFinite(portNumber) || portNumber < 1 || portNumber > 65535) {
 }
 
 /**
- * コメント取得は既定で無効。`NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示した
- * ときだけ有効にし、そのときは既存の PUT / 経路（わんコメ）からのコメントを
- * 二重に学習・発話しないよう止める。
+ * コメント取得は `NICONAMA_COMMENT_SOURCE_ENABLED=1` のとき有効。本番は
+ * systemd unit で有効化する（デプロイ後に実放送で確認）。無効時は既存の
+ * PUT /（わんコメ）経路を使う。有効時は PUT 経路を止めて二重処理を防ぐ。
  */
 const niconamaCommentSourceEnabled = isNiconamaCommentSourceEnabled();
 let warnedPutCommentIngressDisabled = false;

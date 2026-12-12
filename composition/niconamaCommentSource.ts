@@ -30,9 +30,9 @@ import {
 import { DEFAULT_NICONAMA_WATCH_PAGE_URL } from "./watchPageBrowser";
 
 /**
- * コメント取得は既定で無効。実機の signed-in VPS で検証が終わるまでは、
- * `NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示したときだけ有効にする。
- * 統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効になる。
+ * コメント取得は `NICONAMA_COMMENT_SOURCE_ENABLED=1` のときだけ有効にする。
+ * 本番 systemd unit で有効化する（デプロイ後に実放送で確認する）。ロールバック
+ * は env を外して再デプロイ。統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効。
  */
 export const isNiconamaCommentSourceEnabled = (
   env: Record<string, string | undefined> = process.env,
@@ -127,7 +127,7 @@ export const startNiconamaCommentSource = (
 
   if (disabled) {
     log.log(
-      "[INFO] niconama comment source is disabled (set NICONAMA_COMMENT_SOURCE_ENABLED=1 after verifying it on a signed-in VPS); comments stay on the PUT route",
+      "[INFO] niconama comment source is disabled (NICONAMA_COMMENT_SOURCE_ENABLED!=1 or NICONAMA_WATCH_PAGE_DISABLED=1); comments stay on the PUT route",
     );
     return {
       ready: Promise.resolve(),
