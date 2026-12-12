@@ -19,20 +19,31 @@ export const STREAM_END_SPEECHES = [
   "次回の配信もお楽しみに！",
 ] as const;
 
-export const isCruiseQuoteStart = (rawComment: string): boolean =>
-  rawComment === CRUISE_QUOTE_START_COMMENT;
+/** 表示ゆれ（全角数字・空白）を吸収してから比較する。 */
+const normalizeForMatch = (rawComment: string): string =>
+  rawComment.normalize("NFKC").replace(/\s+/g, " ").trim();
+
+export const isCruiseQuoteStart = (rawComment: string): boolean => {
+  const text = normalizeForMatch(rawComment);
+  return text.includes("生放送クルーズ") && text.includes("引用を開始");
+};
 
 export const isStreamEndOneMinute = (rawComment: string): boolean =>
-  rawComment === STREAM_END_ONE_MINUTE_COMMENT;
+  /終了\s*1\s*分前/.test(normalizeForMatch(rawComment));
 
 export const isAdCompletedComment = (rawComment: string): boolean =>
-  rawComment.endsWith("広告しました");
+  /広告.*(?:しました|完了)/.test(normalizeForMatch(rawComment));
 
 /** Extract advertiser display name from ad system comment (legacy slice rules). */
 export const extractAdName = (rawComment: string): string => {
-  return rawComment.slice(
-    rawComment.indexOf("】") + "】".length,
-    rawComment.lastIndexOf("さんが"),
+  const text = normalizeForMatch(rawComment);
+  const name = /^(.+?)さんが/.exec(text.slice(text.lastIndexOf("】") + 1));
+  if (name?.[1] !== undefined) {
+    return name[1];
+  }
+  return text.slice(
+    text.indexOf("】") + "】".length,
+    text.lastIndexOf("さんが"),
   );
 };
 

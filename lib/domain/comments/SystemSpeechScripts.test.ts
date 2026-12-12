@@ -7,13 +7,19 @@ import {
   formatGiftThanks,
   isAdCompletedComment,
   isCruiseQuoteStart,
+  isStreamEndOneMinute,
   STREAM_END_SPEECHES,
 } from "./SystemSpeechScripts";
 
 describe("SystemSpeechScripts", () => {
-  it("matches cruise quote start exactly", () => {
+  it("matches cruise quote start despite trailing whitespace", () => {
     expect(isCruiseQuoteStart(CRUISE_QUOTE_START_COMMENT)).toBe(true);
-    expect(isCruiseQuoteStart(`${CRUISE_QUOTE_START_COMMENT} `)).toBe(false);
+    expect(isCruiseQuoteStart(` ${CRUISE_QUOTE_START_COMMENT}  `)).toBe(true);
+  });
+
+  it("absorbs full-width digits and spaces in the end warning", () => {
+    expect(isStreamEndOneMinute("配信終了１分前です")).toBe(true);
+    expect(isStreamEndOneMinute("配信終了 1 分前 です")).toBe(true);
   });
 
   it("detects ad completed comments", () => {

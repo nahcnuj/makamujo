@@ -69,7 +69,7 @@ describe("parseWatchPageProgram", () => {
     ).toBe(2_000);
   });
 
-  it("reads any status other than ON_AIR as not live", () => {
+  it("reads an explicit non-ON_AIR status as not live and a missing status as unknown", () => {
     expect(
       parseWatchPageProgram({
         program: { nicoliveProgramId: "lv1", status: "ENDED" },
@@ -77,7 +77,7 @@ describe("parseWatchPageProgram", () => {
     ).toBe(false);
     expect(
       parseWatchPageProgram({ program: { nicoliveProgramId: "lv1" } })?.isLive,
-    ).toBe(false);
+    ).toBeUndefined();
   });
 
   it("falls back to the url for the program id when the id is missing", () => {

@@ -8,6 +8,7 @@ import {
   EMPTY_COMMENT_CURSOR,
   extractGiftAdvertiserName,
   isAnonymousCommentUserId,
+  isKnownWatchPageCommentType,
   parseCommentCursor,
   type RawWatchPageComment,
   toWatchPageAgentComments,
@@ -87,6 +88,14 @@ describe("classifyWatchPageComment", () => {
     expect(classifyWatchPageComment(comment({ type: "emotion" }))).toBe(
       "system",
     );
+  });
+
+  it("treats an unknown row type as a normal comment and reports it", () => {
+    expect(classifyWatchPageComment(comment({ type: "brandNew" }))).toBe(
+      "chat",
+    );
+    expect(isKnownWatchPageCommentType("brandNew")).toBe(false);
+    expect(isKnownWatchPageCommentType("gift")).toBe(true);
   });
 });
 
@@ -248,6 +257,48 @@ describe("toWatchPageCommentData", () => {
     });
   });
 
+  it("marks a gift anonymous when the page flags it", () => {
+    expect(
+      toWatchPageCommentData(
+        comment({
+          type: "gift",
+          text: "花子さんがギフト「ハート（100pt）」を贈りました",
+          anonymity: true,
+          no: undefined,
+        }),
+        program,
+      )?.data.anonymity,
+    ).toBe(true);
+  });
+
+  it("marks a gift anonymous when only an a: hashed user id is exposed", () => {
+    expect(
+      toWatchPageCommentData(
+        comment({
+          type: "gift",
+          text: "花子さんがギフト「ハート（100pt）」を贈りました",
+          userId: "a:deadbeef",
+          no: undefined,
+        }),
+        program,
+      )?.data.anonymity,
+    ).toBe(true);
+  });
+
+  it("does not mark a gift anonymous when the page exposes a user id", () => {
+    expect(
+      toWatchPageCommentData(
+        comment({
+          type: "gift",
+          text: "花子さんがギフト「ハート（100pt）」を贈りました",
+          userId: "14171889",
+          no: undefined,
+        }),
+        program,
+      )?.data.anonymity,
+    ).toBe(false);
+  });
+
   it("names the cruise system comment", () => {
     expect(
       toWatchPageCommentData(
@@ -398,7 +449,21 @@ describe("advanceCommentCursor", () => {
     expect(result.cursorChanged).toBe(true);
   });
 
-  it("ignores the backlog after the program changed", () => {
+  it("picks rows the page marked new on the first observation", () => {
+    const result = advanceCommentCursor({
+      programId: "lv123",
+      comments: [
+        comment({ id: "old", no: 1 }),
+        comment({ id: "fresh", no: 2, isNew: true }),
+      ],
+      cursor: EMPTY_COMMENT_CURSOR,
+      ignoreBacklog: false,
+    });
+
+    expect(result.selected.map((entry) => entry.id)).toEqual(["fresh"]);
+  });
+
+  it("keeps the first comments after the program changed", () => {
     const result = advanceCommentCursor({
       programId: "lv2",
       comments: [comment({ id: "c1", no: 1 }), comment({ id: "c2", no: 2 })],
@@ -406,10 +471,25 @@ describe("advanceCommentCursor", () => {
       ignoreBacklog: false,
     });
 
-    expect(result.selected).toEqual([]);
+    expect(result.selected.map((entry) => entry.id)).toEqual(["c1", "c2"]);
     expect(result.cursor.programId).toBe("lv2");
     expect(result.cursor.latestCommentNo).toBe(2);
     expect(result.cursor.recentCommentIds).toEqual(["c1", "c2"]);
+  });
+
+  it("does not carry the previous program's recent ids into the new one", () => {
+    const result = advanceCommentCursor({
+      programId: "lv2",
+      comments: [comment({ id: "new", no: 1 })],
+      cursor: cursor({
+        programId: "lv1",
+        latestCommentNo: 10,
+        recentCommentIds: ["old-1", "old-2"],
+      }),
+      ignoreBacklog: false,
+    });
+
+    expect(result.cursor.recentCommentIds).toEqual(["new"]);
   });
 
   it("selects only comments after the cursor, keeping the page order", () => {
@@ -529,6 +609,8 @@ describe("advanceCommentCursor", () => {
     expect(result.cursor.recentCommentIds).toHaveLength(
       COMMENT_CURSOR_RECENT_ID_LIMIT,
     );
-    expect(result.cursor.recentCommentIds[0]).toBe("new");
+    // 古い側から捨て、最新 ID は末尾に残る。
+    expect(result.cursor.recentCommentIds.at(-1)).toBe("new");
+    expect(result.cursor.recentCommentIds[0]).toBe("old-1");
   });
 });

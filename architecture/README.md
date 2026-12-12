@@ -114,13 +114,17 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   の `toWatchPageCommentData`）: `comment`（NFC 正規化 + trim）、`anonymity`、
   `name`、`userId`、`no`、`hasGift`、`isOwner`、ギフトの贈り主
   （`origin.message.gift.advertiserName`）。匿名コメントは `anonymity: true`
-  で `userId` を保存しない（既存ポリシーのまま）。
+  で `userId` を保存しない（既存ポリシーのまま）。ページが匿名フラグを出す
+  場合は `a:` ハッシュの `userId` 自体を読まない。DOM フォールバック時は
+  名前 / `userId` が取れないので匿名として扱い、警告を 1 回出す。
 - **システムメッセージの判別**: 行の `data-comment-type`（`nicoad` / `gift` /
   `operator` など）と本文（クルーズ「…」が引用を開始しました、配信終了1分前
-  です、広告しました）の併用。判別したものは `userId: "onecomme.system"`
-  を付け、既存のシステム発話処理（`lib/domain/comments/SystemSpeechScripts.ts`）
-  に委譲する。判別できない型（simpleNotification 等）は本文をそのまま渡し、
-  既存のシステム発話（完全一致するものだけ）に委ねる。
+  です、広告しました）の併用。本文は NFKC 正規化 + 空白圧縮をしてから照合し、
+  実ページの表記ゆれ（全角英数字 / 連続空白）を吸収する。判別したものは
+  `userId: "onecomme.system"` を付け、既存のシステム発話処理
+  （`lib/domain/comments/SystemSpeechScripts.ts`）に委譲する。判別できない型は
+  `chat` として本文をそのまま渡し、未知の型名は 1 種類につき 1 回 warn する
+  （黙って `system` 扱いしない）。
 - **番組情報**: 配信ページの `<script id="embedded-data" data-props="...">`
   の JSON から `program`（`nicoliveProgramId` / `title` / `status` / 開始時刻 /
   `watchPageUrl` / `supplier.programProviderId`）と `user.isLoggedIn` を読む。
@@ -129,6 +133,8 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   React fiber が持つ `resource`（`text` / `name` / `no` / `time` / `type` /
   `isNew` / `userId` / `id` などの accessor）から読む。壊れたときだけ DOM の
   `.comment-text` / `.comment-number` へフォールバックする（名前 / ユーザー ID は取れない）。
+  行数と列挙できたコメント数の乖離、DOM フォールバック、未知の型は warn で
+  可視化する。
 - **仮想化 / 自動スクロール / MutationObserver は本環境では未検証**。実ページの
   挙動は単体テスト（モック DOM）と本番運用での確認を想定する。
 
@@ -142,7 +148,7 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 | `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                       |
 | `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。`bin/x/reserve.ts` と同じ永続プロファイルで開き、React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                                                                                    |
 | `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン中は一定間隔で開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
-| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                                                             |
+| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergeWatchPageProgramInfo` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                               |
 
 `index.ts` が `startNiconamaCommentSource` を 1 回呼び、新着コメントは
 `AgentComment[]`（各要素の `data` が `CommentData`）にして
@@ -157,12 +163,21 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - カーソルは `var/comment-cursor.json`（`COMMENT_CURSOR_BASENAME`）に
   `{ programId?, latestCommentNo, recentCommentIds[] }` で永続化する。
   壊れたファイルは warn して新規扱い（再処理を防ぐ保証はしない）。
-- 永続カーソルが無い / 番組が変わったときは backlog（画面に残っている
-  コメント）を無視し、カーソルだけ現在位置へ進める。
-- 同番組では、コメント番号がカーソルより大きい行、または新着印
+- 永続カーソルがまったく無い（初回起動）ときは backlog（画面に残っている
+  コメント）を無視し、カーソルだけ現在位置へ進める。ページが新着印
+  （`isNew`）を付けた行だけは拾う。
+- 番組が切り替わった（別番組のカーソルが残っている）ときは、画面に残って
+  いるコメントは新しい番組のものなので、最初の一群も落とさずに流す。
+- 同じ番組では、コメント番号がカーソルより大きい行、または新着印
   （`isNew`）の行を新着として DOM の並び順で流す。番号を持たないシステム
   メッセージは `recentCommentIds` で重複を防ぐ。`recentCommentIds` は
-  最大 1024 件で打ち切る。
+  最大 1024 件で、**新しい側**を残す。
+- 行は描画済みなのに `resource` が空、という周期ではカーソルを番組へ
+  結び付けない。次に列挙できた最初の一群は、ページを開いた後に届いたもの
+  として流す（最初のコメントを取りこぼさない）。
+- カーソルは配信より先に永続化する。保存に失敗したらその周期は配信しない
+  （次周期で再試行できる）。配信に失敗したらカーソルを保存前へ戻して次周期で
+  拾い直す。
 - コメントは数秒程度の遅延で拾う（既定 2 秒）。次枠はページの WebSocket
   更新で増えるため、次の周期で拾う。コメント番号は単調増加とは限らない。
 
@@ -170,10 +185,14 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 - プログラムの signature（`watchPageProgramKey` + `isLive` + `title` +
   `url` + `startTime`）が変わったときだけ `onProgram` を呼ぶ。
-- オンライン中のみコメント処理する。非オンライン（`isLive=false`）では
-  `streamer.applyProgramInfo` が現在の番組を閉じる。
+- オンライン中のみコメント処理する。明示的にオフライン（`isLive=false`）では
+  `streamer.applyProgramInfo` が現在の番組を閉じる。`status` が読めない
+  （`isLive=undefined`）周期では閉じない。
 - ページが読めない（ログインページ / エラーページ / JS 実行前、埋め込み
   番組情報なし）ときは `onProgram` を呼ばず、既存の番組状態を壊さない。
+- 公開ペイロードへの反映は `mergeWatchPageProgramInfo` で、POST /api/meta が
+  持たない項目だけを補う。番組 URL が変わったときだけページ側の値を採用する。
+  数値統計（`total`）は落とさない。
 - オフライン表示中は一定間隔でページを開き直して次枠を待つ。
 
 ### プロファイル共有とサインアウト検知
@@ -181,35 +200,75 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - コメント用ブラウザは `bin/x/reserve.ts` と同じ永続プロファイル
   （既定 `./playwright/.auth/`、`NICONAMA_COMMENT_PROFILE_DIR` で上書き可）
   を使う。`bin/x/reserve.ts` からは編集しない。
-- プロファイルが他 Chromium にロックされていると、`launchPersistentContext`
-  の既存フォールバック（一時プロファイルへ）が働き、signed-out 扱いになる。
-  その場合はサインアウト警告を出す。noVNC（表示 :11）で人間が再ログイン
-  すると signed-in に戻る。
+- プロファイルは同時に 2 つの Chromium が使うと壊れる。`bin/x/reserve.ts` は
+  起動時に handover marker（`.makamujo-profile-handover`）を書いて現在の
+  所有者に明け渡しを要求し、所有者が消えるまで待つ。コメント用ブラウザは
+  採取周期ごとに marker を確認し、要求されていれば自分のブラウザを捨てて
+  プロファイルを解放する。reserve が使用中の周期は新しいブラウザを作らず、
+  次の周期に再試行する（read loop をブロックしない）。
+- `launchPersistentContext` は ProcessSingleton / SingletonLock で失敗しても
+  一時プロファイルへフォールバック**しない**（signed-out の別プロファイルに
+  黙って切り替わると再ログインが必要になるため）。ロックファイルを消すのは
+  所有 PID が生存していない stale lock のときだけ。
 - サインアウト検知は cookie（`hasNiconicoSession`）と埋め込みの
-  `user.isLoggedIn` の併用。signed-out 検知時は警告ログ、signed-in 検知時は
-  INFO ログを出す。
+  `user.isLoggedIn` の併用。signed-out 検知時は noVNC（表示 :11）で再ログイン
+  するよう警告し、signed-in 検知時に INFO ログを出す。ブラウザは開いたまま
+  なので、同じプロファイルで再ログインすれば次の周期から signed-in に戻る。
 - 統計用ブラウザとは別実体にする。ログイン状態にすると広告の出方が変わり、
   freeze watchdog が測る映像の動きに影響しうるため。
+- `stop()` は読み取り中でも安全に呼べる。ブラウザを先に破棄して wedged な
+  `page.evaluate` を解消し、進行中の読み取りは上限付きで待つ。作成中の
+  ブラウザが stop 後に取り残されないよう、生成側でも `stopped` を確認して
+  破棄する。
+
+### 実機（signed-in VPS）での確認チェックリスト
+
+この機能は実機で未検証の前提を含むため、既定では無効
+（`NICONAMA_COMMENT_SOURCE_ENABLED=1` で明示的に有効化）。以下を実機で確認し、
+結果をこの節に追記してから既定を変更する。
+
+- [ ] reserve と同時に起動してもプロファイル競合しない（reserve が待つ /
+      コメント側が明け渡す）。reserve 終了後にコメント取得が自動で再開する。
+- [ ] noVNC（`:11`）で再ログインしたあと、signed-out 警告が signed-in に戻り、
+      コメント取得が再開する。
+- [ ] 実ページでクルーズ開始 / 配信終了1分前 / ニコニコ広告 / ギフトの本文が
+      想定どおりシステム発話になる（表記ゆれ含む）。
+- [ ] 匿名ギフトで贈り主名を出さない。`a:` ハッシュの `userId` を保存しない。
+- [ ] 番組開始直後 / 次枠移行直後の最初のコメント群を取りこぼさない。
+- [ ] 行数と列挙数の乖離 / DOM フォールバック / 未知の型が warn で出る。
+- [ ] 読み取り中に SIGTERM / stop しても Chromium が残らず、プロファイルが
+      解放される（`page.evaluate` が固まった場合も再作成できる）。
+- [ ] PUT /（わんコメ）と同時に有効化しても二重学習 / 発話 / 記録が起きない
+      （有効時は PUT 側のコメント転送を止める）。
+
+結果（未実施）: 実機確認はまだ実施していない。上記は未検証の前提であり、
+機能は既定で無効のままとする。
 
 ### 環境変数
 
-| 変数                                          | 既定                              | 意味                                                   |
-| --------------------------------------------- | --------------------------------- | ------------------------------------------------------ |
-| `NICONAMA_COMMENT_SOURCE_DISABLED`            | （未設定 = 有効）                 | `1` でコメント取得を無効化（PUT 経路にフォールバック） |
-| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）         |
-| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                       |
-| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                       |
-| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ       |
-| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）       |
+| 変数                                          | 既定                              | 意味                                                                              |
+| --------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------- |
+| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効）                 | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止） |
+| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                    |
+| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                                                  |
+| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                                                  |
+| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                  |
+| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                  |
 
 ### 検証
 
 - 純関数（分類 / 変換 / カーソル）と採取ループは単体テストで覆う
   （`lib/domain/broadcasting/watchPageProgram.test.ts`、`lib/domain/comments/watchPageComments.test.ts`、
   `lib/application/commentCursorStore.test.ts`、`lib/application/StreamApplicationService.test.ts`、
-  `composition/niconamaCommentSource.test.ts`）。
+  `lib/domain/publication/assemblePublishedPayload.test.ts`、
+  `composition/niconamaCommentSource.test.ts`）。次の回帰を固定している:
+  - 初回起動では backlog を捨てるが、番組遷移直後の最初の一群は落とさない。
+  - 一覧の行はあるが resource が空の周期ではカーソルを結び付けない。
+  - カーソル保存に失敗した周期は配信せず、配信失敗時はカーソルを戻す。
+  - `recentCommentIds` は新しい側を残す。
+  - status 不明（`isLive=undefined`）で番組状態を閉じない。
 - 実ページの signed-in DOM 挙動、仮想化、プログラム遷移の実挙動は本環境では
-  未検証。単体テストはモック DOM で固定値として担保する。
+  未検証。単体テストはモック DOM で固定値として担保する。機能は既定で無効。
 
 ## 配信画面の停止回復
 

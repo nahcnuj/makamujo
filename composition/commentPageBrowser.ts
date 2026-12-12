@@ -23,6 +23,13 @@ export type WatchPageCommentReading = {
   comments: RawWatchPageComment[];
   /** コメント一覧の DOM が描画済みか。初回カーソル確定の根拠に使う。 */
   hasCommentTable?: boolean;
+  /**
+   * コメント一覧を実際に列挙できたか。行はあるが resource が空、という
+   * 周期でカーソルを番組へ結び付けないためのフラグ。
+   */
+  hasCommentData?: boolean;
+  /** resource ではなく DOM フォールバックで読んだか（名前 / userId が欠ける）。 */
+  usedDomFallback?: boolean;
   /** ログインセッションがあるか（サインアウト検知用）。 */
   isLoggedIn: boolean;
   pageUrl: string;
@@ -39,6 +46,11 @@ export type CommentPageBrowser = {
   isAlive: () => boolean;
   /** ブラウザ実体を捨てる。捨てたあとは再利用してはならない。 */
   discard: () => Promise<void>;
+  /**
+   * 別プロセス（`bin/x/reserve.ts` など）が同じ永続プロファイルを待っている
+   * ときに true。呼び出し側はブラウザを捨ててプロファイルを明け渡す。
+   */
+  profileHandoverRequested?: () => boolean;
 };
 
 /** コメントは数秒程度の遅延で拾う。ページは WebSocket で追記される。 */

@@ -146,6 +146,24 @@ describe("StreamApplicationService.applyProgramInfo", () => {
     expect(baselines.length).toBe(baselineCalls + 1);
   });
 
+  it("keeps the current program when the page status is unreadable", () => {
+    const { session, service, baselines } = createService();
+    service.onAir(stream());
+    session.currentProgramLatestCommentNo = 7;
+    const baselineCalls = baselines.length;
+
+    service.applyProgramInfo(
+      program({ isLive: undefined, status: "", title: "読めないタイトル" }),
+    );
+
+    expect(session.currentProgramUrl).toBe(
+      "https://live.nicovideo.jp/watch/lv1",
+    );
+    expect(session.currentProgramLatestCommentNo).toBe(7);
+    expect(session.streamState?.type).toBe("live");
+    expect(baselines.length).toBe(baselineCalls);
+  });
+
   it("closes the current program when the page is unknown", () => {
     const { session, service } = createService();
     service.onAir(stream());

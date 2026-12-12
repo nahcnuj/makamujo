@@ -12,7 +12,13 @@
  */
 
 import { resolve } from "node:path";
-import { launchPersistentContext } from "../lib/Browser/chromium";
+import {
+  chromiumProfileOwnerPid,
+  EvaluateTimeoutError,
+  isChromiumProfileHandoverRequested,
+  launchPersistentContext,
+  withTimeout,
+} from "../lib/Browser/chromium";
 import { hasNiconicoSession } from "../lib/Browser/niconicoSession";
 import {
   parseWatchPageProgram,
@@ -37,7 +43,13 @@ export const DEFAULT_NICONAMA_COMMENT_PROFILE_DIR = "./playwright/.auth/";
 type RawPageSnapshot = {
   embeddedDataProps: string | null;
   comments: RawWatchPageComment[];
+  /** コメント一覧の行数（抽出できた数との乖離を検知する）。 */
+  rowCount: number;
   hasCommentTable: boolean;
+  /** コメント一覧を実際に列挙できたか（resource が見つかった / DOM で読めた）。 */
+  hasCommentData: boolean;
+  /** resource ではなく DOM の本文 / 番号で代用したか。 */
+  usedDomFallback: boolean;
   pageUrl: string;
   pageTitle: string;
 };
@@ -53,7 +65,16 @@ const readPageSnapshot = (): RawPageSnapshot => {
   type Accessor = (index: number) => unknown;
   type ResourceAccessors = Partial<
     Record<
-      "id" | "text" | "name" | "no" | "time" | "type" | "userId" | "isNew",
+      | "id"
+      | "text"
+      | "name"
+      | "no"
+      | "time"
+      | "type"
+      | "userId"
+      | "isNew"
+      | "anonymity"
+      | "isAnonymous",
       Accessor
     >
   >;
@@ -131,6 +152,16 @@ const readPageSnapshot = (): RawPageSnapshot => {
           ? timeRaw
           : undefined;
       const idRaw = readString(found.resource.id, index);
+      const anonymityRaw =
+        safe(() => found.resource.anonymity?.(index), undefined) ??
+        safe(() => found.resource.isAnonymous?.(index), undefined);
+      const anonymity =
+        typeof anonymityRaw === "boolean" ? anonymityRaw : undefined;
+      // Anonymous rows carry an `a:` hash. When the page exposes an anonymity
+      // flag, do not even read the hashed id; otherwise read it only to drop it
+      // during conversion (never stored).
+      const userId =
+        anonymity === true ? "" : readString(found.resource.userId, index);
       comments.push({
         id:
           idRaw.length > 0
@@ -139,15 +170,17 @@ const readPageSnapshot = (): RawPageSnapshot => {
         text,
         no,
         name: readString(found.resource.name, index),
-        userId: readString(found.resource.userId, index),
+        userId,
         type,
         isNew: safe(() => found.resource.isNew?.(index) === true, false),
         time,
+        anonymity,
       });
     }
   }
 
-  if (comments.length === 0) {
+  const usedDomFallback = comments.length === 0 && rows.length > 0;
+  if (usedDomFallback) {
     for (const row of rows) {
       const text = (
         row.querySelector(".comment-text")?.textContent ?? ""
@@ -168,6 +201,9 @@ const readPageSnapshot = (): RawPageSnapshot => {
         userId: "",
         type,
         isNew: row.getAttribute("data-new-comment") === "true",
+        // Without a resource we cannot tell identity; treat it as anonymous
+        // rather than attributing the text to anyone.
+        anonymity: true,
       });
     }
   }
@@ -177,25 +213,13 @@ const readPageSnapshot = (): RawPageSnapshot => {
       document.querySelector("#embedded-data")?.getAttribute("data-props") ??
       null,
     comments,
+    rowCount: rows.length,
     hasCommentTable: rows.length > 0,
+    hasCommentData: found !== null || comments.length > 0,
+    usedDomFallback: usedDomFallback && comments.length > 0,
     pageUrl: location.href,
     pageTitle: document.title,
   };
-};
-
-const withTimeout = <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = globalThis.setTimeout(
-      () => reject(new Error("timed out reading the watch page")),
-      timeoutMs,
-    );
-  });
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer !== undefined) {
-      globalThis.clearTimeout(timer);
-    }
-  });
 };
 
 const parseEmbeddedData = (raw: string | null): unknown => {
@@ -244,26 +268,76 @@ export const createChromiumCommentPageBrowser =
     console.log(
       `[INFO] launching chromium for niconama comments (profile=${profileDir})...`,
     );
-    const context = await launchPersistentContext(profileDir, {
-      headless: true,
-      locale: "ja-JP",
-      userAgent: USER_AGENT,
-      viewport: { width: 1600, height: 900 },
-      args: [
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        // コメントはページの WebSocket 更新で増える。バックグラウンドの
-        // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
-        "--disable-background-timer-throttling",
-        "--disable-backgrounding-occluded-windows",
-        "--disable-renderer-backgrounding",
-      ],
-    });
+    // `wait`: never block the read loop while `bin/x/reserve.ts` owns the
+    // profile; the caller retries on its next poll.
+    const context = await launchPersistentContext(
+      profileDir,
+      {
+        headless: true,
+        locale: "ja-JP",
+        userAgent: USER_AGENT,
+        viewport: { width: 1600, height: 900 },
+        args: [
+          "--no-sandbox",
+          "--disable-dev-shm-usage",
+          // コメントはページの WebSocket 更新で増える。バックグラウンドの
+          // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
+          "--disable-background-timer-throttling",
+          "--disable-backgrounding-occluded-windows",
+          "--disable-renderer-backgrounding",
+        ],
+      },
+      "wait",
+    );
     const page = context.pages()[0] ?? (await context.newPage());
     console.log("[INFO] chromium launched for niconama comments");
 
+    let discarded = false;
+    let discardPromise: Promise<void> | undefined;
+    let warnedDomFallback = false;
+    let warnedCountDivergence = false;
+
+    /**
+     * Close the context within a bound, then make sure the Chromium process is
+     * gone. A wedged `page.evaluate` can keep `context.close()` unavailable; the
+     * profile must still be released so reserve/relaunch can proceed.
+     */
+    const discard = (): Promise<void> => {
+      discardPromise ??= (async () => {
+        discarded = true;
+        try {
+          await withTimeout(
+            context.close(),
+            READ_TIMEOUT_MS,
+            "chromium context close",
+          );
+          return;
+        } catch {
+          /* fall through to killing the owner */
+        }
+        const pid = chromiumProfileOwnerPid(profileDir);
+        if (pid !== undefined && pid !== process.pid) {
+          try {
+            process.kill(pid, "SIGKILL");
+            console.warn(
+              `[WARN] killed the unresponsive chromium profile owner (pid=${pid})`,
+            );
+          } catch (error) {
+            console.warn(
+              "[WARN] failed to kill the unresponsive chromium profile owner:",
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        }
+      })();
+      return discardPromise;
+    };
+
     return {
       open: async (watchPageUrl) => {
+        if (discarded) {
+          throw new Error("the comment browser was discarded");
+        }
         console.log(`[INFO] opening the niconama watch page: ${watchPageUrl}`);
         const response = await page.goto(watchPageUrl, {
           waitUntil: "domcontentloaded",
@@ -290,10 +364,40 @@ export const createChromiumCommentPageBrowser =
           .catch(() => undefined);
       },
       read: async () => {
-        const snapshot = await withTimeout(
-          page.evaluate(readPageSnapshot),
-          READ_TIMEOUT_MS,
-        );
+        if (discarded) {
+          throw new Error("the comment browser was discarded");
+        }
+        let snapshot: RawPageSnapshot;
+        try {
+          snapshot = await withTimeout(
+            page.evaluate(readPageSnapshot),
+            READ_TIMEOUT_MS,
+            "niconama comment read",
+          );
+        } catch (error) {
+          if (error instanceof EvaluateTimeoutError) {
+            // A renderer that never answers also never lets `context.close()`
+            // finish gracefully; discard it so the next cycle recreates the
+            // browser instead of leaving a wedged evaluate behind.
+            await discard();
+          }
+          throw error;
+        }
+        if (snapshot.usedDomFallback && !warnedDomFallback) {
+          warnedDomFallback = true;
+          console.warn(
+            "[WARN] reading niconama comments from the DOM fallback; commenter name and userId are unavailable until the page structure is fixed",
+          );
+        }
+        if (
+          !warnedCountDivergence &&
+          snapshot.rowCount > snapshot.comments.length
+        ) {
+          warnedCountDivergence = true;
+          console.warn(
+            `[WARN] the niconama comment rows and the extracted comments diverge (rows=${snapshot.rowCount}, extracted=${snapshot.comments.length}); the page structure may have changed`,
+          );
+        }
         const embedded = parseEmbeddedData(snapshot.embeddedDataProps);
         const program: WatchPageProgram | undefined =
           parseWatchPageProgram(embedded);
@@ -313,6 +417,8 @@ export const createChromiumCommentPageBrowser =
           program,
           comments: snapshot.comments,
           hasCommentTable: snapshot.hasCommentTable,
+          hasCommentData: snapshot.hasCommentData,
+          usedDomFallback: snapshot.usedDomFallback,
           isLoggedIn,
           pageUrl: snapshot.pageUrl,
           pageTitle: snapshot.pageTitle,
@@ -320,18 +426,14 @@ export const createChromiumCommentPageBrowser =
         return reading;
       },
       isAlive: () => {
-        if (page.isClosed()) {
+        if (discarded || page.isClosed()) {
           return false;
         }
         const connected = context.browser();
         return connected === null || connected.isConnected();
       },
-      discard: async () => {
-        try {
-          await context.close();
-        } catch {
-          /* ignore */
-        }
-      },
+      discard,
+      profileHandoverRequested: () =>
+        isChromiumProfileHandoverRequested(profileDir),
     };
   };

@@ -50,7 +50,9 @@ export class StreamApplicationService {
    * 記録できるようにする。
    */
   applyProgramInfo(program: WatchPageProgram | undefined): void {
-    if (program === undefined || !program.isLive) {
+    // status が読めないだけ（isLive === undefined）の周期で、現在の番組を
+    // 閉じてしまわないこと。閉じるのは明示的にオフラインと読めたときだけ。
+    if (program === undefined || program.isLive === false) {
       if (
         this.#session.currentProgramUrl !== undefined ||
         this.#session.streamState !== undefined

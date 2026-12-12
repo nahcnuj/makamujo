@@ -1,18 +1,25 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemporaryDirectory } from "../temporaryDirectory";
 import {
   applyGameScreenZoom,
   type BroadcastLayoutOptions,
+  chromiumProfileOwnerPid,
   cleanupChromiumLockFiles,
+  clearChromiumProfileHandover,
   createClickByElementId,
   createPopupPageHandler,
   createRedirectToHomeHandler,
   DEFAULT_EVALUATE_TIMEOUT_MS,
   EvaluateTimeoutError,
+  isChromiumProfileHandoverRequested,
+  isChromiumProfileInUse,
+  isProcessAlive,
   isVigilantFiestaGameUrl,
+  ProfileBusyError,
+  requestChromiumProfileHandover,
   resolveEvaluateTimeoutMs,
   withTimeout,
 } from "./chromium";
@@ -39,6 +46,87 @@ describe("cleanupChromiumLockFiles", () => {
     expect(() =>
       cleanupChromiumLockFiles(join(tmpdir(), "missing-chromium-profile")),
     ).not.toThrow();
+  });
+
+  it("keeps a lock owned by a live process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-lock-live-"));
+    try {
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-${process.pid}`);
+      cleanupChromiumLockFiles(dir);
+      expect(existsSync(join(dir, "SingletonLock"))).toBe(true);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("removes a lock whose owner is gone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-lock-stale-"));
+    try {
+      // A PID that cannot be alive on Linux (above pid_max).
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-2147483647`);
+      cleanupChromiumLockFiles(dir);
+      expect(existsSync(join(dir, "SingletonLock"))).toBe(false);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+});
+
+describe("chromium profile ownership", () => {
+  it("recognises live and dead pids", () => {
+    expect(isProcessAlive(process.pid)).toBe(true);
+    expect(isProcessAlive(-1)).toBe(false);
+    expect(isProcessAlive(2147483647)).toBe(false);
+  });
+
+  it("reads the live owner from the SingletonLock", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-owner-"));
+    try {
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-${process.pid}`);
+      expect(chromiumProfileOwnerPid(dir)).toBe(process.pid);
+      expect(isChromiumProfileInUse(dir)).toBe(true);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("ignores a lock owned by a dead process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-dead-owner-"));
+    try {
+      writeFileSync(join(dir, "SingletonLock"), `${hostname()}-2147483647`);
+      expect(chromiumProfileOwnerPid(dir)).toBeUndefined();
+      expect(isChromiumProfileInUse(dir)).toBe(false);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("round-trips the handover marker", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-handover-"));
+    try {
+      expect(isChromiumProfileHandoverRequested(dir)).toBe(false);
+      requestChromiumProfileHandover(dir);
+      expect(isChromiumProfileHandoverRequested(dir)).toBe(true);
+      clearChromiumProfileHandover(dir);
+      expect(isChromiumProfileHandoverRequested(dir)).toBe(false);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("drops a handover marker whose waiter is gone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chromium-handover-stale-"));
+    try {
+      writeFileSync(join(dir, ".makamujo-profile-handover"), "2147483647");
+      expect(isChromiumProfileHandoverRequested(dir)).toBe(false);
+      expect(existsSync(join(dir, ".makamujo-profile-handover"))).toBe(false);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });
+
+  it("names the busy-profile error for logs", () => {
+    expect(new ProfileBusyError("/profile").name).toBe("ProfileBusyError");
   });
 });
 

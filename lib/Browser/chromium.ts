@@ -1,5 +1,12 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { Browser } from "automated-gameplay-transmitter";
@@ -10,7 +17,6 @@ import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import {
   createTemporaryDirectory,
   GAME_BROWSER_TEMPORARY_DIRECTORY_PREFIX,
-  PLAYWRIGHT_FALLBACK_TEMPORARY_DIRECTORY_PREFIX,
   removeTemporaryDirectory,
 } from "../temporaryDirectory";
 
@@ -183,9 +189,132 @@ function withOwnedUserDataDir<T extends ChromiumLaunchOptions>(
   return { ...launchOpts, userDataDir };
 }
 
+/** Marker a launcher writes to ask the current profile owner to yield. */
+export const CHROMIUM_PROFILE_HANDOVER_MARKER = ".makamujo-profile-handover";
+
+/** How a launch call treats a profile that another process currently owns. */
+export type ChromiumProfileAccess = "request" | "wait" | "none";
+
+/** The profile is owned by another live process (or a handover is pending). */
+export class ProfileBusyError extends Error {
+  constructor(userDataDir: string) {
+    super(`the Chromium profile is in use: ${userDataDir}`);
+    this.name = "ProfileBusyError";
+  }
+}
+
+const singletonLockPath = (userDataDir: string): string =>
+  join(userDataDir, "SingletonLock");
+
+const handoverMarkerPath = (userDataDir: string): string =>
+  join(userDataDir, CHROMIUM_PROFILE_HANDOVER_MARKER);
+
+const readPidFromLock = (userDataDir: string): number | undefined => {
+  const lockPath = singletonLockPath(userDataDir);
+  let raw: string;
+  try {
+    raw = readlinkSync(lockPath);
+  } catch {
+    try {
+      raw = readFileSync(lockPath, "utf8");
+    } catch {
+      return undefined;
+    }
+  }
+  // Chromium writes `<hostname>-<pid>` into SingletonLock.
+  const match = /^(.*)-(\d+)$/.exec(raw.trim());
+  if (match === null || match[1] !== hostname()) {
+    return undefined;
+  }
+  const pid = Number.parseInt(match[2] ?? "", 10);
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+};
+
+/** True when a live process may still answer for the given PID. */
+export const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/** PID of the live Chromium process that owns the profile, if known. */
+export const chromiumProfileOwnerPid = (
+  userDataDir: string,
+): number | undefined => {
+  const pid = readPidFromLock(resolve(userDataDir));
+  return pid !== undefined && isProcessAlive(pid) ? pid : undefined;
+};
+
+/** True when a live Chromium process currently owns the profile. */
+export const isChromiumProfileInUse = (userDataDir: string): boolean =>
+  chromiumProfileOwnerPid(userDataDir) !== undefined;
+
+/** Ask the current owner to release the profile for this process. */
+export const requestChromiumProfileHandover = (userDataDir: string): void => {
+  const dir = resolve(userDataDir);
+  if (!existsSync(dir)) {
+    return;
+  }
+  try {
+    writeFileSync(handoverMarkerPath(dir), String(process.pid), {
+      mode: 0o600,
+    });
+  } catch {
+    /* best effort: launch will surface a ProcessSingleton error instead */
+  }
+};
+
+export const clearChromiumProfileHandover = (userDataDir: string): void => {
+  try {
+    rmSync(handoverMarkerPath(resolve(userDataDir)), { force: true });
+  } catch {
+    /* best effort */
+  }
+};
+
+const readHandoverMarkerPid = (userDataDir: string): number | undefined => {
+  try {
+    const pid = Number.parseInt(
+      readFileSync(handoverMarkerPath(resolve(userDataDir)), "utf8").trim(),
+      10,
+    );
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * True while another process is waiting to take the profile. A marker whose
+ * owner is gone is removed so a crashed waiter cannot block the owner forever.
+ */
+export const isChromiumProfileHandoverRequested = (
+  userDataDir: string,
+): boolean => {
+  const pid = readHandoverMarkerPid(userDataDir);
+  if (pid === undefined) {
+    return false;
+  }
+  if (!isProcessAlive(pid)) {
+    clearChromiumProfileHandover(userDataDir);
+    return false;
+  }
+  return true;
+};
+
 /**
  * Remove stale Chromium profile lock files that can block relaunch after a crash
  * (ProcessSingleton / SingletonLock errors). Ported from main #425.
+ *
+ * A lock held by a live process is never removed: deleting it would allow two
+ * Chromium instances to use (and corrupt) the same profile. Use the handover
+ * marker to ask the owner to yield first.
  */
 export function cleanupChromiumLockFiles(userDataDir: string): void {
   if (!userDataDir || userDataDir.includes("\0")) {
@@ -204,6 +333,9 @@ export function cleanupChromiumLockFiles(userDataDir: string): void {
       // Rebuild from trusted root + validated relative path for fs operations.
       const safeDir = join(resolvedRoot, relDir);
       if (!existsSync(safeDir)) {
+        return;
+      }
+      if (isChromiumProfileInUse(safeDir)) {
         return;
       }
       const lockFiles = ["SingletonLock", "SingletonSocket", ".ssh"] as const;
@@ -234,14 +366,79 @@ const isTransientLaunchError = (message: string): boolean =>
     message,
   );
 
+const PROFILE_HANDOVER_TIMEOUT_MS = 60_000;
+const PROFILE_HANDOVER_POLL_MS = 250;
+
+/**
+ * Wait until the profile can be opened exclusively.
+ *
+ * `request` asks the current owner (the comment source's long-lived browser) to
+ * yield and waits for it. `wait` refuses immediately instead of blocking: the
+ * comment source calls it every poll and simply retries later.
+ */
+const waitForProfileRelease = async (
+  userDataDir: string,
+  access: ChromiumProfileAccess,
+): Promise<void> => {
+  const deadline = Date.now() + PROFILE_HANDOVER_TIMEOUT_MS;
+  for (;;) {
+    const inUse = isChromiumProfileInUse(userDataDir);
+    const requestedByOther =
+      isChromiumProfileHandoverRequested(userDataDir) &&
+      readHandoverMarkerPid(userDataDir) !== process.pid;
+    if (!inUse && !requestedByOther) {
+      return;
+    }
+    if (access === "wait") {
+      throw new ProfileBusyError(userDataDir);
+    }
+    if (inUse) {
+      requestChromiumProfileHandover(userDataDir);
+    }
+    if (Date.now() >= deadline) {
+      throw new ProfileBusyError(userDataDir);
+    }
+    await setTimeout(PROFILE_HANDOVER_POLL_MS);
+  }
+};
+
 /**
  * Launch a persistent context with the correct executable resolution.
  * Retries transient subprocess errors and cleans stale lock files (#425, #431 from main).
+ *
+ * `profileAccess` coordinates long-lived owners of a shared profile:
+ * `request` (default) asks the owner to yield and waits for it, `wait` throws
+ * {@link ProfileBusyError} while the profile is owned/pending, and `none`
+ * disables the coordination entirely.
  */
 export async function launchPersistentContext(
   userDataDir: string,
   options: Record<string, unknown> = {},
+  profileAccess: ChromiumProfileAccess = "request",
 ) {
+  const handoverRequested = profileAccess === "request";
+  if (profileAccess !== "none") {
+    await waitForProfileRelease(userDataDir, profileAccess);
+  }
+  if (handoverRequested) {
+    // Keep the owner out until this launch owns the lock, so it cannot reopen
+    // between the handover and the new launch.
+    requestChromiumProfileHandover(userDataDir);
+  }
+
+  try {
+    return await launchPersistentContextInner(userDataDir, options);
+  } finally {
+    if (handoverRequested) {
+      clearChromiumProfileHandover(userDataDir);
+    }
+  }
+}
+
+const launchPersistentContextInner = async (
+  userDataDir: string,
+  options: Record<string, unknown> = {},
+) => {
   cleanupChromiumLockFiles(userDataDir);
 
   const baseOptions = { ...options };
@@ -278,35 +475,10 @@ export async function launchPersistentContext(
       const message = err instanceof Error ? err.message : String(err);
       lastError = err instanceof Error ? err : new Error(message);
 
-      if (/ProcessSingleton|SingletonLock/i.test(message)) {
-        const tmpDir = createTemporaryDirectory(
-          PLAYWRIGHT_FALLBACK_TEMPORARY_DIRECTORY_PREFIX,
-        );
-        try {
-          cleanupChromiumLockFiles(tmpDir);
-          console.warn(
-            "[WARN] userDataDir locked, retrying with temp dir",
-            tmpDir,
-          );
-          const fallbackContext = await launchWithFallback(
-            () =>
-              chromium.launchPersistentContext(
-                tmpDir,
-                withOwnedUserDataDir(launchOpts, tmpDir),
-              ),
-            () =>
-              playwright.chromium.launchPersistentContext(tmpDir, launchOpts),
-          );
-          fallbackContext.on("close", () => {
-            removeTemporaryDirectory(tmpDir);
-          });
-          return fallbackContext;
-        } catch {
-          // Never leave the fallback profile behind when the launch fails.
-          removeTemporaryDirectory(tmpDir);
-        }
-      }
-
+      // Do not fall back to a throwaway profile on ProcessSingleton: doing so
+      // silently turns a signed-in reservation/comment profile into a signed-out
+      // one. The handover above should prevent this; if it still happens, fail
+      // loudly instead of writing into the wrong profile.
       if (isTransientLaunchError(message) && attempt < maxRetries - 1) {
         const delayMs = baseRetryDelayMs * 2 ** attempt;
         console.warn(
@@ -320,7 +492,7 @@ export async function launchPersistentContext(
     }
   }
   throw lastError ?? new Error("launchPersistentContext failed");
-}
+};
 
 /**
  * Keep the game window painting while it is backgrounded or occluded.

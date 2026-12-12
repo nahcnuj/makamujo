@@ -16,8 +16,11 @@ export type WatchPageProgram = {
   url: string;
   /** 番組開始時刻（Unix 秒）。読めなければ undefined。 */
   startTime?: number;
-  /** ページが `ON_AIR` を出しているか。 */
-  isLive: boolean;
+  /**
+   * ページが `ON_AIR` を出しているか。`status` が読めないときは undefined
+   * （既存の番組状態を閉じないため、false と区別する）。
+   */
+  isLive?: boolean;
   /** ページが持つ生の状態（`ON_AIR` / `ENDED` など）。 */
   status: string;
   /** 配信者のユーザー ID。放送者コメント（`isOwner`）の判定に使う。 */
@@ -73,7 +76,8 @@ export const parseWatchPageProgram = (
     startTime:
       definedUnixSeconds(program.beginTime) ??
       definedUnixSeconds(program.openTime),
-    isLive: status === "ON_AIR",
+    // status が無いだけの周期で現在の番組を閉じないよう、false と区別する。
+    isLive: status.length === 0 ? undefined : status === "ON_AIR",
     status,
     providerId,
   };

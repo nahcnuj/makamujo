@@ -200,8 +200,7 @@ beforeAll(async () => {
         NICONAMA_WATCH_PAGE_URL: `http://127.0.0.1:${address.port}/watch/user/1`,
         NICONAMA_WATCH_PAGE_READ_INTERVAL_MS: String(READ_INTERVAL_MS),
         // このテストは統計のページ読み取りを検証するだけなので、
-        // コメント取得（別実体ブラウザ）も無効化する。
-        NICONAMA_COMMENT_SOURCE_DISABLED: "1",
+        // コメント取得（別実体ブラウザ）は既定の無効のままにする。
         MAKAMUJO_IPC_PATH: makamujoIpcPath(`watch-page-${mainServerPort}`),
       },
       stdio: ["ignore", "pipe", "pipe"],

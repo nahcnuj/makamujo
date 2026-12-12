@@ -30,7 +30,10 @@ import {
   startBroadcastFreezeWatchdog,
 } from "./composition/broadcastFreezeWatchdog";
 import { startIdleSpeechTimer } from "./composition/idleSpeechTimer";
-import { startNiconamaCommentSource } from "./composition/niconamaCommentSource";
+import {
+  isNiconamaCommentSourceEnabled,
+  startNiconamaCommentSource,
+} from "./composition/niconamaCommentSource";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
 import {
@@ -60,7 +63,7 @@ import {
   extractMetaPostBody,
   GENERATED_SPEECH_HISTORY_SSE_SIZE,
   mergePublishedProgramInfo,
-  watchPageProgramToPublished,
+  mergeWatchPageProgramInfo,
 } from "./lib/domain/publication/assemblePublishedPayload";
 import { FallbackTTS, MakaMujo, MarkovChainModel, TTS } from "./lib/server";
 import { normalizePublishedStreamState } from "./lib/streamState";
@@ -234,18 +237,14 @@ const broadcastCurrentPayloadLocal = (logContext: string) =>
   );
 
 const getCurrentStreamPayload = () => {
-  const programUpdate =
-    watchPageProgramInfo === undefined
-      ? undefined
-      : watchPageProgramToPublished(watchPageProgramInfo);
   return assemblePublishedPayload({
-    lastPublished: mergePublishedProgramInfo(
+    lastPublished: mergeWatchPageProgramInfo(
       lastPublishedStreamState,
-      programUpdate,
+      watchPageProgramInfo,
     ),
-    agentStreamState: mergePublishedProgramInfo(
+    agentStreamState: mergeWatchPageProgramInfo(
       agent.getStreamState?.(),
-      programUpdate,
+      watchPageProgramInfo,
     ),
     displayedStatistics: watchPageDisplayedStatistics,
     retainedStatistics: retainedWatchPageStatistics,
@@ -392,6 +391,14 @@ if (!Number.isFinite(portNumber) || portNumber < 1 || portNumber > 65535) {
   );
   process.exit(1);
 }
+
+/**
+ * コメント取得は既定で無効。`NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示した
+ * ときだけ有効にし、そのときは既存の PUT / 経路（わんコメ）からのコメントを
+ * 二重に学習・発話しないよう止める。
+ */
+const niconamaCommentSourceEnabled = isNiconamaCommentSourceEnabled();
+let warnedPutCommentIngressDisabled = false;
 
 // Hono app for API routes (delegated from the '/api/*' route below).
 const apiApp = new Hono()
@@ -664,8 +671,19 @@ const mainApp = new Hono()
       console.error("response data was unprocessed", comments);
       return Response.json({}, { status: 500 });
     }
-    agent.postComments(comments);
-    broadcastCurrentPayloadLocal("onComment");
+    if (niconamaCommentSourceEnabled) {
+      // The watch page is the sole comment source while it is enabled; feeding
+      // the PUT payload too would learn / speak / record every comment twice.
+      if (!warnedPutCommentIngressDisabled) {
+        warnedPutCommentIngressDisabled = true;
+        console.warn(
+          "[WARN] ignoring PUT / comments because NICONAMA_COMMENT_SOURCE_ENABLED=1; the watch page is the comment source",
+        );
+      }
+    } else {
+      agent.postComments(comments);
+      broadcastCurrentPayloadLocal("onComment");
+    }
 
     persistTalkModel(modelFile, () => streamer.talkModel.toJSON());
 
@@ -826,8 +844,9 @@ const watchPageStatisticsSource = startWatchPageStatisticsSource({
 // 統計用ブラウザとは別実体にする（ログイン状態にすると広告の出方が変わり、
 // freeze watchdog が測る映像の動きに影響しうるため）。カーソルは `var/` に
 // 残し、再起動 / ページ再読み込みで過去コメントを二重処理しない。
-// 無効化は `NICONAMA_COMMENT_SOURCE_DISABLED=1`（または統計と同じ
-// `NICONAMA_WATCH_PAGE_DISABLED=1`）。
+// 既定では無効。実機の signed-in VPS で検証したうえで
+// `NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示したときだけ有効になる
+// （統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効）。
 const commentCursorPath = resolve(
   process.cwd(),
   "var",

@@ -25,6 +25,8 @@ export type RawWatchPageComment = {
   name?: string;
   /** 投稿者の ID。匿名は `a:` で始まるハッシュ。 */
   userId?: string;
+  /** ページが匿名と明示したか。不明なら undefined（userId で判定する）。 */
+  anonymity?: boolean;
   /** ページの `data-comment-type` / resource の type。 */
   type: string;
   /** ページ到着時に「新着」と印が付いていたか。 */
@@ -44,14 +46,44 @@ export type WatchPageCommentKind =
 
 const OPERATOR_TYPES = new Set(["operator", "operatorComment"]);
 const CHAT_TYPES = new Set(["normal", "transparent", "chat", ""]);
+const SYSTEM_TYPES = new Set([
+  "nicoad",
+  "gift",
+  "simpleNotification",
+  "generalSystemMessage",
+  "emotion",
+  "userFollow",
+  "userLevelup",
+  "commentLock",
+  "warning",
+  "system",
+]);
 
 /** 匿名コメントの userId は `a:` で始まるハッシュ。保存しない。 */
 export const isAnonymousCommentUserId = (userId: string | undefined): boolean =>
   userId === undefined || userId.length === 0 || userId.startsWith("a:");
 
 /**
+ * ギフト行が匿名か。ページが明示したフラグを優先し、無い場合だけ `a:` ハッシュ
+ * を見る。システム行は userId を持たないことがあり、それを匿名扱いすると
+ * 名前付きのギフトまで一般的なお礼になってしまう。
+ */
+const isAnonymousGift = (raw: RawWatchPageComment): boolean =>
+  raw.anonymity ?? raw.userId?.startsWith("a:") === true;
+
+/**
+ * ページの行 type を解釈できるか。
+ *
+ * 未知の type は通常コメントとして扱う（型名が変わっただけで学習・記録から
+ * 外れないようにする）。ただし呼び出し側が警告を出せるように、判別結果を
+ * ここで公開する。
+ */
+export const isKnownWatchPageCommentType = (type: string): boolean =>
+  OPERATOR_TYPES.has(type) || CHAT_TYPES.has(type) || SYSTEM_TYPES.has(type);
+
+/**
  * システム系メッセージかどうかを、type と本文の両方から判定する。
- * 広告 / ギフトは type、クルーズ / 終了1分前は本文が確実。
+ * 広告 / ギフトは type、クルーズ / 終了1分前は本文から判定する。
  */
 export const classifyWatchPageComment = (
   raw: RawWatchPageComment,
@@ -75,10 +107,12 @@ export const classifyWatchPageComment = (
   if (CHAT_TYPES.has(raw.type)) {
     return "chat";
   }
-  // simpleNotification / generalSystemMessage / emotion / userFollow /
-  // userLevelup / commentLock / warning など。本文はそのまま渡し、既存の
-  // システム発話（完全一致するものだけ）に委ねる。黙って落とさない。
-  return "system";
+  // 既知のシステム通知は本文をそのまま渡し、既存のシステム発話（完全一致
+  // するものだけ）に委ねる。未知の型は通常コメントとして残す。
+  if (SYSTEM_TYPES.has(raw.type)) {
+    return "system";
+  }
+  return "chat";
 };
 
 /**
@@ -138,7 +172,9 @@ export const toWatchPageCommentData = (
   ) {
     const base: WatchPageAgentComment["data"] = {
       comment,
-      anonymity: false,
+      // ギフトは匿名の贈り主でも本文に名前が出ることがある。贈り主名で
+      // お礼を言わないよう、匿名性は行のフラグ / `a:` ハッシュから引き継ぐ。
+      anonymity: kind === "gift" && isAnonymousGift(raw),
       hasGift: kind === "gift",
       userId: "onecomme.system",
       no,
@@ -234,9 +270,9 @@ export const parseCommentCursor = (raw: unknown): CommentCursor => {
         ? record.programId
         : undefined,
     latestCommentNo: Math.max(latestCommentNo, 0),
+    // 新しい ID を残す（古いものを先に捨てる）。
     recentCommentIds: toStringArray(record?.recentCommentIds).slice(
-      0,
-      COMMENT_CURSOR_RECENT_ID_LIMIT,
+      -COMMENT_CURSOR_RECENT_ID_LIMIT,
     ),
   };
 };
@@ -246,8 +282,9 @@ export type AdvanceCommentCursorOptions = {
   comments: readonly RawWatchPageComment[];
   cursor: CommentCursor;
   /**
-   * 明示的にバックログを無視する（テスト用）。通常は false。番組に対応する
-   * 永続カーソルが無いとき / 番組が変わったときは、この値に関係なく無視する。
+   * 明示的にバックログを無視する（テスト用）。`ignoreBacklog` が true のときは
+   * カーソルだけ進める。永続カーソルがまったく無い初回起動では、この値に
+   * 関係なく画面に残っている過去コメントを捨てる（新着印のみ拾う）。
    */
   ignoreBacklog: boolean;
 };
@@ -279,14 +316,19 @@ const sameCursor = (a: CommentCursor, b: CommentCursor): boolean =>
 /**
  * 今回の読み取りから新着だけを選び、次回用カーソルを返す。
  *
- * - 番組に対応する永続カーソルが無い（初回起動）/ 番組が変わったときは、
- *   いま画面にあるコメントを処理しない。カーソルだけ現在位置へ進める。
+ * - 永続カーソルがまったく無い（初回起動）ときは、画面に残っている過去
+ *   コメントを処理しない。ただしページが新着と印を付けた行（`isNew`）は、
+ *   ページを開いた後に届いたコメントなので拾う。
+ * - 番組が切り替わった（別番組のカーソルが残っている）ときは、画面に残って
+ *   いるコメントは新しい番組のものなので、最初の一群も落とさずに拾う
+ *   （次枠開始直後のコメントを取りこぼさない）。
  * - 永続カーソルがある同じ番組では、再起動をまたいだ新着（カーソルより後の
  *   コメント番号）を拾う。画面に残っている過去コメントは番号で弾く。
  * - コメント番号は単調増加とは限らない。番号が進んでいなくても、ページが
  *   新着と印を付けた行は拾う（`isNew`）。番号を持たないシステムメッセージは
  *   ID の集合で重複を防ぐ。
  * - 並びはページの表示順（到着順）を保つ。番号順に並べ替えない。
+ * - `recentCommentIds` は新しい側を残す（古い ID から捨てる）。
  */
 export const advanceCommentCursor = ({
   programId,
@@ -294,18 +336,29 @@ export const advanceCommentCursor = ({
   cursor,
   ignoreBacklog,
 }: AdvanceCommentCursorOptions): AdvanceCommentCursorResult => {
-  // 永続カーソルが無い、または別番組なら、画面に残っているコメントは
-  // すべて過去のものとして扱う（学習・発話の二重実行を防ぐ）。
+  // 永続カーソルが無い（初回起動）ときだけ backlog を捨てる。別番組の
+  // カーソルが残っている場合は番組遷移なので、新しい番組のコメントは拾う。
   const hasCursorForProgram = cursor.programId === programId;
-  const ignore = ignoreBacklog || !hasCursorForProgram;
+  const isFirstEverObservation = cursor.programId === undefined;
+  const ignore = ignoreBacklog || isFirstEverObservation;
   const recentIds = new Set(cursor.recentCommentIds);
 
   const selected: RawWatchPageComment[] = [];
-  if (!ignore) {
-    for (const comment of comments) {
-      if (comment.id.length === 0 || recentIds.has(comment.id)) {
-        continue;
+  for (const comment of comments) {
+    if (comment.id.length === 0 || recentIds.has(comment.id)) {
+      continue;
+    }
+    if (ignoreBacklog) {
+      continue;
+    }
+    // 初回起動では、画面を開いた後に届いた新着印だけを拾う。
+    if (isFirstEverObservation) {
+      if (comment.isNew === true) {
+        selected.push(comment);
       }
+      continue;
+    }
+    if (hasCursorForProgram) {
       const no = toPositiveCommentNo(comment.no);
       if (no !== undefined) {
         if (no > cursor.latestCommentNo || comment.isNew === true) {
@@ -315,21 +368,29 @@ export const advanceCommentCursor = ({
       }
       // システムメッセージ（no なし）は ID で重複を防ぐ。
       selected.push(comment);
+      continue;
     }
+    // 番組遷移: 画面に残っているものは新しい番組のコメント。
+    selected.push(comment);
   }
 
   const observedIds = comments
     .map((comment) => comment.id)
     .filter((id) => id.length > 0);
+  // 番組が変わったら前番組の ID は引き継がない（新しい側だけを残す）。
+  const retainedIds =
+    ignore || !hasCursorForProgram ? [] : cursor.recentCommentIds;
   const nextRecentCommentIds = Array.from(
-    new Set([...observedIds, ...(ignore ? [] : cursor.recentCommentIds)]),
-  ).slice(0, COMMENT_CURSOR_RECENT_ID_LIMIT);
+    new Set([...retainedIds, ...observedIds]),
+  ).slice(-COMMENT_CURSOR_RECENT_ID_LIMIT);
 
   const nextCursor: CommentCursor = {
     programId,
     latestCommentNo: ignore
       ? maxCommentNo(comments)
-      : Math.max(cursor.latestCommentNo, maxCommentNo(comments)),
+      : hasCursorForProgram
+        ? Math.max(cursor.latestCommentNo, maxCommentNo(comments))
+        : maxCommentNo(comments),
     recentCommentIds: nextRecentCommentIds,
   };
 

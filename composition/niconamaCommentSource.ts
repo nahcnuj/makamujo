@@ -12,12 +12,14 @@
  */
 
 import type { AgentComment } from "automated-gameplay-transmitter";
+import { withTimeout } from "../lib/Browser/chromium";
 import type { WatchPageProgram } from "../lib/domain/broadcasting/watchPageProgram";
 import { watchPageProgramKey } from "../lib/domain/broadcasting/watchPageProgram";
 import {
   advanceCommentCursor,
   type CommentCursor,
   EMPTY_COMMENT_CURSOR,
+  isKnownWatchPageCommentType,
   toWatchPageAgentComments,
 } from "../lib/domain/comments/watchPageComments";
 import {
@@ -27,12 +29,25 @@ import {
 } from "./commentPageBrowser";
 import { DEFAULT_NICONAMA_WATCH_PAGE_URL } from "./watchPageBrowser";
 
+/**
+ * コメント取得は既定で無効。実機の signed-in VPS で検証が終わるまでは、
+ * `NICONAMA_COMMENT_SOURCE_ENABLED=1` を明示したときだけ有効にする。
+ * 統計と同じ `NICONAMA_WATCH_PAGE_DISABLED=1` でも無効になる。
+ */
+export const isNiconamaCommentSourceEnabled = (
+  env: Record<string, string | undefined> = process.env,
+): boolean =>
+  env.NICONAMA_COMMENT_SOURCE_ENABLED === "1" &&
+  env.NICONAMA_WATCH_PAGE_DISABLED !== "1";
+
 export type NiconamaCommentSourceOptions = {
   /** 差し替え口。省略時は Chromium で実ページを読む。 */
   createBrowser?: () => Promise<CommentPageBrowser>;
   watchPageUrl?: string;
   readIntervalMs?: number;
   offlineReloadIntervalMs?: number;
+  /** 明示的な有効化（テスト / 呼び出し側で env を介さず有効にする）。 */
+  enabled?: boolean;
   /** true なら何もせず何もしない。 */
   disabled?: boolean;
   env?: Record<string, string | undefined>;
@@ -86,11 +101,18 @@ const createFailureLogger = (
 const programSignature = (program: WatchPageProgram): string =>
   [
     watchPageProgramKey(program),
-    program.isLive ? "live" : "offline",
+    program.isLive === undefined
+      ? "unknown"
+      : program.isLive
+        ? "live"
+        : "offline",
     program.title,
     program.url,
     program.startTime ?? "",
   ].join("|");
+
+/** Bounded wait when stop() races an in-flight read. */
+const STOP_IN_FLIGHT_TIMEOUT_MS = 10_000;
 
 export const startNiconamaCommentSource = (
   options: NiconamaCommentSourceOptions,
@@ -98,14 +120,14 @@ export const startNiconamaCommentSource = (
   const env = options.env ?? process.env;
   const log = options.log ?? console;
   const now = options.now ?? (() => Date.now());
+  const enabled =
+    options.enabled ?? env.NICONAMA_COMMENT_SOURCE_ENABLED === "1";
   const disabled =
-    options.disabled ??
-    (env.NICONAMA_COMMENT_SOURCE_DISABLED === "1" ||
-      env.NICONAMA_WATCH_PAGE_DISABLED === "1");
+    options.disabled ?? (!enabled || env.NICONAMA_WATCH_PAGE_DISABLED === "1");
 
   if (disabled) {
     log.log(
-      "[INFO] niconama comment source is disabled; comments stay on the PUT route",
+      "[INFO] niconama comment source is disabled (set NICONAMA_COMMENT_SOURCE_ENABLED=1 after verifying it on a signed-in VPS); comments stay on the PUT route",
     );
     return {
       ready: Promise.resolve(),
@@ -133,12 +155,16 @@ export const startNiconamaCommentSource = (
 
   let stopped = false;
   let reading = false;
+  let inFlight: Promise<void> | undefined;
   let browser: CommentPageBrowser | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let cursor = options.loadCursor?.() ?? { ...EMPTY_COMMENT_CURSOR };
   let lastProgramSignature: string | undefined;
   let lastOpenAt = 0;
   let signedIn: boolean | undefined;
+  /** 行はあるが resource が空だった番組。次に列挙できたら最初の一群を拾う。 */
+  let deferredPrimeProgramId: string | undefined;
+  const warnedCommentTypes = new Set<string>();
 
   const createChromiumBrowser = async (): Promise<CommentPageBrowser> =>
     options.createBrowser
@@ -152,17 +178,54 @@ export const startNiconamaCommentSource = (
       return browser;
     }
     await browser?.discard();
+    browser = undefined;
     const created = await createChromiumBrowser();
+    // stop() may have run while the browser was being created. Never leave a
+    // browser that stop() does not know about holding the profile.
+    if (stopped) {
+      await created.discard();
+      throw new Error("the comment source was stopped");
+    }
     browser = created;
     try {
       await created.open(watchPageUrl);
       lastOpenAt = now();
     } catch (error) {
       await created.discard();
-      browser = undefined;
+      if (browser === created) {
+        browser = undefined;
+      }
       throw error;
     }
+    if (stopped) {
+      if (browser === created) {
+        browser = undefined;
+      }
+      await created.discard();
+      throw new Error("the comment source was stopped");
+    }
     return created;
+  };
+
+  /**
+   * `bin/x/reserve.ts` asks for the shared profile before it opens Chromium.
+   * Yield immediately instead of making the reservation wait for a read.
+   */
+  const takeBrowser = (): CommentPageBrowser | undefined => {
+    const value = browser;
+    browser = undefined;
+    return value;
+  };
+  const yieldProfileWhenRequested = async (): Promise<boolean> => {
+    if (browser?.profileHandoverRequested?.() !== true) {
+      return false;
+    }
+    const current = takeBrowser();
+    log.log(
+      "[INFO] releasing the niconama comment profile to another browser (reserve)",
+    );
+    await current?.discard();
+    return true;
   };
 
   const reportProgram = (program: WatchPageProgram | undefined): void => {
@@ -198,9 +261,15 @@ export const startNiconamaCommentSource = (
       return;
     }
     reading = true;
-    try {
+    const run = (async () => {
+      if (await yieldProfileWhenRequested()) {
+        return;
+      }
       const current = await ensureAliveBrowser();
       const result = await current.read();
+      if (stopped) {
+        return;
+      }
 
       if (result.isLoggedIn !== signedIn) {
         signedIn = result.isLoggedIn;
@@ -239,46 +308,113 @@ export const startNiconamaCommentSource = (
       }
 
       reportProgram(program);
-      if (!program.isLive) {
+      if (program.isLive === false) {
         // 終了直後のページに残っているコメントは新着ではない。次枠を待つ。
         await reloadWhenStale(current);
         return;
       }
 
+      for (const comment of result.comments) {
+        if (
+          !isKnownWatchPageCommentType(comment.type) &&
+          !warnedCommentTypes.has(comment.type)
+        ) {
+          warnedCommentTypes.add(comment.type);
+          log.warn(
+            `[WARN] unknown niconama comment type ${JSON.stringify(comment.type)}; treating it as a normal comment`,
+          );
+        }
+      }
+
       const programId = watchPageProgramKey(program);
-      // 起動直後に番組だけ見えてコメント一覧がまだ描画されていない場合、
-      // 空カーソルを確定すると次回読み取りで過去コメントを新着扱いしてしまう。
-      // 一覧が見えるまでカーソル確定を遅らせる（一覧が空のまま観測できた場合は除く）。
+      // 起動直後 / 次枠移行直後に番組だけ見えていて、コメント一覧の DOM は
+      // あるのに resource がまだ空、という周期がある。そこで空カーソルを
+      // 確定すると次に描画された最初のコメント群を過去扱いして落とす。
+      // 一覧を列挙できるまでカーソル確定を遅らせる。
       if (
         cursor.programId !== programId &&
-        !result.hasCommentTable &&
-        result.comments.length === 0
+        result.comments.length === 0 &&
+        (result.hasCommentTable === false || result.hasCommentData === false)
       ) {
+        if (result.hasCommentTable === true) {
+          // 行は描画済みなのに resource が空。次に列挙できた最初の一群は
+          // ページを開いた後に届いたものとして扱う（起動直後の取りこぼし防止）。
+          // 行がまだ無いだけの場合は初回起動の backlog と区別できないため、
+          // カーソルを結び付けず次の読み取りに任せる。
+          deferredPrimeProgramId = programId;
+        }
         return;
       }
 
+      const previousCursor = cursor;
+      // 空 resource の周期を挟んだ番組では、最初に列挙できた一覧を
+      // 過去扱いしない（起動直後の新着を取りこぼさない）。
+      const startingCursor =
+        deferredPrimeProgramId === programId && cursor.programId !== programId
+          ? {
+              programId,
+              latestCommentNo: 0,
+              recentCommentIds: [] as string[],
+            }
+          : cursor;
+      deferredPrimeProgramId = undefined;
       const advanced = advanceCommentCursor({
         programId,
         comments: result.comments,
-        cursor,
+        cursor: startingCursor,
         ignoreBacklog: false,
       });
-      cursor = advanced.cursor;
+
+      // カーソルを先に永続化する。保存に失敗したら配信しない（次周期で
+      // 同じコメントを新着として再試行できる）。配信してから保存すると、
+      // 保存前にクラッシュしたときに再起動後もう一度発話してしまう。
+      if (advanced.cursorChanged) {
+        try {
+          options.saveCursor?.(advanced.cursor);
+        } catch (error) {
+          reportFailure(error);
+          return;
+        }
+        cursor = advanced.cursor;
+      }
 
       if (advanced.selected.length > 0) {
-        options.onComments(
-          toWatchPageAgentComments(advanced.selected, program),
-          program,
-        );
+        try {
+          options.onComments(
+            toWatchPageAgentComments(advanced.selected, program),
+            program,
+          );
+        } catch (error) {
+          // 配信に失敗したらカーソルを戻して、次周期で同じコメントを
+          // 拾い直す（保存済みの進んだカーソルのまま落とさない）。
+          cursor = previousCursor;
+          try {
+            options.saveCursor?.(previousCursor);
+          } catch {
+            /* best effort: in-memory cursor is still rolled back */
+          }
+          throw error;
+        }
       }
-      if (advanced.cursorChanged || advanced.selected.length > 0) {
-        options.saveCursor?.(cursor);
+      if (advanced.selected.length > 0 && !advanced.cursorChanged) {
+        try {
+          options.saveCursor?.(advanced.cursor);
+        } catch (error) {
+          reportFailure(error);
+        }
       }
+    })();
+    inFlight = run;
+    try {
+      await run;
     } catch (error) {
       // 読み取りに失敗しても開いたページとカーソルはそのまま。次の周期で
       // 同じページを読み直す。
       reportFailure(error);
     } finally {
+      if (inFlight === run) {
+        inFlight = undefined;
+      }
       reading = false;
     }
   };
@@ -309,9 +445,25 @@ export const startNiconamaCommentSource = (
         clearInterval(timer);
         timer = undefined;
       }
-      const current = browser;
-      browser = undefined;
+      const pending = inFlight;
+      const current = takeBrowser();
+      // Discard first: a wedged `page.evaluate` keeps `context.close()` from
+      // finishing, and the profile must be released before the process exits.
       await current?.discard();
+      if (pending !== undefined) {
+        await withTimeout(
+          pending.catch(() => undefined),
+          STOP_IN_FLIGHT_TIMEOUT_MS,
+          "niconama comment source stop",
+        ).catch(() => undefined);
+      }
+      // A read that was inside `createBrowser()` when stop() began may have
+      // installed a browser after the snapshot above. It sees `stopped` and
+      // discards itself, but clear any that slipped through.
+      const late = takeBrowser();
+      if (late !== undefined && late !== current) {
+        await late.discard();
+      }
     },
   };
 };

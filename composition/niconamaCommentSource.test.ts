@@ -97,6 +97,7 @@ const startSource = (
 ) =>
   startNiconamaCommentSource({
     env: {},
+    enabled: true,
     log: silentLog,
     createBrowser: stub.create,
     onComments: () => {},
@@ -111,7 +112,7 @@ describe("startNiconamaCommentSource", () => {
     const comments: unknown[] = [];
 
     const source = startSource(stub, {
-      env: { NICONAMA_COMMENT_SOURCE_DISABLED: "1" },
+      enabled: false,
       onComments: (read) => comments.push(read),
     });
     await source.ready;
@@ -119,6 +120,29 @@ describe("startNiconamaCommentSource", () => {
 
     expect(stub.calls.created).toBe(0);
     expect(comments).toEqual([]);
+  });
+
+  it("is disabled unless the watch page source is explicitly enabled", async () => {
+    const stub = createStubBrowser([reading()]);
+
+    const source = startSource(stub, { enabled: undefined, env: {} });
+    await source.ready;
+    await source.stop();
+
+    expect(stub.calls.created).toBe(0);
+  });
+
+  it("enables the source when NICONAMA_COMMENT_SOURCE_ENABLED=1", async () => {
+    const stub = createStubBrowser([reading()]);
+
+    const source = startSource(stub, {
+      enabled: undefined,
+      env: { NICONAMA_COMMENT_SOURCE_ENABLED: "1" },
+    });
+    await source.ready;
+    await source.stop();
+
+    expect(stub.calls.created).toBe(1);
   });
 
   it("follows the statistics switch that disables the watch page", async () => {
@@ -246,7 +270,7 @@ describe("startNiconamaCommentSource", () => {
     expect(saved[0]?.latestCommentNo).toBe(3);
   });
 
-  it("ignores the backlog when the program changes", async () => {
+  it("keeps the first comments of a new program instead of ignoring them", async () => {
     const stub = createStubBrowser([
       reading({
         program: program({
@@ -256,7 +280,7 @@ describe("startNiconamaCommentSource", () => {
         comments: [textComment("c1", 1), textComment("c2", 2)],
       }),
     ]);
-    const comments: unknown[] = [];
+    const comments: AgentComment[][] = [];
     const saved: CommentCursor[] = [];
 
     const source = startSource(stub, {
@@ -271,7 +295,11 @@ describe("startNiconamaCommentSource", () => {
     await source.ready;
     await source.stop();
 
-    expect(comments).toEqual([]);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.map((entry) => entry.data.comment)).toEqual([
+      "c1",
+      "c2",
+    ]);
     expect(saved[0]).toEqual({
       programId: "lv999",
       latestCommentNo: 2,
@@ -481,6 +509,7 @@ describe("startNiconamaCommentSource", () => {
 
     const source = startNiconamaCommentSource({
       env: {},
+      enabled: true,
       log: {
         log: () => {},
         warn: (...args: unknown[]) => warnings.push(args),
@@ -546,6 +575,205 @@ describe("startNiconamaCommentSource", () => {
     expect(stub.calls.opened).toBe(2);
   });
 
+  it("does not bind the cursor while the table exists but resources are empty", async () => {
+    const stub = createStubBrowser([
+      reading({
+        comments: [],
+        hasCommentTable: true,
+        hasCommentData: false,
+      }),
+      reading({
+        comments: [textComment("c1", 1), textComment("c2", 2)],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+    ]);
+    const comments: AgentComment[][] = [];
+    const saved: CommentCursor[] = [];
+
+    const source = startSource(stub, {
+      onComments: (read) => comments.push(read),
+      saveCursor: (cursor) => saved.push(cursor),
+    });
+    await source.ready;
+
+    expect(saved).toEqual([]);
+    expect(comments).toEqual([]);
+
+    await source.readOnce();
+    await source.stop();
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.map((entry) => entry.data.comment)).toEqual([
+      "c1",
+      "c2",
+    ]);
+    expect(saved[0]).toEqual({
+      programId: "lv123",
+      latestCommentNo: 2,
+      recentCommentIds: ["c1", "c2"],
+    });
+  });
+
+  it("does not deliver comments when the cursor cannot be persisted", async () => {
+    const stub = createStubBrowser([
+      reading({
+        comments: [textComment("c1", 1)],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+    ]);
+    const comments: unknown[] = [];
+    let failSave = true;
+    const saved: CommentCursor[] = [];
+
+    const source = startSource(stub, {
+      loadCursor: () => ({
+        programId: "lv123",
+        latestCommentNo: 0,
+        recentCommentIds: [],
+      }),
+      saveCursor: (cursor) => {
+        if (failSave) {
+          throw new Error("disk full");
+        }
+        saved.push(cursor);
+      },
+      onComments: (read) => comments.push(read),
+    });
+    await source.ready;
+
+    expect(comments).toEqual([]);
+    expect(saved).toEqual([]);
+
+    failSave = false;
+    await source.readOnce();
+    await source.stop();
+
+    expect(comments).toHaveLength(1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.latestCommentNo).toBe(1);
+  });
+
+  it("rolls the cursor back when delivery fails so the batch is retried", async () => {
+    const stub = createStubBrowser([
+      reading({
+        comments: [textComment("c1", 1, "一度目")],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+      reading({
+        comments: [textComment("c1", 1, "一度目")],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+    ]);
+    const comments: AgentComment[][] = [];
+    let failDelivery = true;
+    const saved: CommentCursor[] = [];
+
+    const source = startSource(stub, {
+      loadCursor: () => ({
+        programId: "lv123",
+        latestCommentNo: 0,
+        recentCommentIds: [],
+      }),
+      saveCursor: (cursor) => saved.push(cursor),
+      onComments: (read) => {
+        if (failDelivery) {
+          throw new Error("pipeline failed");
+        }
+        comments.push(read);
+      },
+    });
+    await source.ready;
+
+    expect(comments).toEqual([]);
+    // 一度進めたカーソルを、配信失敗時に元へ戻している。
+    expect(saved.at(-1)).toEqual({
+      programId: "lv123",
+      latestCommentNo: 0,
+      recentCommentIds: [],
+    });
+
+    failDelivery = false;
+    await source.readOnce();
+    await source.stop();
+
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.map((entry) => entry.data.comment)).toEqual(["一度目"]);
+  });
+
+  it("releases the shared profile when reserve asks for it", async () => {
+    let handover = false;
+    const stub = createStubBrowser([reading()]);
+    const base = await stub.create();
+    stub.calls.created = 0;
+    const source = startNiconamaCommentSource({
+      env: {},
+      enabled: true,
+      log: silentLog,
+      createBrowser: async () => {
+        stub.calls.created += 1;
+        return { ...base, profileHandoverRequested: () => handover };
+      },
+      onComments: () => {},
+      readIntervalMs: 3_600_000,
+    });
+    await source.ready;
+    expect(stub.calls.opened).toBe(1);
+
+    handover = true;
+    await source.readOnce();
+    expect(stub.calls.discarded).toBe(1);
+    // Does not try to take the profile back during the handover.
+    expect(stub.calls.created).toBe(1);
+
+    handover = false;
+    await source.readOnce();
+    await source.stop();
+    expect(stub.calls.created).toBe(2);
+  });
+
+  it("logs an unknown comment type instead of silently treating it as system", async () => {
+    const stub = createStubBrowser([
+      reading({
+        comments: [
+          {
+            id: "x1",
+            text: "新しい種類の通知",
+            no: 1,
+            name: "",
+            userId: "",
+            type: "brandNewNotification",
+          },
+        ],
+        hasCommentTable: true,
+        hasCommentData: true,
+      }),
+    ]);
+    const warnings: unknown[][] = [];
+
+    const source = startSource(stub, {
+      log: {
+        log: () => {},
+        warn: (...args: unknown[]) => warnings.push(args),
+        error: () => {},
+      },
+      loadCursor: () => ({
+        programId: "lv123",
+        latestCommentNo: 0,
+        recentCommentIds: [],
+      }),
+    });
+    await source.ready;
+    await source.stop();
+
+    expect(
+      warnings.some((args) => String(args[0]).includes("brandNewNotification")),
+    ).toBe(true);
+  });
+
   it("stops reading after stop()", async () => {
     const stub = createStubBrowser([reading()]);
     const source = startSource(stub, { readIntervalMs: 5 });
@@ -558,5 +786,46 @@ describe("startNiconamaCommentSource", () => {
 
     expect(stub.calls.reads).toBe(readsAtStop);
     expect(stub.calls.discarded).toBe(1);
+  });
+
+  it("discards the browser and settles when stop() races a read", async () => {
+    let readStarted = false;
+    let releaseRead: (() => void) | undefined;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let discarded = 0;
+    const browser: CommentPageBrowser = {
+      open: async () => {},
+      read: async () => {
+        readStarted = true;
+        await readGate;
+        return reading();
+      },
+      isAlive: () => true,
+      discard: async () => {
+        discarded += 1;
+      },
+    };
+    const source = startNiconamaCommentSource({
+      env: {},
+      enabled: true,
+      log: silentLog,
+      createBrowser: async () => browser,
+      onComments: () => {},
+      readIntervalMs: 3_600_000,
+    });
+
+    while (!readStarted) {
+      await Bun.sleep(1);
+    }
+    const stopping = source.stop();
+    await Bun.sleep(0);
+    // stop() releases the profile before waiting for the wedged read.
+    expect(discarded).toBe(1);
+
+    releaseRead?.();
+    await stopping;
+    await source.ready;
   });
 });
