@@ -343,17 +343,18 @@ agentBase = normalize(agentStreamState) as object | {}
 
 **重要**: `lastPublished` が非 null のとき、**`niconama` は base のみ**。内部 agent の meta を niconama にマージしない。
 
-| 出力フィールド         | 規則                                                               |
-| ---------------------- | ------------------------------------------------------------------ |
-| `niconama`             | `base.niconama ?? {}`                                              |
-| `canSpeak`             | `base.canSpeak ?? streamer.canSpeak`                               |
-| `currentGame`          | `base.currentGame ?? streamer.currentGame ?? null`                 |
-| `nGram` / `nGramRaw`   | `base.* ?? streamer.currentNGram*`                                 |
-| `speech`               | `base.speech ?? speechState`（`{ speech, silent }`）               |
-| `speechHistory`        | base が配列ならそれ、否则 history。`.slice(0, 20)`                 |
-| `supportAnnouncements` | `streamer.supportAnnouncements ?? []`（セッションの直近履歴）      |
-| `replyTargetComment`   | base にあればそれ、**なければ agentBase**（streamer ではない）     |
-| `commentCount`         | `base.commentCount ?? streamer.streamState?.meta?.total?.comments` |
+| 出力フィールド       | 規則                                                               |
+| -------------------- | ------------------------------------------------------------------ |
+| `niconama`           | `base.niconama ?? {}`                                              |
+| `canSpeak`           | `base.canSpeak ?? streamer.canSpeak`                               |
+| `currentGame`        | `base.currentGame ?? streamer.currentGame ?? null`                 |
+| `nGram` / `nGramRaw` | `base.* ?? streamer.currentNGram*`                                 |
+| `speech`             | `base.speech ?? speechState`（`{ speech, silent }`）               |
+| `speechHistory`      | base が配列ならそれ、否则 history。`.slice(0, 20)`                 |
+| `replyTargetComment` | base にあればそれ、**なければ agentBase**（streamer ではない）     |
+| `commentCount`       | `base.commentCount ?? streamer.streamState?.meta?.total?.comments` |
+
+`supportAnnouncements` は `streamer.supportAnnouncements ?? []`（セッションの直近履歴）を返す。
 
 **Characterization fixture（必須）**: `lastPublished` 非 null + 内部 state のみに `replyTargetComment` がある場合 → 公開の replyTarget は agent 経路から出る。`niconama` は lastPublished 側のまま。
 
@@ -377,16 +378,17 @@ agentBase = normalize(agentStreamState) as object | {}
 
 ### Domain services（純関数）
 
-| サービス                             | 配置                           | 役割                                                                |
-| ------------------------------------ | ------------------------------ | ------------------------------------------------------------------- |
-| `evaluateSpeechable`                 | `domain/broadcasting`          | 決定表（後述）                                                      |
-| `CommentPromptPolicy.shouldPrompt`   | `domain/broadcasting`          | onAir 用判定のみ                                                    |
-| `NGramPolicy`                        | `domain/broadcasting`          | raw/size                                                            |
-| `TopicPicker.pick(text, random)`     | `domain/comments`              | PR-A3 既定: 内部で `Math.random` 可。RandomPort は任意で後付け      |
-| `CommentPipeline` steps の判定ヘルパ | `domain/comments`              | 分類は pipeline の一部として順序固定                                |
-| `SystemSpeechScripts`                | `domain/comments`              | 文言定数                                                            |
-| `SupportAnnouncement`                | `domain/comments`              | 広告 / ギフトのお礼（表示名・種別・発話文）。匿名は名前を保持しない |
-| 空発話ルール                         | `domain/speech/emptySpeech.ts` | trim 空 → TTS スキップ（キュー実装は application）                  |
+| サービス                             | 配置                           | 役割                                                           |
+| ------------------------------------ | ------------------------------ | -------------------------------------------------------------- |
+| `evaluateSpeechable`                 | `domain/broadcasting`          | 決定表（後述）                                                 |
+| `CommentPromptPolicy.shouldPrompt`   | `domain/broadcasting`          | onAir 用判定のみ                                               |
+| `NGramPolicy`                        | `domain/broadcasting`          | raw/size                                                       |
+| `TopicPicker.pick(text, random)`     | `domain/comments`              | PR-A3 既定: 内部で `Math.random` 可。RandomPort は任意で後付け |
+| `CommentPipeline` steps の判定ヘルパ | `domain/comments`              | 分類は pipeline の一部として順序固定                           |
+| `SystemSpeechScripts`                | `domain/comments`              | 文言定数                                                       |
+| 空発話ルール                         | `domain/speech/emptySpeech.ts` | trim 空 → TTS スキップ（キュー実装は application）             |
+
+`SupportAnnouncement`（`domain/comments`）は広告 / ギフトのお礼の表示名・種別・発話文を持ち、匿名は名前を保持しない。
 
 ### Application / adapters
 
