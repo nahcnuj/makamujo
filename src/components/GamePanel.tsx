@@ -78,9 +78,8 @@ export function GamePanel() {
           previousStreamCommentCount={previousStreamCommentCount ?? 0}
           nGram={nGram}
         />
-        <div className="flex items-baseline gap-2">
-          <div className="flex flex-1 items-baseline justify-end gap-1 text-right">
-            <span className="flex-none text-sm opacity-60">ギフト</span>
+        <div className="flex">
+          <div className="flex-1 text-right">
             <HighlightOnChange
               timeout={30_000}
               classNameOnChanged="text-yellow-300"
@@ -88,8 +87,7 @@ export function GamePanel() {
               {formatCountWithIcon(streamState?.meta?.total?.gift, "🎁")}
             </HighlightOnChange>
           </div>
-          <div className="flex flex-1 items-baseline justify-end gap-1 text-right">
-            <span className="flex-none text-sm opacity-60">広告</span>
+          <div className="flex-1 text-right">
             <HighlightOnChange
               timeout={60_000}
               classNameOnChanged="text-yellow-300"
