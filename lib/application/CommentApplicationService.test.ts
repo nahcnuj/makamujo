@@ -6,6 +6,7 @@ import {
   type RecordedComment,
   sanitizeProgramKey,
 } from "../domain/comments/CommentRecorder";
+import { summarizeSupportAnnouncements } from "../domain/comments/SupportAnnouncement";
 import {
   CRUISE_QUOTE_START_COMMENT,
   CRUISE_WELCOME_SPEECHES,
@@ -266,6 +267,47 @@ describe("CommentApplicationService system speech paths", () => {
       "スポンサーAさん、広告ありがとうございます！",
     );
     expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
+  });
+
+  test("groups repeated support from the same named advertiser for the screen while keeping each speech", async () => {
+    const { session, speech, service } = createService();
+    const adComment = "【広告】スポンサーAさんが広告しました";
+
+    service.listen([
+      comment({
+        comment: adComment,
+        userId: "onecomme.system",
+        anonymity: false,
+        hasGift: false,
+      }),
+      comment({
+        comment: adComment,
+        userId: "onecomme.system",
+        anonymity: false,
+        hasGift: false,
+      }),
+    ]);
+    await flushRecord();
+
+    expect(speech.speech).toHaveBeenCalledTimes(2);
+    expect(speech.speech).toHaveBeenNthCalledWith(
+      1,
+      "スポンサーAさん、広告ありがとうございます！",
+    );
+    expect(speech.speech).toHaveBeenNthCalledWith(
+      2,
+      "スポンサーAさん、広告ありがとうございます！",
+    );
+
+    const summaries = summarizeSupportAnnouncements(
+      session.supportAnnouncements,
+    );
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      kind: "ad",
+      supporterLabel: "スポンサーAさん",
+      count: 2,
+    });
   });
 
   test("records a named gift parsed from the comment text", async () => {

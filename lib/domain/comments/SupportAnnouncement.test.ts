@@ -7,6 +7,7 @@ import {
   isSupportAnnouncementVisible,
   SUPPORT_ANNOUNCEMENT_LIMIT,
   SUPPORT_ANNOUNCEMENT_TTL_MS,
+  summarizeSupportAnnouncements,
   supportIcon,
   supportKindLabel,
 } from "./SupportAnnouncement";
@@ -194,5 +195,83 @@ describe("appendSupportAnnouncement", () => {
     expect(list).toHaveLength(SUPPORT_ANNOUNCEMENT_LIMIT);
     expect(list[0]?.id).toBe(`support-${SUPPORT_ANNOUNCEMENT_LIMIT + 1}`);
     expect(list.at(-1)?.id).toBe("support-2");
+  });
+});
+
+describe("summarizeSupportAnnouncements", () => {
+  const announcement = (
+    id: string,
+    kind: "ad" | "gift",
+    name: string | undefined,
+    anonymous: boolean,
+    at: number,
+  ) =>
+    createSupportAnnouncement({
+      id,
+      kind,
+      name,
+      anonymous,
+      at,
+    });
+
+  it("merges the same named supporter and kind into one row with a count", () => {
+    const summaries = summarizeSupportAnnouncements([
+      announcement("gift-new", "gift", "花子", false, 3),
+      announcement("ad-1", "ad", "花子", false, 2),
+      announcement("gift-old", "gift", "花子", false, 1),
+    ]);
+
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0]).toMatchObject({
+      id: "gift-new",
+      kind: "gift",
+      supporterLabel: "花子さん",
+      count: 2,
+      at: 3,
+    });
+    expect(summaries[1]).toMatchObject({
+      id: "ad-1",
+      kind: "ad",
+      supporterLabel: "花子さん",
+      count: 1,
+    });
+  });
+
+  it("keeps different supporters and different kinds separate", () => {
+    const summaries = summarizeSupportAnnouncements([
+      announcement("ad-a", "ad", "太郎", false, 4),
+      announcement("ad-b", "ad", "次郎", false, 3),
+      announcement("gift-a", "gift", "太郎", false, 2),
+      announcement("ad-a-old", "ad", "太郎", false, 1),
+    ]);
+
+    expect(
+      summaries.map(({ id, kind, supporterLabel, count }) => ({
+        id,
+        kind,
+        supporterLabel,
+        count,
+      })),
+    ).toEqual([
+      { id: "ad-a", kind: "ad", supporterLabel: "太郎さん", count: 2 },
+      { id: "ad-b", kind: "ad", supporterLabel: "次郎さん", count: 1 },
+      { id: "gift-a", kind: "gift", supporterLabel: "太郎さん", count: 1 },
+    ]);
+  });
+
+  it("never treats anonymous supporters as the same person", () => {
+    const summaries = summarizeSupportAnnouncements([
+      announcement("anon-new", "gift", "保存しない名前", true, 3),
+      announcement("anon-old", "gift", "保存しない名前", true, 2),
+      announcement("anon-ad", "ad", "保存しない名前", true, 1),
+    ]);
+
+    expect(summaries).toHaveLength(3);
+    expect(summaries.every((summary) => summary.count === 1)).toBe(true);
+    expect(
+      summaries.every((summary) => summary.supporterLabel === "匿名"),
+    ).toBe(true);
+    expect(summaries.every((summary) => !("name" in summary))).toBe(true);
+    expect(JSON.stringify(summaries)).not.toContain("保存しない名前");
   });
 });
