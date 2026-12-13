@@ -81,10 +81,49 @@ export interface PictureMotion {
    * `<video>` が無い / paused のままなら `0`。
    */
   clockAdvancedSeconds: number;
+  /**
+   * 窓の間に実際に描画して比較したフレーム数。`comparedFrames` は 2 枚目
+   * 以降しか数えないので、真っ黒な 1 枚目の提示を見逃さないために別に持つ。
+   * 古い差し替え実装は省略してよい。
+   */
+  sampledFrames?: number;
+  /**
+   * ほぼ真っ黒だったフレーム数。黒画面はフレーム間の差が 0 になるので
+   * 通常は `judgePictureMotion` が静止と判定するが、エンコードノイズで
+   * わずかに差が出ると 24fps 未満の「微動」に見えて静止から外れる。黒は
+   * 動きの有無に関係なく配信の異常なので、独立した根拠として数える。
+   */
+  blackFrames?: number;
 }
 
 /** この changed fps 未満で配信画面を「静止」とみなす。 */
 export const PICTURE_STILL_FPS_THRESHOLD = 24;
+
+/**
+ * この平均輝度（0–255）以下のフレームを「真っ黒」とみなす。黒画面でも
+ * エンコードノイズで数値が 0 にならないため、完全な 0 ではなく余裕を持たせる。
+ */
+export const PICTURE_BLACK_LUMINANCE_THRESHOLD = 16;
+/** 窓のうちこの割合以上が黒なら、配信画面全体が黒いとみなす。 */
+export const PICTURE_BLACK_FRAME_RATIO = 0.9;
+
+/**
+ * 測定した窓がほぼ丸ごと真っ黒か。
+ *
+ * 黒画面は「静止」と判定されるべきだが、黒にもかかわらずエンコードノイズが
+ * 乗ると隣接フレームの差がゼロにならず、`changedFps` が 24 未満の微動として
+ * 扱われる。微動は media clock が止まっていると放映外とみなされるため、
+ * 真っ黒なのに回復対象から外れる（2026-12-14 朝の配信）。そこで黒フレームの
+ * 割合を独立した静止の根拠にする。
+ */
+export const isPictureBlack = (motion: PictureMotion): boolean => {
+  const sampledFrames = motion.sampledFrames ?? 0;
+  const blackFrames = motion.blackFrames ?? 0;
+  if (sampledFrames < 2 || blackFrames <= 0) {
+    return false;
+  }
+  return blackFrames / sampledFrames >= PICTURE_BLACK_FRAME_RATIO;
+};
 
 /**
  * この秒数より media clock が進んでいれば「放映中」とみなす。判定は
@@ -115,6 +154,14 @@ export const isOnAirFromClock = (
 ): boolean | undefined => {
   if (motion === undefined) {
     return undefined;
+  }
+  // 真っ黒な絵は、放映中かどうかを media clock に委ねない。配信側の合成出力
+  // が黒いまま止まると hls.js のセグメント再生も止まり clock が進まないため、
+  // clock だけを根拠にすると「放映外の一枚絵」と区別できず、まさに回復したい
+  // 状態を観測から外してしまう（2026-12-14 朝）。黒は番組終了の一枚絵でも
+  // 起こりうるが、放映中の黒を放置する方が被害が大きい。
+  if (isPictureBlack(motion)) {
+    return true;
   }
   if (motion.clockAdvancedSeconds > CLOCK_ADVANCE_MIN_SECONDS) {
     return true;
@@ -147,6 +194,11 @@ export const judgePictureMotion = (
   const windowSeconds = motion.windowMs / 1000;
   if (windowSeconds < 1) {
     return undefined;
+  }
+  // 黒画面はエンコードノイズでわずかに動いて見えることがある。動きの
+  // しきい値より先に、窓がほぼ丸ごと黒いなら配信の異常として静止に倒す。
+  if (isPictureBlack(motion)) {
+    return "still";
   }
   if (motion.comparedFrames < 1) {
     return undefined;

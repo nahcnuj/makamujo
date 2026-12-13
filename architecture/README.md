@@ -414,8 +414,16 @@ Chromium 内しか見えない）の管轄外にあたる。
   秒数 `clockAdvancedSeconds` も返す。放映中かはこの前進（
   `CLOCK_ADVANCE_MIN_SECONDS` 超）で判断する（`isOnAirFromClock`）。合成出力が
   固まっていても hls.js はセグメントを再生し続けるので clock は進むため、
-  「配信画面は静止しているのに放映中」を検知できる。clock が止まっていても
-  完全に静止した絵（changedFrames = 0）だけを放映中とみなす。合成出力の
+  「配信画面は静止しているのに放映中」を検知できる。clock が止まっていても、
+  完全に静止した絵（changedFrames = 0）か、窓がほぼ丸ごと真っ黒な絵
+  （`isPictureBlack`）を放映中とみなす。黒画面はエンコードノイズで隣接
+  フレームがわずかに変わり、24fps 未満の「微動」に見えることがある。動き
+  だけを根拠にすると、black なのに clock も止まっている状態（2026-12-14 朝）
+  を放映外の一枚絵と区別できず、回復対象から外してしまう。そこでサンプラー
+  は各フレームの平均輝度も測り、`PICTURE_BLACK_LUMINANCE_THRESHOLD` 以下の
+  フレームが `PICTURE_BLACK_FRAME_RATIO` 以上なら `isPictureBlack` で黒と
+  判定する。`judgePictureMotion` も黒い窓を `still` に倒す（広告中・tainted
+  は従来どおり判定不能）。合成出力の
   停止では hls.js 側のセグメント再生も止まるため、clock だけを根拠にすると
   本物の停止を回復対象から外してしまう。0.1 fps ほどの微かな動きがある停止
   は clock が止まっている限り放映外とし、健康とはみなさない（要件は
@@ -584,7 +592,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | モジュール                                         | 層               | 役割                                                                  |
 | -------------------------------------------------- | ---------------- | --------------------------------------------------------------------- |
 | `lib/domain/broadcasting/CompositeFreezePolicy.ts` | domain（純関数） | 周期観測 → 回復ラングの決定                                           |
-| `composition/watchPageBrowser.ts`                  | composition      | 映像の動きの型と判定（Playwright 非依存）                             |
+| `composition/watchPageBrowser.ts`                  | composition      | 映像の動き・黒画面の型と判定（Playwright 非依存）                     |
 | `composition/chromiumWatchPageBrowser.ts`          | composition      | 1 窓の映像の動きを測る実装。rAF が来ない環境でも上限で帰る            |
 | `composition/watchPageStatisticsSource.ts`         | composition      | 開いたままのページでの測定の代理。無効時 / 未オープン時は `undefined` |
 | `composition/broadcastFreezeWatchdog.ts`           | composition      | 採取の周期、ポリシーへの投入、systemd 回復の実行口                    |

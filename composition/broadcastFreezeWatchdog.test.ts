@@ -134,6 +134,31 @@ describe("startBroadcastFreezeWatchdog", () => {
     expect(options.recoveries).toEqual(["obs"]);
   });
 
+  it("recovers an almost black picture whose media clock stopped", async () => {
+    // 2026-12-14 朝: 配信が黒いまま hls.js の再生も止まり、media clock は
+    // 進まない。黒画面のノイズでわずかな「動き」が出ても、放映外の一枚絵と
+    // 区別して回復対象にする。
+    const black: PictureMotion = {
+      ...still,
+      changedFrames: 2,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions([black], {
+      intervalMs: 5,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 60_000 },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    await waitTick();
+    await waitTick();
+    await waitTick();
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual(["obs"]);
+  });
+
   it("never recovers while the picture keeps moving", async () => {
     const options = createWatcherOptions([moving, moving, moving], {
       intervalMs: 5,

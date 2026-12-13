@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { createChromiumWatchPageBrowser } from "../../composition/chromiumWatchPageBrowser";
 import {
   isOnAirFromClock,
+  isPictureBlack,
   judgePictureMotion,
   type PictureMotion,
 } from "../../composition/watchPageBrowser";
@@ -105,6 +106,21 @@ const FROZEN_PAGE = page(`${PLAYER_SCRIPT}
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = "white";
         context.fillRect(40, 20, 20, 80);
+        requestAnimationFrame(draw);
+      };
+      draw();
+`);
+
+/**
+ * 配信が真っ黒なまま止まったページ（issue #1767）。canvas は毎フレーム
+ * 黒で塗りつぶす。フレーム間の差はゼロに近いが、実際の配信にはエンコード
+ * ノイズが乗るため、動きだけを見ると「微動」に見えて静止から外れる。
+ * 平均輝度から黒を独立に検出できることを見る。
+ */
+const BLACK_PAGE = page(`${PLAYER_SCRIPT}
+      const draw = () => {
+        context.fillStyle = "black";
+        context.fillRect(0, 0, canvas.width, canvas.height);
         requestAnimationFrame(draw);
       };
       draw();
@@ -218,6 +234,10 @@ beforeAll(async () => {
       res.end(FROZEN_PAGE);
       return;
     }
+    if (req.url === "/black") {
+      res.end(BLACK_PAGE);
+      return;
+    }
     if (req.url === "/late") {
       res.end(LATE_PAGE);
       return;
@@ -268,6 +288,23 @@ test.skipIf(!chromiumAvailable)(
     expect(motion.changedFrames).toBeLessThanOrEqual(5);
     expect(judgePictureMotion(motion)).toBe("still");
     expect(motion.clockAdvancedSeconds).toBeGreaterThan(1);
+    expect(isOnAirFromClock(motion)).toBe(true);
+  },
+  60_000,
+);
+
+test.skipIf(!chromiumAvailable)(
+  "detects an entirely black picture independently of frame differences",
+  async () => {
+    // issue #1767: 真っ黒な配信は変化が無いので静止と判定できるはずだが、
+    // エンコードノイズが隣接フレームをわずかに変えると 24fps 未満の「微動」
+    // になり、media clock が止まっていると放映外として捨てられる。
+    const motion = await measurePage("/black");
+    expect(motion.tainted).toBe(false);
+    expect(motion.sampledFrames ?? 0).toBeGreaterThanOrEqual(5);
+    expect(motion.blackFrames ?? 0).toBeGreaterThanOrEqual(5);
+    expect(isPictureBlack(motion)).toBe(true);
+    expect(judgePictureMotion(motion)).toBe("still");
     expect(isOnAirFromClock(motion)).toBe(true);
   },
   60_000,
