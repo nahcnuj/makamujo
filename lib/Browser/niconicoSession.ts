@@ -7,6 +7,10 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import {
+  acquireNoVncViewerLock,
+  type NoVncViewerLockOptions,
+} from "./noVncViewerLock";
 
 /**
  * Niconico session support for the persistent Chromium profile used by
@@ -43,16 +47,52 @@ export const NOVNC_URL =
 export const defaultNoVncReserveOwnerPath = (): string =>
   "var/novnc-reserve-owner";
 
+export const defaultNoVncViewerLockPath = (
+  ownerPath = defaultNoVncReserveOwnerPath(),
+): string => `${ownerPath}.lock`;
+
+export type NoVncReserveOwnerDeps = {
+  exists?: (path: string) => boolean;
+  read?: (path: string) => string;
+  isProcessAlive?: (pid: number) => boolean;
+};
+
+export type MarkNoVncReserveOwnerOptions = {
+  ownerPath?: string;
+  lockPath?: string;
+  lock?: NoVncViewerLockOptions;
+  writeMarker?: (path: string, content: string) => void;
+};
+
 /**
  * reserve.ts marks the noVNC viewer as its own while it is using it. The
  * resident sign-in viewer must not stop the viewer during that window; it will
  * retry after reserve clears the marker (or crashes and leaves a stale one).
+ *
+ * The marker is written under the shared viewer lock, before reserve starts the
+ * unit. `stopNoVncUnlessReserveOwned` holds the same lock while checking the
+ * marker and stopping, so it cannot slip a stop between the mark and the start.
  */
-export const markNoVncReserveOwner = (
-  path = defaultNoVncReserveOwnerPath(),
-): void => {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${process.pid}\n`, "utf-8");
+export const markNoVncReserveOwner = async (
+  options: MarkNoVncReserveOwnerOptions = {},
+): Promise<void> => {
+  const ownerPath = options.ownerPath ?? defaultNoVncReserveOwnerPath();
+  const lockPath = options.lockPath ?? defaultNoVncViewerLockPath(ownerPath);
+  const release = await acquireNoVncViewerLock(lockPath, options.lock);
+  if (!release) {
+    throw new Error("timed out waiting for the noVNC viewer lock");
+  }
+  try {
+    const writeMarker =
+      options.writeMarker ??
+      ((path: string, content: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, content, "utf-8");
+      });
+    writeMarker(ownerPath, `${process.pid}\n`);
+  } finally {
+    release();
+  }
 };
 
 export const clearNoVncReserveOwner = (
@@ -81,12 +121,16 @@ const isProcessAlive = (pid: number): boolean => {
  */
 export const isNoVncReserveOwned = (
   path = defaultNoVncReserveOwnerPath(),
+  deps: NoVncReserveOwnerDeps = {},
 ): boolean => {
-  if (!existsSync(path)) return false;
+  const exists = deps.exists ?? existsSync;
+  const read = deps.read ?? ((target: string) => readFileSync(target, "utf-8"));
+  const alive = deps.isProcessAlive ?? isProcessAlive;
+  if (!exists(path)) return false;
   try {
-    const pid = Number.parseInt(readFileSync(path, "utf-8").trim(), 10);
+    const pid = Number.parseInt(read(path).trim(), 10);
     if (Number.isFinite(pid) && pid > 0) {
-      return isProcessAlive(pid);
+      return alive(pid);
     }
   } catch {
     // unreadable marker: treat as owned only while the file exists? safer to
@@ -173,6 +217,51 @@ export async function setNoVncRunning(
 ): Promise<void> {
   await setUnitRunning(NOVNC_UNIT, running, run);
 }
+
+export type StopNoVncUnlessReserveOwnedOptions = {
+  ownerPath?: string;
+  lockPath?: string;
+  lock?: NoVncViewerLockOptions;
+  isOwned?: (ownerPath: string) => boolean;
+};
+
+/**
+ * Stop the noVNC unit unless a live reserve.ts owns it.
+ *
+ * The ownership check and the stop run while holding the same cross-process
+ * lock that `markNoVncReserveOwner` takes. A reserve that marks ownership while
+ * this call is waiting therefore either wins the lock first (this call then
+ * sees the marker and does not stop) or waits until after the stop (it starts
+ * the viewer only then). This closes the gap between a separate pre-check and
+ * the stop, where reserve could previously mark + start a viewer we then killed.
+ *
+ * Resolves true only when the stop was issued. A reserve-owned viewer, or one
+ * whose lock could not be acquired, resolves false so the caller keeps retrying.
+ */
+export const stopNoVncUnlessReserveOwned = async (
+  run: SystemctlRunner,
+  options: StopNoVncUnlessReserveOwnedOptions = {},
+): Promise<boolean> => {
+  const ownerPath = options.ownerPath ?? defaultNoVncReserveOwnerPath();
+  const lockPath = options.lockPath ?? defaultNoVncViewerLockPath(ownerPath);
+  const release = await acquireNoVncViewerLock(lockPath, options.lock);
+  if (!release) {
+    // Someone else is changing ownership (or a live process holds the lock);
+    // never stop without the lock, otherwise the race window reopens.
+    return false;
+  }
+  try {
+    const isOwned =
+      options.isOwned ?? ((path: string) => isNoVncReserveOwned(path));
+    if (isOwned(ownerPath)) {
+      return false;
+    }
+    await setNoVncRunning(false, run);
+    return true;
+  } finally {
+    release();
+  }
+};
 
 /**
  * Start the sign-in X display that hosts the headed comment browser (the noVNC

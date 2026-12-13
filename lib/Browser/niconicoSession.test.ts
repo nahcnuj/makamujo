@@ -2,15 +2,52 @@ import { describe, expect, test } from "bun:test";
 import {
   type CookieLike,
   hasNiconicoSession,
+  isNoVncReserveOwned,
   LOGIN_DISPLAY,
   LOGIN_XVFB_UNIT,
+  markNoVncReserveOwner,
   NOVNC_UNIT,
   resolveNiconicoLoginState,
   setLoginDisplay,
   setLoginDisplayRunning,
   setNoVncRunning,
+  stopNoVncUnlessReserveOwned,
   waitForNiconicoSession,
 } from "./niconicoSession";
+import {
+  acquireNoVncViewerLock,
+  type NoVncViewerLockFileSystem,
+  type NoVncViewerLockRelease,
+} from "./noVncViewerLock";
+
+const createMemoryFileSystem = (): {
+  files: Map<string, string>;
+  fs: NoVncViewerLockFileSystem;
+} => {
+  const files = new Map<string, string>();
+  return {
+    files,
+    fs: {
+      exists: (path) => files.has(path),
+      read: (path) => {
+        const content = files.get(path);
+        if (content === undefined) {
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        }
+        return content;
+      },
+      createExclusive: (path, content) => {
+        if (files.has(path)) {
+          throw Object.assign(new Error("EEXIST"), { code: "EEXIST" });
+        }
+        files.set(path, content);
+      },
+      remove: (path) => {
+        files.delete(path);
+      },
+    },
+  };
+};
 
 describe("setLoginDisplay", () => {
   test("targets the dedicated sign-in display, never the streaming display", () => {
@@ -155,6 +192,230 @@ describe("setNoVncRunning", () => {
     await expect(setNoVncRunning(true, async () => 1)).rejects.toThrow(
       `systemctl start ${NOVNC_UNIT} exited with 1`,
     );
+  });
+});
+
+describe("isNoVncReserveOwned", () => {
+  test("is false when the marker does not exist", () => {
+    expect(isNoVncReserveOwned("owner", { exists: () => false })).toBe(false);
+  });
+
+  test("is true while the marked reserve process is alive", () => {
+    expect(
+      isNoVncReserveOwned("owner", {
+        exists: () => true,
+        read: () => "123\n",
+        isProcessAlive: (pid) => pid === 123,
+      }),
+    ).toBe(true);
+  });
+
+  test("ignores a stale marker whose process is gone", () => {
+    expect(
+      isNoVncReserveOwned("owner", {
+        exists: () => true,
+        read: () => "123\n",
+        isProcessAlive: () => false,
+      }),
+    ).toBe(false);
+  });
+
+  test("allows a stop when the marker is unreadable", () => {
+    expect(
+      isNoVncReserveOwned("owner", {
+        exists: () => true,
+        read: () => {
+          throw new Error("unreadable");
+        },
+        isProcessAlive: () => true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("markNoVncReserveOwner", () => {
+  test("writes the marker while holding the viewer lock, then releases it", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    const writes: Array<[string, string]> = [];
+
+    await markNoVncReserveOwner({
+      ownerPath: "owner",
+      lockPath: "lock",
+      writeMarker: (path, content) => {
+        expect(files.has("lock")).toBe(true);
+        writes.push([path, content]);
+      },
+      lock: {
+        fileSystem: fs,
+        isProcessAlive: () => true,
+        now: () => 0,
+        sleep: async () => {},
+      },
+    });
+
+    expect(writes).toEqual([["owner", `${process.pid}\n`]]);
+    expect(files.has("lock")).toBe(false);
+  });
+
+  test("does not write the marker when a live process holds the lock", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    files.set("lock", "999\n");
+    let wrote = false;
+
+    await expect(
+      markNoVncReserveOwner({
+        ownerPath: "owner",
+        lockPath: "lock",
+        writeMarker: () => {
+          wrote = true;
+        },
+        lock: {
+          fileSystem: fs,
+          isProcessAlive: (pid) => pid === 999,
+          now: () => 0,
+          sleep: async () => {},
+          timeoutMs: 0,
+        },
+      }),
+    ).rejects.toThrow("timed out waiting for the noVNC viewer lock");
+
+    expect(wrote).toBe(false);
+    expect(files.has("owner")).toBe(false);
+    expect(files.get("lock")).toBe("999\n");
+  });
+});
+
+describe("stopNoVncUnlessReserveOwned", () => {
+  test("stops the unit when no reserve owns the viewer", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    const calls: string[][] = [];
+
+    const stopped = await stopNoVncUnlessReserveOwned(
+      async (args) => {
+        calls.push([...args]);
+        return 0;
+      },
+      {
+        ownerPath: "owner",
+        lockPath: "lock",
+        isOwned: () => false,
+        lock: {
+          fileSystem: fs,
+          isProcessAlive: () => true,
+          now: () => 0,
+          sleep: async () => {},
+        },
+      },
+    );
+
+    expect(stopped).toBe(true);
+    expect(calls).toEqual([["systemctl", "stop", NOVNC_UNIT]]);
+    expect(files.has("lock")).toBe(false);
+  });
+
+  test("does not stop when reserve owns the viewer at the atomic check", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    const calls: string[][] = [];
+
+    const stopped = await stopNoVncUnlessReserveOwned(
+      async (args) => {
+        calls.push([...args]);
+        return 0;
+      },
+      {
+        ownerPath: "owner",
+        lockPath: "lock",
+        isOwned: () => true,
+        lock: {
+          fileSystem: fs,
+          isProcessAlive: () => true,
+          now: () => 0,
+          sleep: async () => {},
+        },
+      },
+    );
+
+    expect(stopped).toBe(false);
+    expect(calls).toEqual([]);
+    expect(files.has("lock")).toBe(false);
+  });
+
+  test("does not stop when a live process holds the viewer lock", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    files.set("lock", "999\n");
+    const calls: string[][] = [];
+
+    const stopped = await stopNoVncUnlessReserveOwned(
+      async (args) => {
+        calls.push([...args]);
+        return 0;
+      },
+      {
+        ownerPath: "owner",
+        lockPath: "lock",
+        isOwned: () => false,
+        lock: {
+          fileSystem: fs,
+          isProcessAlive: (pid) => pid === 999,
+          now: () => 0,
+          sleep: async () => {},
+          timeoutMs: 0,
+        },
+      },
+    );
+
+    expect(stopped).toBe(false);
+    expect(calls).toEqual([]);
+    expect(files.get("lock")).toBe("999\n");
+  });
+
+  test("keeps the lock while stopping so reserve cannot mark and start", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    const lockOptions = {
+      fileSystem: fs,
+      isProcessAlive: () => true,
+      now: () => 0,
+      sleep: async () => {},
+    };
+    let releaseStop = (): void => {};
+    const stopBlocked = new Promise<void>((resolve) => {
+      releaseStop = () => resolve();
+    });
+    let markLock: NoVncViewerLockRelease | undefined;
+    let observeLock = (): void => {};
+
+    const stopping = stopNoVncUnlessReserveOwned(
+      async () => {
+        markLock = await acquireNoVncViewerLock("lock", {
+          ...lockOptions,
+          timeoutMs: 0,
+        });
+        observeLock();
+        await stopBlocked;
+        return 0;
+      },
+      {
+        ownerPath: "owner",
+        lockPath: "lock",
+        isOwned: () => false,
+        lock: lockOptions,
+      },
+    );
+
+    await new Promise<void>((resolve) => {
+      observeLock = () => resolve();
+    });
+    // Reserve tried to acquire the same lock while the stop was in flight.
+    expect(markLock).toBeUndefined();
+
+    releaseStop();
+    await stopping;
+
+    // Once the stop has finished and released the lock, reserve may mark + start.
+    const afterStop = await acquireNoVncViewerLock("lock", lockOptions);
+    expect(afterStop).toBeDefined();
+    afterStop?.();
+    expect(files.has("lock")).toBe(false);
   });
 });
 

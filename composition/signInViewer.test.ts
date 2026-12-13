@@ -181,4 +181,46 @@ describe("createSignInViewer", () => {
     await viewer.onSignedIn();
     expect(calls).toEqual(["start", "stop", "stop"]);
   });
+
+  it("does not stop when reserve takes ownership after the coarse check", async () => {
+    const calls: string[] = [];
+    let current = 0;
+    let reserveOwns = false;
+    let reserveTakesOverOnAtomicCheck = true;
+    const viewer = createSignInViewer({
+      start: async () => {
+        calls.push("start");
+      },
+      stop: async () => {
+        calls.push("stop");
+      },
+      stopIfUnowned: async () => {
+        if (reserveTakesOverOnAtomicCheck) {
+          // Reserve marks the viewer in the gap between onSignedIn's coarse
+          // ownership check and the atomic check-and-stop.
+          reserveTakesOverOnAtomicCheck = false;
+          reserveOwns = true;
+        }
+        if (reserveOwns) return false;
+        calls.push("stop");
+        return true;
+      },
+      isOwnedByOther: () => reserveOwns,
+      log: silentLog,
+      now: () => current,
+      retryIntervalMs: 60_000,
+    });
+
+    await viewer.onSignedOut();
+    await viewer.onSignedIn();
+    // The atomic check saw reserve's marker, so the viewer stayed up.
+    expect(calls).toEqual(["start"]);
+    expect(reserveOwns).toBe(true);
+
+    // Once reserve exits and clears its marker, a later signed-in poll stops it.
+    reserveOwns = false;
+    current = 60_000;
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["start", "stop"]);
+  });
 });

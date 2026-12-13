@@ -19,6 +19,12 @@ export type SignInViewerOptions = {
   start: () => Promise<void>;
   /** Stop only the noVNC viewer. */
   stop: () => Promise<void>;
+  /**
+   * Atomically stop the viewer unless another actor owns it, returning false
+   * when it was left running because ownership appeared after the coarse check.
+   * When supplied, this replaces the `stop` fallback for the signed-in path.
+   */
+  stopIfUnowned?: () => Promise<boolean>;
   /** True while another actor (reserve.ts) owns the viewer; do not stop it then. */
   isOwnedByOther?: () => boolean | Promise<boolean>;
   log?: Pick<Console, "log" | "warn">;
@@ -96,7 +102,16 @@ export const createSignInViewer = (
       }
       stopAttemptedAt = at;
       try {
-        await options.stop();
+        if (options.stopIfUnowned) {
+          // Re-check ownership atomically with the stop. Reserve may have marked
+          // the viewer after our coarse check above; if so, leave it running and
+          // retry after it releases ownership.
+          if (!(await options.stopIfUnowned())) {
+            return;
+          }
+        } else {
+          await options.stop();
+        }
         mayBeRunning = false;
         log.log("[INFO] niconama comment source signed in; noVNC stopped.");
       } catch (error) {
