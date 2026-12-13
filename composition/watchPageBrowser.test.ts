@@ -4,9 +4,11 @@ import {
   CLOCK_ADVANCE_MIN_SECONDS,
   isAnyPlayerAdvertisementPlaying,
   isOnAirFromClock,
+  isPictureBlack,
   isPlayerAdvertisement,
   isWatchPageReadable,
   judgePictureMotion,
+  PICTURE_BLACK_FRAME_RATIO,
   type PictureMotion,
   type PlayableVideo,
   startVideoPlayback,
@@ -137,6 +139,64 @@ describe("judgePictureMotion", () => {
       judgePictureMotion(motion({ comparedFrames: 1, changedFrames: 0 })),
     ).toBe("still");
   });
+
+  it("reads an almost entirely black picture as still even when noise changed pixels", () => {
+    // 黒画面にもエンコードノイズが乗り、隣接フレームが「動いた」ように見える
+    // ことがある。動きのしきい値だけでは moving になる絵でも、窓がほぼ丸ごと
+    // 黒ければ配信の異常として静止に倒す（2026-12-14 朝）。
+    expect(
+      judgePictureMotion(
+        motion({
+          changedFrames: 100,
+          comparedFrames: 60,
+          sampledFrames: 60,
+          blackFrames: 60,
+        }),
+      ),
+    ).toBe("still");
+  });
+
+  it("keeps discarding a black picture during an advertisement", () => {
+    expect(
+      judgePictureMotion(
+        motion({ sawAdvertisement: true, sampledFrames: 60, blackFrames: 60 }),
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("isPictureBlack", () => {
+  it("reads a window whose frames are almost all black as black", () => {
+    expect(isPictureBlack(motion({ sampledFrames: 60, blackFrames: 60 }))).toBe(
+      true,
+    );
+    expect(
+      isPictureBlack(
+        motion({
+          sampledFrames: 60,
+          blackFrames: 60 * PICTURE_BLACK_FRAME_RATIO,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not read a mostly lit window as black", () => {
+    expect(isPictureBlack(motion({ sampledFrames: 60, blackFrames: 0 }))).toBe(
+      false,
+    );
+    expect(isPictureBlack(motion({ sampledFrames: 60, blackFrames: 30 }))).toBe(
+      false,
+    );
+  });
+
+  it("cannot judge a window with too few sampled frames", () => {
+    // 1 枚しか描けなかった窓は、黒かどうかを判断する材料にならない。
+    expect(isPictureBlack(motion({ sampledFrames: 1, blackFrames: 1 }))).toBe(
+      false,
+    );
+    // 古い差し替え実装はフレーム数を報告しない。
+    expect(isPictureBlack(motion())).toBe(false);
+  });
 });
 
 describe("isOnAirFromClock", () => {
@@ -192,6 +252,23 @@ describe("isOnAirFromClock", () => {
         }),
       ),
     ).toBe(false);
+  });
+
+  it("reads a black picture as on air even when the clock stopped and noise moved pixels", () => {
+    // 配信側が黒いまま止まると hls.js のセグメント再生も止まり clock は進まない。
+    // 白い微動だけを見て放映外とすると、まさに回復したい黒画面を観測から
+    // 外してしまう（2026-12-14 朝）。
+    expect(
+      isOnAirFromClock(
+        motion({
+          changedFrames: 2,
+          comparedFrames: 60,
+          clockAdvancedSeconds: 0,
+          sampledFrames: 60,
+          blackFrames: 60,
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("cannot judge a picture that was never compared", () => {

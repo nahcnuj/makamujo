@@ -19,6 +19,7 @@ import {
   isAnyPlayerAdvertisementPlaying,
   isPlayerAdvertisement,
   isWatchPageReadable,
+  PICTURE_BLACK_LUMINANCE_THRESHOLD,
   type PictureMotion,
   startVideoPlayback,
   toDisplayedStatistics,
@@ -186,11 +187,13 @@ const sampleMotionWindow = async ({
   maxDimension,
   channelTolerance,
   minChangedRatio,
+  blackLuminanceThreshold,
 }: {
   durationMs: number;
   maxDimension: number;
   channelTolerance: number;
   minChangedRatio: number;
+  blackLuminanceThreshold: number;
 }): Promise<PictureMotion> => {
   let context: OffscreenCanvasRenderingContext2D | null = null;
   let width = 0;
@@ -198,6 +201,8 @@ const sampleMotionWindow = async ({
   let previous: Uint8ClampedArray | null = null;
   let comparedFrames = 0;
   let changedFrames = 0;
+  let sampledFrames = 0;
+  let blackFrames = 0;
   let tainted = false;
   let sawAdvertisement = false;
   let sampledVideo: HTMLVideoElement | null = null;
@@ -277,9 +282,25 @@ const sampleMotionWindow = async ({
             if (context) {
               context.drawImage(video, 0, 0, width, height);
               const current = context.getImageData(0, 0, width, height).data;
+              const total = width * height;
+              // 黒画面の検出はフレーム間の差では取りこぼす（黒にもエンコード
+              // ノイズが乗り、隣接フレームがわずかに違って見える）。ここで
+              // 平均輝度を測り、ほぼ真っ黒なフレームを独立に数える。
+              sampledFrames += 1;
+              let luminanceSum = 0;
+              for (let p = 0; p < total; p++) {
+                const i = p * 4;
+                luminanceSum +=
+                  ((current[i] ?? 0) +
+                    (current[i + 1] ?? 0) +
+                    (current[i + 2] ?? 0)) /
+                  3;
+              }
+              if (luminanceSum / total <= blackLuminanceThreshold) {
+                blackFrames += 1;
+              }
               if (previous) {
                 let changed = 0;
-                const total = width * height;
                 for (let p = 0; p < total; p++) {
                   const i = p * 4;
                   const redDiff = Math.abs(
@@ -326,6 +347,8 @@ const sampleMotionWindow = async ({
       tainted: true,
       sawAdvertisement,
       clockAdvancedSeconds,
+      sampledFrames,
+      blackFrames,
     };
   }
   return {
@@ -335,6 +358,8 @@ const sampleMotionWindow = async ({
     tainted,
     sawAdvertisement,
     clockAdvancedSeconds,
+    sampledFrames,
+    blackFrames,
   };
 };
 
@@ -581,6 +606,7 @@ export const createChromiumWatchPageBrowser =
               maxDimension: MOTION_MAX_DIMENSION,
               channelTolerance: MOTION_CHANNEL_TOLERANCE,
               minChangedRatio: MOTION_MIN_CHANGED_RATIO,
+              blackLuminanceThreshold: PICTURE_BLACK_LUMINANCE_THRESHOLD,
             }),
             timeoutPromise,
           ]);
