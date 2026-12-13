@@ -299,12 +299,14 @@ jobs:
         if: steps.provisioned-image-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          # The provisioned image is committed with --no-pause. OBS keeps
-          # rewriting its browser profile cache while it runs, so committing a
-          # live container races those writes and fails with a missing file.
-          # Stop the services that write to the filesystem before cleaning it;
-          # the overlay step restarts them after the PR source is copied in.
-          docker compose exec -T makamujo systemctl stop makamujo-obs.service makamujo-browser.service
+          # The provisioned image is committed with --no-pause. OBS and the app
+          # keep rewriting their browser profile caches while they run, so
+          # committing a live container races those writes and fails with a
+          # missing file. In particular, makamujo-screen owns the resident
+          # comment browser and its playwright/.auth profile. Stop every writer
+          # before cleaning it; the overlay step restarts the app and browser
+          # after the PR source is copied in.
+          docker compose exec -T makamujo systemctl stop makamujo-obs.service makamujo-screen.service makamujo-browser.service
           docker compose exec -T makamujo bash -c '
             set -e
             apt-get clean || true
