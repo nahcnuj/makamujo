@@ -245,6 +245,12 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
   **そのページだけ**を閉じる。ブラウザ / コンテキストは閉じず、例外時も
   殺さない。コメントのタブは開いたままなので取得は止まらない。
   noVNC は reserve の実行中だけ起動し、終了時に止める。
+- CDP 接続は Playwright 同梱の `ws` が `node:http` の client `upgrade`
+  イベントに依存するため、Bun 1.4.5 以上を要求する。1.4.5 未満は 101 の
+  直後にソケットを閉じる（[oven-sh/bun#32526](https://github.com/oven-sh/bun/issues/32526)）。
+  デプロイは `ansible/playbooks/tasks/ensure_bun.yml` で初期構築と CD の
+  両方からこの下限を検証し、`bin/x/reserve.ts` も古い Bun では CDP 接続を
+  試す前にアップグレードを促す（単体起動へは落ちない）。
 - **noVNC の停止はビューア（x11vnc / websockify）だけに閉じる。** 表示 `:11`
   を所有する `makamujo-login-xvfb.service` に
   `PartOf=makamujo-novnc.service` を付けない。付けると reserve や
@@ -388,47 +394,11 @@ Chromium 内しか見えない）の管轄外にあたる。
 いる間は、コメントも発話も無いとオーバーレイまで静止し、合成出力が**本当に**
 全フレーム同一になる（2026-10-21 22:27 の停止は音声と media clock が進んだ
 まま `videoMinFps` / `gameMinFps` が 0 だった）。これは合成経路の故障では
-ないので再起動では直らない。そこで配信オーバーレイ（`src/App.tsx`）は、
-画面を待ち無しで流れ続ける薄い走査線の鼓動
-（`src/components/BroadcastHeartbeat.tsx` と `src/index.css` の
-`broadcast-heartbeat-sweep`）を常に重ね、発話が無い間も浮遊キャプション
-（`SilentCaption`）を止めない。検知が見るゲーム部分は画面の左 60% なので、
-走査線がゲーム部分を横切っていれば、ゲームが静止していても「配信が生きて
-いる」ことが映像で示せる。**静止した時間帯を作らないこと。**
+ないので再起動では直らない。
 
-全幅の太い帯は、配信映像に CRT の走査線のような線が常に出続けて見える
-（issue #1030）。CRT の走査線として許容できるのは「ごくごく透明なテーマ
-カラーでゲームの絵を覆う面積が最小限」であること（issue #1197 / #1368）。
-ページの背景は透明にし、ゲーム画面の `#000000` だけを Color Key で透過
-させる（issue #1353）。ゲーム画面の外に色を置かないので、白いゲーム画面が
-緑に濁らない。見える面積は減らしても、動きの量は検知に足りる。
-
-要件は **`videoAvgFps >= 24` かつ `videoMinFps >= 24`**（owner 契約）で、
-走査線は**画面の中に常に残す**。完全に画面外へ出ている瞬間は出力の絵が
-静止し、1 秒バケットの移動フレーム数が 24 枚を下回って停止と誤検知される。
-
-保証する単位は**公開フレーム**である。OBS の出力は 30fps、検知側は
-requestAnimationFrame（≒60Hz）で標本を比較するので、同じ公開フレームを
-2 回ずつ拾う。観測できる変化フレームは 1 秒あたり 30 枚が上限で、公開
-フレームが 1 枚でも重なればそのバケットは 29 枚になる。1.3 秒で 99vh 動く
-走査線は公開フレーム 1 枚ごとに約 2 行（128x72 の標本）動き、検知側の
-差分しきい値（0.1% ≈ 9.2px、1 行 = 128px）を十分に上回る。走査線を
-遅くしたり薄くしたりするときは、この差分がしきい値を超えることを
-`BroadcastHeartbeat.liveness.test.ts` で確かめること。これより遅いと公開
-フレームの一部が同じ絵のまま残り、24 枚を割る（1 秒あたり 6 枚までしか
-重ねられない）。
-
-走査線は OBS の Color Key（key = 黒、`color_key_filter_v2` の既定
-similarity 0.08 / smoothness 0.05）に消されない明るさで塗る。白芯だけだと
-白背景（白のゲーム画面）の上で消える。緑は透明なページの上でも、黒背景でも
-白背景でもゲーム画面と十分に差が出る。
-
-`src/components/BroadcastHeartbeat.liveness.test.ts` が走査線の CSS を読んで
-検知側の `summarizeFps` / `isFpsAboveThreshold` と同じ計算で確かめる。
-標本は配信映像が立つ経路をなぞって作る: ページ（ゲーム画面の黒は Color Key
-で透過し、外も透明）→ Color Key で黒から離れた画素だけを残す → ゲーム画面を
-背後に合成 → 30fps の公開フレームを 60Hz でサンプリングする。走査線は標本で
-行・列ごとの面積の重なりで按分する。
+以前はこの誤検知を避けるため、配信オーバーレイに薄い走査線の鼓動を常に
+重ねていた。ヘルスチェックを外部の見守りに任せるようになったため、走査線
+表示は撤去した。発話が無い間の浮遊キャプション（`SilentCaption`）は残る。
 
 ### 判定の契約
 
@@ -576,6 +546,39 @@ similarity 0.08 / smoothness 0.05）に消されない明るさで塗る。白�
   （issue #993）。**回復ラングのブラウザ再起動は、この開き直しが動いて初めて
   効く**。
 
+### OBS の二重起動とダイアログ映り込み
+
+`makamujo-obs.service` の `Restart=always` や回復ラングの `systemctl restart`
+で OBS を作り直すとき、Flatpak の OBS が unit の control group を抜けて生き
+残り、`@/com/obsproject <pid> <version>` の abstract unix socket を握ったまま
+になることがある。OBS はこれを起動時の単一インスタンス判定で見つけると
+"OBS is already running" ダイアログ（Launch Anyway / Cancel）を出す
+（`frontend/utility/platform-x11.cpp` の `CheckIfAlreadyRunning`）。ダイアログ
+は :10 の中央に開くため、XSHM Display Capture が切り出している右上領域
+（`cut_left=1280`, `cut_top=40`, y 40–760）に重なり、配信映像へ映り込む。
+`bin/start` は OBS 本体のウィンドウだけ左下へ逃がすが、起動前のダイアログには
+効かない。ダイアログが開いている間は新しい OBS が初期化されないので、配信は
+止まったまま（黒）になる。
+
+`bin/x/obs` は OBS を起動する前に `composition/obsSingleInstanceGuard.ts`
+（CLI: `bin/x/obs-single-instance.ts`）で socket を握っている生きた
+インスタンスを確認する。無ければそのまま起動し、あれば消えるまで待ってから
+起動する（待つ間に起動しなければ OBS 自身の判定は走らず、ダイアログも出ない）。
+待ちきれない場合、systemd から起動されたとき（unit の
+`OBS_RECLAIM_STALE_INSTANCE=1`）だけ TERM → KILL で残骸を排除して起動を
+奪う。手動起動では既存の配信を勝手に落とさず `deferred`（起動見送り）にし、
+`Restart=` の再試行へ返す。判定不能（`/proc` が読めない等）は従来どおり
+起動する: 門番の故障で配信が永久に始まらない方が被害が大きい。
+
+- 待機上限 `OBS_SINGLE_INSTANCE_WAIT_MS`（既定 10000）と reclaim の猶予
+  `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`（既定 5000）は環境変数で調整する。
+- `/proc/net/unix`・PID の生死・シグナル・時間は
+  `ObsSingleInstanceGuardPorts` の差し替え口に閉じ、ユニットテストは
+  実プロセスを触らずに待機・見送り・TERM/KILL の分岐を固定する
+  （`composition/obsSingleInstanceGuard.test.ts`）。
+- unit が `OBS_RECLAIM_STALE_INSTANCE=1` を持つことと、wrapper が guard を
+  OBS 起動より前に呼ぶことは `tests/systemd-obs-xvfb.test.ts` で固定する。
+
 ### モジュールと配線
 
 | モジュール                                         | 層               | 役割                                                                  |
@@ -585,6 +588,7 @@ similarity 0.08 / smoothness 0.05）に消されない明るさで塗る。白�
 | `composition/chromiumWatchPageBrowser.ts`          | composition      | 1 窓の映像の動きを測る実装。rAF が来ない環境でも上限で帰る            |
 | `composition/watchPageStatisticsSource.ts`         | composition      | 開いたままのページでの測定の代理。無効時 / 未オープン時は `undefined` |
 | `composition/broadcastFreezeWatchdog.ts`           | composition      | 採取の周期、ポリシーへの投入、systemd 回復の実行口                    |
+| `composition/obsSingleInstanceGuard.ts`            | composition      | OBS 起動前の単一インスタンス判定と残骸の reclaim                      |
 | `lib/application/compositeFreezeStateStore.ts`     | application      | ポリシー状態の `var/` への永続化（壊れたファイルは新規扱い）          |
 
 `index.ts` が統計の採取と同じ場所で 1 回だけ配線する。回復口は
@@ -602,6 +606,9 @@ similarity 0.08 / smoothness 0.05）に消されない明るさで塗る。白�
 | `BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS` | `180000` | 1 周期の測定の上限。超えたら測定不能として次へ進む |
 | `BROADCAST_FREEZE_CYCLES`                 | `1`      | 回復を打つまでに必要な `still` の連続周期          |
 | `BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS`   | `60000`  | 二つの回復の最短間隔                               |
+| `OBS_SINGLE_INSTANCE_WAIT_MS`             | `10000`  | 既存 OBS の終了を待つ上限                          |
+| `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`    | `5000`   | reclaim で TERM から KILL へ進む猶予               |
+| `OBS_RECLAIM_STALE_INSTANCE`              | （unit） | `1` のとき残骸を終了させて起動を奪う               |
 
 ## 実装マップ
 
@@ -613,6 +620,7 @@ similarity 0.08 / smoothness 0.05）に消されない明るさで塗る。白�
 | AgentSession + services                   | `lib/application/`                                                                                                                                                                                                                                           | 済                          |
 | 統計のブラウザ読み取り                    | `composition/watchPageBrowser.ts`, `composition/chromiumWatchPageBrowser.ts`, `composition/watchPageStatisticsSource.ts`                                                                                                                                     | 済                          |
 | 配信画面の停止回復                        | `lib/domain/broadcasting/CompositeFreezePolicy.ts`, `composition/broadcastFreezeWatchdog.ts`                                                                                                                                                                 | 済                          |
+| OBS の二重起動防止                        | `composition/obsSingleInstanceGuard.ts`, `bin/x/obs`, `bin/x/obs-single-instance.ts`                                                                                                                                                                         | 済                          |
 | コメント・番組情報のVPS単体での取得       | `lib/domain/broadcasting/watchPageProgram.ts`, `lib/domain/comments/watchPageComments.ts`, `lib/application/commentCursorStore.ts`, `composition/commentPageBrowser.ts`, `composition/chromiumCommentPageBrowser.ts`, `composition/niconamaCommentSource.ts` | 済                          |
 | Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                                                                                                                                                        | 済（Basic auth 純関数含む） |
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |

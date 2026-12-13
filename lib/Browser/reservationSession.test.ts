@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { CommentBrowserCdpEndpoint } from "./commentBrowserEndpoint";
-import { openReservationSession } from "./reservationSession";
+import {
+  isBunVersionAtLeast,
+  MINIMUM_CDP_ATTACH_BUN_VERSION,
+  openReservationSession,
+} from "./reservationSession";
 
 const endpoint = (): CommentBrowserCdpEndpoint => ({
   version: 1,
@@ -45,6 +49,7 @@ describe("openReservationSession", () => {
 
     const session = await openReservationSession({
       endpoint: endpoint(),
+      runtimeVersion: MINIMUM_CDP_ATTACH_BUN_VERSION,
       log: silentLog,
       connectOverCDP: async (url) => {
         urls.push(url);
@@ -95,6 +100,7 @@ describe("openReservationSession", () => {
     await expect(
       openReservationSession({
         endpoint: endpoint(),
+        runtimeVersion: MINIMUM_CDP_ATTACH_BUN_VERSION,
         log: silentLog,
         connectOverCDP: async () => {
           throw new Error("connection refused");
@@ -116,6 +122,7 @@ describe("openReservationSession", () => {
     await expect(
       openReservationSession({
         endpoint: endpoint(),
+        runtimeVersion: MINIMUM_CDP_ATTACH_BUN_VERSION,
         log: silentLog,
         connectOverCDP: async () => ({ contexts: () => [] }),
         launchStandalone: async () => {
@@ -125,5 +132,47 @@ describe("openReservationSession", () => {
       }),
     ).rejects.toThrow("has no browser context to attach to");
     expect(launched).toBe(0);
+  });
+
+  it("asks for a newer Bun instead of attempting a CDP attach on an old runtime", async () => {
+    let connected = 0;
+    let launched = 0;
+
+    await expect(
+      openReservationSession({
+        endpoint: endpoint(),
+        runtimeVersion: "1.3.14",
+        log: silentLog,
+        connectOverCDP: async () => {
+          connected += 1;
+          throw new Error("must not connect");
+        },
+        launchStandalone: async () => {
+          launched += 1;
+          throw new Error("must not launch");
+        },
+      }),
+    ).rejects.toThrow(
+      "Bun 1.3.14 cannot attach to the resident comment browser over CDP; upgrade to Bun 1.4.5 or newer",
+    );
+    expect(connected).toBe(0);
+    expect(launched).toBe(0);
+  });
+});
+
+describe("isBunVersionAtLeast", () => {
+  it("compares numeric version components, not strings", () => {
+    expect(isBunVersionAtLeast("1.4.5")).toBe(true);
+    expect(isBunVersionAtLeast("1.10.0")).toBe(true);
+    expect(isBunVersionAtLeast("2.0.0")).toBe(true);
+    expect(isBunVersionAtLeast("1.4.4")).toBe(false);
+    expect(isBunVersionAtLeast("1.3.14")).toBe(false);
+  });
+
+  it("accepts a custom minimum and rejects unparsable versions", () => {
+    expect(isBunVersionAtLeast("1.5.0", "1.5.0")).toBe(true);
+    expect(isBunVersionAtLeast("1.4.9", "1.5.0")).toBe(false);
+    expect(isBunVersionAtLeast("", "1.4.5")).toBe(false);
+    expect(isBunVersionAtLeast("not-a-version", "1.4.5")).toBe(false);
   });
 });

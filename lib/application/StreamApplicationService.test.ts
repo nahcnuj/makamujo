@@ -130,6 +130,25 @@ describe("StreamApplicationService.applyProgramInfo", () => {
     );
   });
 
+  it("drops the previous program's support announcements when the URL changes", () => {
+    const { session, service } = createService();
+    service.onAir(stream());
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+    });
+
+    service.applyProgramInfo(
+      program({
+        programId: "lv2",
+        url: "https://live.nicovideo.jp/watch/lv2",
+      }),
+    );
+
+    expect(session.supportAnnouncements).toEqual([]);
+  });
+
   it("closes the current program on an offline program", () => {
     const { session, service, baselines } = createService();
     service.onAir(stream());

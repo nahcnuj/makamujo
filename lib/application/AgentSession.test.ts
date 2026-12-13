@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SUPPORT_ANNOUNCEMENT_TTL_MS } from "../domain/comments/SupportAnnouncement";
 import { AgentSession } from "./AgentSession";
 
 describe("AgentSession stream baseline", () => {
@@ -53,5 +54,69 @@ describe("AgentSession stream baseline", () => {
 
     expect(session.lastCommentAt).toEqual(receivedAt);
     expect(session.toStreamBaseline().lastCommentAt).toEqual(receivedAt);
+  });
+});
+
+describe("AgentSession support announcements", () => {
+  test("records newest first with stable ids", () => {
+    const session = new AgentSession();
+    const ad = session.recordSupportAnnouncement({
+      kind: "ad",
+      name: "スポンサーA",
+      anonymous: false,
+      at: 1,
+    });
+    const gift = session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+      at: 2,
+    });
+
+    expect([ad.id, gift.id]).toEqual(["support-1", "support-2"]);
+    expect(session.supportAnnouncements.map((item) => item.kind)).toEqual([
+      "gift",
+      "ad",
+    ]);
+  });
+
+  test("clears announcements without reusing old ids", () => {
+    const session = new AgentSession();
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+    });
+
+    session.clearSupportAnnouncements();
+
+    expect(session.supportAnnouncements).toEqual([]);
+    expect(
+      session.recordSupportAnnouncement({
+        kind: "ad",
+        name: "スポンサーA",
+        anonymous: false,
+      }).id,
+    ).toBe("support-2");
+  });
+
+  test("drops announcements that are older than the display TTL", () => {
+    const session = new AgentSession();
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+      at: 1_000,
+    });
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "太郎",
+      anonymous: false,
+      at: 1_000 + SUPPORT_ANNOUNCEMENT_TTL_MS + 1,
+    });
+
+    expect(session.supportAnnouncements.map((item) => item.name)).toEqual([
+      "太郎",
+    ]);
   });
 });

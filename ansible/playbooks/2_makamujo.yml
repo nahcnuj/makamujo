@@ -20,6 +20,12 @@
         version: main
         force: true
 
+    # CD runs only this playbook. Existing VPSes still have the Bun that the
+    # initial 1_bun.yml installed, so upgrade it here before the app depends on
+    # Playwright's CDP attach support (bin/x/reserve.ts).
+    - name: Ensure Bun is new enough for Playwright CDP attach
+      ansible.builtin.include_tasks: tasks/ensure_bun.yml
+
     - name: Install production dependencies with Bun
       ansible.builtin.command:
         cmd: bun install --production
