@@ -305,6 +305,10 @@ export class MakaMujo {
     return this.#session.previousStreamCommentCount;
   }
 
+  get supportAnnouncements() {
+    return this.#session.supportAnnouncements;
+  }
+
   get lastCommentAt() {
     return this.#session.lastCommentAt;
   }

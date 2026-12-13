@@ -261,6 +261,7 @@ const getCurrentStreamPayload = () => {
       currentNGramSizeRaw: streamer.currentNGramSizeRaw,
       commentCount: streamer.streamState?.meta?.total?.comments,
       previousStreamCommentCount: streamer.previousStreamCommentCount,
+      supportAnnouncements: streamer.supportAnnouncements,
     },
     speechState: agent.getSpeech(),
     history: generatedSpeechHistory,

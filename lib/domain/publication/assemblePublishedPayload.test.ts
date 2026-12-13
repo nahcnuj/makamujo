@@ -107,6 +107,42 @@ describe("assemblePublishedPayload", () => {
     });
   });
 
+  it("publishes recent support announcements from the streamer", () => {
+    const supportAnnouncements = [
+      {
+        id: "support-2",
+        kind: "gift" as const,
+        kindLabel: "ギフト",
+        supporterLabel: "匿名",
+        anonymous: true,
+        speech: "ギフトありがとうございます！",
+        at: 2,
+      },
+    ];
+    const payload = assemblePublishedPayload({
+      lastPublished: null,
+      agentStreamState: null,
+      streamer: { ...streamer, supportAnnouncements },
+      speechState: {},
+      history: [],
+    });
+
+    expect(payload.supportAnnouncements).toEqual(supportAnnouncements);
+    expect(payload.supportAnnouncements).not.toBe(supportAnnouncements);
+  });
+
+  it("defaults support announcements to an empty list", () => {
+    const payload = assemblePublishedPayload({
+      lastPublished: null,
+      agentStreamState: null,
+      streamer,
+      speechState: {},
+      history: [],
+    });
+
+    expect(payload.supportAnnouncements).toEqual([]);
+  });
+
   it("slices speechHistory to SSE size", () => {
     const history = Array.from({ length: 30 }, (_, i) => ({ id: String(i) }));
     const payload = assemblePublishedPayload({

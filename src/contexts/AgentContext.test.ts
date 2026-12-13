@@ -272,4 +272,51 @@ describe("setStreamStateFromMetaApiResponse", () => {
     expect(setCommentCount).toHaveBeenCalledWith(4321);
     expect(setPreviousStreamCommentCount).toHaveBeenCalledWith(89);
   });
+
+  it("updates recent support announcements from the payload", () => {
+    const setStreamState = mock((_: AgentState | undefined) => {});
+    const setCommentCount = mock((_: number | undefined) => {});
+    const setPreviousStreamCommentCount = mock((_: number | undefined) => {});
+    const setSupportAnnouncements = mock((_: unknown[]) => {});
+    const supportAnnouncements = [
+      {
+        id: "support-1",
+        kind: "gift" as const,
+        kindLabel: "ギフト",
+        supporterLabel: "匿名",
+        anonymous: true,
+        speech: "ギフトありがとうございます！",
+        at: 1,
+      },
+    ];
+
+    setStreamStateFromMetaApiResponse(
+      { supportAnnouncements },
+      setStreamState,
+      setCommentCount,
+      setPreviousStreamCommentCount,
+      undefined,
+      setSupportAnnouncements,
+    );
+
+    expect(setSupportAnnouncements).toHaveBeenCalledWith(supportAnnouncements);
+  });
+
+  it("clears support announcements when the payload omits them", () => {
+    const setStreamState = mock((_: AgentState | undefined) => {});
+    const setCommentCount = mock((_: number | undefined) => {});
+    const setPreviousStreamCommentCount = mock((_: number | undefined) => {});
+    const setSupportAnnouncements = mock((_: unknown[]) => {});
+
+    setStreamStateFromMetaApiResponse(
+      {},
+      setStreamState,
+      setCommentCount,
+      setPreviousStreamCommentCount,
+      undefined,
+      setSupportAnnouncements,
+    );
+
+    expect(setSupportAnnouncements).toHaveBeenCalledWith([]);
+  });
 });

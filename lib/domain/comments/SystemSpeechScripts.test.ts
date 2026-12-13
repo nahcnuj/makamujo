@@ -48,6 +48,8 @@ describe("SystemSpeechScripts", () => {
     ).toBe(true);
     expect(extractAdName("【広告】太郎さんが広告しました")).toBe("太郎");
     expect(formatAdThanks("太郎")).toBe("太郎さん、広告ありがとうございます！");
+    expect(formatAdThanks("太郎", true)).toBe("広告ありがとうございます！");
+    expect(formatAdThanks("   ")).toBe("広告ありがとうございます！");
   });
 
   it("does not misclassify normal comments as ad completed", () => {

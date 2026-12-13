@@ -61,8 +61,12 @@ export const extractAdName = (rawComment: string): string => {
   );
 };
 
-export const formatAdThanks = (name: string): string =>
-  `${name}さん、広告ありがとうございます！`;
+export const formatAdThanks = (name: string, anonymity = false): string => {
+  if (anonymity || name.trim().length === 0) {
+    return "広告ありがとうございます！";
+  }
+  return `${name}さん、広告ありがとうございます！`;
+};
 
 export const formatGiftThanks = (
   name: string | undefined,

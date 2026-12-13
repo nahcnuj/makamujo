@@ -228,6 +228,46 @@ describe("CommentApplicationService system speech paths", () => {
     expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
   });
 
+  test("records recent ad and gift support for the screen without anonymous names", async () => {
+    const { session, speech, service } = createService();
+
+    service.listen([
+      comment({
+        comment: "【広告】スポンサーAさんが広告しました",
+        userId: "onecomme.system",
+        anonymity: false,
+        hasGift: false,
+      }),
+      comment({
+        comment: "anon gift",
+        no: 12,
+        anonymity: true,
+        hasGift: true,
+        origin: {
+          message: { gift: { advertiserName: "保存しない名前" } },
+        },
+      }),
+    ]);
+    await flushRecord();
+
+    expect(session.supportAnnouncements.map((item) => item.kind)).toEqual([
+      "gift",
+      "ad",
+    ]);
+    const [giftAnnouncement, adAnnouncement] = session.supportAnnouncements;
+    expect(adAnnouncement?.supporterLabel).toBe("スポンサーAさん");
+    expect(giftAnnouncement?.anonymous).toBe(true);
+    expect(giftAnnouncement?.supporterLabel).toBe("匿名");
+    expect("name" in (giftAnnouncement ?? {})).toBe(false);
+    expect(JSON.stringify(session.supportAnnouncements)).not.toContain(
+      "保存しない名前",
+    );
+    expect(speech.speech).toHaveBeenCalledWith(
+      "スポンサーAさん、広告ありがとうございます！",
+    );
+    expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
+  });
+
   test("does not treat a normal viewer comment mentioning system text as system", async () => {
     const { speech, service } = createService();
 
