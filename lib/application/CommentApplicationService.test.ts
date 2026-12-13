@@ -268,6 +268,55 @@ describe("CommentApplicationService system speech paths", () => {
     expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
   });
 
+  test("records a named gift parsed from the comment text", async () => {
+    const { session, speech, service } = createService();
+
+    service.listen([
+      comment({
+        comment:
+          "【ギフト貢献1位】RUGGERさんがギフト『お祭り提灯ガチャ子（10pt）』を贈りました",
+        no: 13,
+        anonymity: false,
+        hasGift: true,
+      }),
+    ]);
+    await flushRecord();
+
+    const [giftAnnouncement] = session.supportAnnouncements;
+    expect(giftAnnouncement?.kind).toBe("gift");
+    expect(giftAnnouncement?.anonymous).toBe(false);
+    expect(giftAnnouncement?.supporterLabel).toBe("RUGGERさん");
+    expect(giftAnnouncement?.giftName).toBe("お祭り提灯ガチャ子（10pt）");
+    expect(giftAnnouncement?.speech).toBe(
+      "RUGGERさん、ギフトありがとうございます！",
+    );
+    expect(speech.speech).toHaveBeenCalledWith(
+      "RUGGERさん、ギフトありがとうございます！",
+    );
+  });
+
+  test("keeps a gift anonymous even when the comment text shows a name", async () => {
+    const { session, service } = createService();
+
+    service.listen([
+      comment({
+        comment:
+          "【ギフト貢献1位】花子さんがギフト「ハート（100pt）」を贈りました",
+        no: 14,
+        anonymity: true,
+        hasGift: true,
+      }),
+    ]);
+    await flushRecord();
+
+    const [giftAnnouncement] = session.supportAnnouncements;
+    expect(giftAnnouncement?.anonymous).toBe(true);
+    expect(giftAnnouncement?.supporterLabel).toBe("匿名");
+    expect("name" in (giftAnnouncement ?? {})).toBe(false);
+    expect("giftName" in (giftAnnouncement ?? {})).toBe(false);
+    expect(JSON.stringify(session.supportAnnouncements)).not.toContain("花子");
+  });
+
   test("does not treat a normal viewer comment mentioning system text as system", async () => {
     const { speech, service } = createService();
 

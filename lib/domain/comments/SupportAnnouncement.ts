@@ -18,6 +18,8 @@ export type SupportAnnouncement = {
   anonymous: boolean;
   /** 表示してよい名前だけを持つ。匿名ではキー自体を作らない。 */
   name?: string;
+  /** ギフトのお礼の場合のギフト名（例: `ハート（100pt)`）。匿名・広告では持たない。 */
+  giftName?: string;
   /** 字幕と音声に共通で使うお礼の文。 */
   speech: string;
   /** 観測時刻（epoch ms）。 */
@@ -28,12 +30,26 @@ export type SupportAnnouncementInput = {
   id: string;
   kind: SupportKind;
   name?: string;
+  /** ギフトのお礼の場合のギフト名。匿名・広告では渡さない。 */
+  giftName?: string;
   anonymous: boolean;
   at: number;
 };
 
 /** 公開ペイロードと画面に残す直近のお礼の件数。 */
 export const SUPPORT_ANNOUNCEMENT_LIMIT = 8;
+
+/**
+ * お礼表示に残す時間。観測からこの経過後は表示から外す
+ * （「連続しても消えない」表示ではなく、一定時間で消える見せ場にする）。
+ */
+export const SUPPORT_ANNOUNCEMENT_TTL_MS = 60_000;
+
+/** お礼が表示中か（観測から TTL 未満なら true）。 */
+export const isSupportAnnouncementVisible = (
+  announcement: SupportAnnouncement,
+  now: number,
+): boolean => now - announcement.at < SUPPORT_ANNOUNCEMENT_TTL_MS;
 
 export const supportKindLabel = (kind: SupportKind): string =>
   kind === "ad" ? "広告" : "ギフト";
@@ -53,10 +69,19 @@ export const formatSupportSupporterLabel = (
   return `${trimmed}さん`;
 };
 
-/** 画面の見出し（例: 太郎さんから広告）。 */
+/**
+ * 画面の見出し（例: 太郎さんから広告）。
+ * ギフトで名前が分かる場合は、右下のお礼表示にギフト名も含める。
+ */
 export const formatSupportHeadline = (
   announcement: SupportAnnouncement,
-): string => `${announcement.supporterLabel}から${announcement.kindLabel}`;
+): string => {
+  const base = `${announcement.supporterLabel}から${announcement.kindLabel}`;
+  if (announcement.giftName !== undefined) {
+    return `${base}「${announcement.giftName}」`;
+  }
+  return base;
+};
 
 export const createSupportAnnouncement = (
   input: SupportAnnouncementInput,
@@ -67,6 +92,12 @@ export const createSupportAnnouncement = (
   const anonymous =
     input.anonymous || trimmedName === undefined || trimmedName.length === 0;
   const name = anonymous ? undefined : trimmedName;
+  // ギフト名も、名前（贈り主）が分かる場合だけ保持する。
+  // 匿名のお礼では個人識別情報（贈り主名）を出さない方針を同じく適用する。
+  const giftName =
+    anonymous || input.giftName === undefined
+      ? undefined
+      : input.giftName.trim();
   const speech =
     input.kind === "ad"
       ? formatAdThanks(name ?? "", anonymous)
@@ -83,6 +114,9 @@ export const createSupportAnnouncement = (
   };
   if (name !== undefined) {
     announcement.name = name;
+  }
+  if (giftName !== undefined && giftName.length > 0) {
+    announcement.giftName = giftName;
   }
   return announcement;
 };
