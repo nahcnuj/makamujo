@@ -59,6 +59,62 @@ describe("SupportPanel", () => {
     expect(html).not.toContain("表示しない名前");
   });
 
+  it("merges the same supporter and kind into one row with its count", () => {
+    const olderAd = createSupportAnnouncement({
+      id: "support-ad-old",
+      kind: "ad",
+      name: "スポンサーA",
+      anonymous: false,
+      at: 0,
+    });
+
+    const html = renderToString(
+      <SupportPanel announcements={[namedAd, olderAd]} now={NOW} />,
+    );
+
+    expect(html.split("スポンサーAさんから広告")).toHaveLength(2);
+    expect(html).toContain("2回");
+  });
+
+  it("keeps anonymous support as separate rows", () => {
+    const anotherAnonymousGift = createSupportAnnouncement({
+      id: "support-gift-2",
+      kind: "gift",
+      name: "別の表示しない名前",
+      anonymous: true,
+      at: 3,
+    });
+
+    const html = renderToString(
+      <SupportPanel
+        announcements={[anotherAnonymousGift, anonymousGift]}
+        now={NOW}
+      />,
+    );
+
+    expect(html.split("匿名からギフト")).toHaveLength(3);
+    expect(html).not.toContain("2回");
+    expect(html).not.toContain("表示しない名前");
+  });
+
+  it("keeps different kinds from the same supporter as separate rows", () => {
+    const gift = createSupportAnnouncement({
+      id: "support-gift",
+      kind: "gift",
+      name: "スポンサーA",
+      anonymous: false,
+      at: 2,
+    });
+
+    const html = renderToString(
+      <SupportPanel announcements={[gift, namedAd]} now={NOW} />,
+    );
+
+    expect(html).toContain("スポンサーAさんからギフト");
+    expect(html).toContain("スポンサーAさんから広告");
+    expect(html).not.toContain("2回");
+  });
+
   it("shows the giver name and the gift name for a named gift", () => {
     const html = renderToString(
       <SupportPanel announcements={[namedGift]} now={NOW} />,
