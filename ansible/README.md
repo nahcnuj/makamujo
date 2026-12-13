@@ -93,8 +93,17 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 | 0   | `0_desktop.yml`      | 配信用 Xvfb `:10` / ログイン用 `:11` / VNC / noVNC |
 | 0   | `0_obs.yml`          | OBS Flatpak                                        |
 | 0   | `0_secrets.yml`      | stream key → service.json                          |
-| 1   | `1_bun.yml`          | Bun                                                |
+| 1   | `1_bun.yml`          | Bun（`tasks/ensure_bun.yml` で 1.4.5 以上を保証）  |
 | 2   | `2_makamujo.yml`     | アプリ clone / 依存 / TLS / key 再適用             |
+
+## Bun
+
+`playbooks/tasks/ensure_bun.yml` は Bun 1.4.5 以上を要求し、初期構築
+（`1_bun.yml`）と CD（`2_makamujo.yml`）の両方で古いランタイムを公式
+インストーラで更新します。1.4.5 未満の Bun は Playwright が同梱する
+`ws` の `node:http` upgrade を処理できず、`bin/x/reserve.ts` の
+`connectOverCDP` が 101 の直後に切断されます
+（[oven-sh/bun#32526](https://github.com/oven-sh/bun/issues/32526)）。
 
 ## デプロイ後の再起動（ad-hoc）
 

@@ -5,6 +5,7 @@
 ## 実行環境
 
 - Bun プロジェクト。作業開始時に `bun --version` で利用可否を確認する。使えない場合は実行を繰り返さず、原因（環境初期化不足）を解消してから進める。
+- **Bun は 1.4.5 以上を使う。** それ未満は Playwright 同梱 `ws` の `node:http` upgrade を処理できず、`bin/x/reserve.ts` の `connectOverCDP` が 101 の直後に切れる（`ansible/playbooks/tasks/ensure_bun.yml` がデプロイで保証する）。
 - 依存関係は lockfile 準拠の `bun ci` で導入する（`bun install` は lockfile を更新しうるため基本使わない）。
 - 環境初期化は `bun run setup`（`bun --version && bun ci && bun run typecheck`）でも可。
 

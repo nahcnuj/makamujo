@@ -12,6 +12,48 @@
 
 import type { CommentBrowserCdpEndpoint } from "./commentBrowserEndpoint";
 
+/**
+ * The first Bun release whose `node:http` client emits `upgrade` for a 101
+ * response. Playwright bundles `ws`, which waits for that event when
+ * `connectOverCDP` attaches; older Bun releases close the socket right after
+ * the handshake (https://github.com/oven-sh/bun/issues/32526). This matches the
+ * runtime pinned by `package.json` and enforced by
+ * `ansible/playbooks/tasks/ensure_bun.yml`.
+ */
+export const MINIMUM_CDP_ATTACH_BUN_VERSION = "1.4.5" as const;
+
+const parseVersion = (version: string): number[] | undefined => {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (match === null) {
+    return undefined;
+  }
+  return match.slice(1, 4).map((part) => Number.parseInt(part, 10));
+};
+
+/**
+ * Whether `version` is at least `minimum`. Versions are compared numerically
+ * (so `1.10.0` is newer than `1.4.5`), not lexicographically. Invalid input
+ * returns false so an unknown runtime is treated as unsupported.
+ */
+export const isBunVersionAtLeast = (
+  version: string,
+  minimum: string = MINIMUM_CDP_ATTACH_BUN_VERSION,
+): boolean => {
+  const actual = parseVersion(version);
+  const required = parseVersion(minimum);
+  if (actual === undefined || required === undefined) {
+    return false;
+  }
+  for (let index = 0; index < 3; index += 1) {
+    const value = actual[index] ?? 0;
+    const target = required[index] ?? 0;
+    if (value !== target) {
+      return value > target;
+    }
+  }
+  return true;
+};
+
 export type ReservationPageLike = {
   close(): Promise<void>;
 };
@@ -51,6 +93,11 @@ export type OpenReservationSessionOptions<
   endpoint: CommentBrowserCdpEndpoint | undefined;
   connectOverCDP: (url: string) => Promise<ReservationBrowserLike<TContext>>;
   launchStandalone: () => Promise<{ context: TContext; page: TPage }>;
+  /**
+   * The Bun runtime executing this process. Omit to read the running Bun
+   * version; tests may pass it explicitly.
+   */
+  runtimeVersion?: string;
   log?: Pick<Console, "debug">;
 };
 
@@ -64,6 +111,14 @@ export const openReservationSession = async <
   const { endpoint } = options;
 
   if (endpoint !== undefined) {
+    const runtimeVersion =
+      options.runtimeVersion ??
+      (typeof Bun === "undefined" ? undefined : Bun.version);
+    if (runtimeVersion !== undefined && !isBunVersionAtLeast(runtimeVersion)) {
+      throw new Error(
+        `Bun ${runtimeVersion} cannot attach to the resident comment browser over CDP; upgrade to Bun ${MINIMUM_CDP_ATTACH_BUN_VERSION} or newer. Not launching a standalone browser because the resident browser owns the profile.`,
+      );
+    }
     const url = `http://${endpoint.host}:${endpoint.port}`;
     let browser: ReservationBrowserLike<TContext>;
     try {
