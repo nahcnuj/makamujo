@@ -65,6 +65,26 @@ if [ -n "${DISPLAY:-}" ] && [ -z "$_XAUTHORITY_EXPLICIT" ]; then
 fi
 
 
+# Refuse to start a second OBS while one still holds the single-instance
+# socket. OBS would otherwise show the "OBS is already running" dialog
+# (Launch Anyway / Cancel), which opens at the centre of :10 and overlaps the
+# XSHM capture region, leaking into the broadcast. The guard waits for a
+# lingering instance and (when the systemd unit asks) reclaims a stale one.
+if command -v bun >/dev/null 2>&1; then
+  _guard_status=0
+  bun "${SCRIPT_PATH}/obs-single-instance.ts" || _guard_status=$?
+  if [ "$_guard_status" -eq 2 ]; then
+    # Another instance owns OBS; let systemd's Restart= retry later instead of
+    # starting a second one and blocking on the dialog.
+    exit 0
+  fi
+  if [ "$_guard_status" -ne 0 ]; then
+    echo "WARNING: OBS single-instance guard failed (status ${_guard_status}); launching anyway" >&2
+  fi
+else
+  echo "WARNING: bun not found; skipping the OBS single-instance guard" >&2
+fi
+
 # OBS 32+: --disable-shutdown-check was removed; clear sentinel to skip Safe Mode dialog
 rm -rf \
   "${HOME}/.var/app/com.obsproject.Studio/config/obs-studio/.sentinel" \

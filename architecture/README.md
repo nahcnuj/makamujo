@@ -531,6 +531,39 @@ Chromium 内しか見えない）の管轄外にあたる。
   （issue #993）。**回復ラングのブラウザ再起動は、この開き直しが動いて初めて
   効く**。
 
+### OBS の二重起動とダイアログ映り込み
+
+`makamujo-obs.service` の `Restart=always` や回復ラングの `systemctl restart`
+で OBS を作り直すとき、Flatpak の OBS が unit の control group を抜けて生き
+残り、`@/com/obsproject <pid> <version>` の abstract unix socket を握ったまま
+になることがある。OBS はこれを起動時の単一インスタンス判定で見つけると
+"OBS is already running" ダイアログ（Launch Anyway / Cancel）を出す
+（`frontend/utility/platform-x11.cpp` の `CheckIfAlreadyRunning`）。ダイアログ
+は :10 の中央に開くため、XSHM Display Capture が切り出している右上領域
+（`cut_left=1280`, `cut_top=40`, y 40–760）に重なり、配信映像へ映り込む。
+`bin/start` は OBS 本体のウィンドウだけ左下へ逃がすが、起動前のダイアログには
+効かない。ダイアログが開いている間は新しい OBS が初期化されないので、配信は
+止まったまま（黒）になる。
+
+`bin/x/obs` は OBS を起動する前に `composition/obsSingleInstanceGuard.ts`
+（CLI: `bin/x/obs-single-instance.ts`）で socket を握っている生きた
+インスタンスを確認する。無ければそのまま起動し、あれば消えるまで待ってから
+起動する（待つ間に起動しなければ OBS 自身の判定は走らず、ダイアログも出ない）。
+待ちきれない場合、systemd から起動されたとき（unit の
+`OBS_RECLAIM_STALE_INSTANCE=1`）だけ TERM → KILL で残骸を排除して起動を
+奪う。手動起動では既存の配信を勝手に落とさず `deferred`（起動見送り）にし、
+`Restart=` の再試行へ返す。判定不能（`/proc` が読めない等）は従来どおり
+起動する: 門番の故障で配信が永久に始まらない方が被害が大きい。
+
+- 待機上限 `OBS_SINGLE_INSTANCE_WAIT_MS`（既定 10000）と reclaim の猶予
+  `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`（既定 5000）は環境変数で調整する。
+- `/proc/net/unix`・PID の生死・シグナル・時間は
+  `ObsSingleInstanceGuardPorts` の差し替え口に閉じ、ユニットテストは
+  実プロセスを触らずに待機・見送り・TERM/KILL の分岐を固定する
+  （`composition/obsSingleInstanceGuard.test.ts`）。
+- unit が `OBS_RECLAIM_STALE_INSTANCE=1` を持つことと、wrapper が guard を
+  OBS 起動より前に呼ぶことは `tests/systemd-obs-xvfb.test.ts` で固定する。
+
 ### モジュールと配線
 
 | モジュール                                         | 層               | 役割                                                                  |
@@ -540,6 +573,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `composition/chromiumWatchPageBrowser.ts`          | composition      | 1 窓の映像の動きを測る実装。rAF が来ない環境でも上限で帰る            |
 | `composition/watchPageStatisticsSource.ts`         | composition      | 開いたままのページでの測定の代理。無効時 / 未オープン時は `undefined` |
 | `composition/broadcastFreezeWatchdog.ts`           | composition      | 採取の周期、ポリシーへの投入、systemd 回復の実行口                    |
+| `composition/obsSingleInstanceGuard.ts`            | composition      | OBS 起動前の単一インスタンス判定と残骸の reclaim                      |
 | `lib/application/compositeFreezeStateStore.ts`     | application      | ポリシー状態の `var/` への永続化（壊れたファイルは新規扱い）          |
 
 `index.ts` が統計の採取と同じ場所で 1 回だけ配線する。回復口は
@@ -557,6 +591,9 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS` | `180000` | 1 周期の測定の上限。超えたら測定不能として次へ進む |
 | `BROADCAST_FREEZE_CYCLES`                 | `1`      | 回復を打つまでに必要な `still` の連続周期          |
 | `BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS`   | `60000`  | 二つの回復の最短間隔                               |
+| `OBS_SINGLE_INSTANCE_WAIT_MS`             | `10000`  | 既存 OBS の終了を待つ上限                          |
+| `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`    | `5000`   | reclaim で TERM から KILL へ進む猶予               |
+| `OBS_RECLAIM_STALE_INSTANCE`              | （unit） | `1` のとき残骸を終了させて起動を奪う               |
 
 ## 実装マップ
 
@@ -568,6 +605,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | AgentSession + services                   | `lib/application/`                                                                                                                                                                                                                                           | 済                          |
 | 統計のブラウザ読み取り                    | `composition/watchPageBrowser.ts`, `composition/chromiumWatchPageBrowser.ts`, `composition/watchPageStatisticsSource.ts`                                                                                                                                     | 済                          |
 | 配信画面の停止回復                        | `lib/domain/broadcasting/CompositeFreezePolicy.ts`, `composition/broadcastFreezeWatchdog.ts`                                                                                                                                                                 | 済                          |
+| OBS の二重起動防止                        | `composition/obsSingleInstanceGuard.ts`, `bin/x/obs`, `bin/x/obs-single-instance.ts`                                                                                                                                                                         | 済                          |
 | コメント・番組情報のVPS単体での取得       | `lib/domain/broadcasting/watchPageProgram.ts`, `lib/domain/comments/watchPageComments.ts`, `lib/application/commentCursorStore.ts`, `composition/commentPageBrowser.ts`, `composition/chromiumCommentPageBrowser.ts`, `composition/niconamaCommentSource.ts` | 済                          |
 | Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                                                                                                                                                        | 済（Basic auth 純関数含む） |
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |

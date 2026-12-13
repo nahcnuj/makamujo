@@ -26,6 +26,12 @@
   コメントブラウザが headed で動く表示を所有する。noVNC の停止に巻き込まれ
   ないよう `PartOf=makamujo-novnc.service` を付けない。CD デプロイ
   （`ansible/playbooks/2_makamujo.yml`）でも配備される。
+- `makamujo-obs.service` は `OBS_RECLAIM_STALE_INSTANCE=1` を持つ。Flatpak の
+  OBS が control group を抜けて単一インスタンス socket を握ったまま残っても、
+  `bin/x/obs` の門番（`composition/obsSingleInstanceGuard.ts`）が TERM/KILL で
+  排除して起動を奪う。これが無いと再起動のたびに "OBS is already running"
+  ダイアログが出て、配信に映り込んだまま回復しない
+  （`architecture/README.md` の「OBS の二重起動とダイアログ映り込み」参照）。
 
 ローカル開発では従来どおり `bin/start` / `bin/stop` も利用できます。
 

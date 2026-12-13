@@ -39,3 +39,24 @@ describe("makamujo-obs.service", () => {
     ).toBe(true);
   });
 });
+
+describe("OBS single-instance guard", () => {
+  it("asks the systemd-launched OBS to reclaim a stale instance", () => {
+    // Flatpak OBS can outlive the unit's control group and keep the abstract
+    // single-instance socket. Without reclaim, every restart lands on the
+    // "already running" dialog and the broadcast never recovers.
+    const unit = readFileSync(OBS_UNIT, "utf-8");
+    expect(unitDirectives(unit, "Environment")).toContain(
+      "OBS_RECLAIM_STALE_INSTANCE=1",
+    );
+  });
+
+  it("runs the single-instance guard before launching OBS", () => {
+    const wrapper = readFileSync("bin/x/obs", "utf-8");
+    const guardIndex = wrapper.indexOf("obs-single-instance.ts");
+    const launchIndex = wrapper.indexOf("--geometry");
+
+    expect(guardIndex).toBeGreaterThanOrEqual(0);
+    expect(launchIndex).toBeGreaterThan(guardIndex);
+  });
+});
