@@ -1,5 +1,6 @@
 import {
   formatSupportHeadline,
+  isSupportAnnouncementVisible,
   SUPPORT_ANNOUNCEMENT_LIMIT,
   type SupportAnnouncement,
   supportIcon,
@@ -10,15 +11,22 @@ export const SUPPORT_PANEL_VISIBLE_LIMIT = 3;
 
 type SupportPanelProps = {
   announcements?: readonly SupportAnnouncement[];
+  /** 表示判定に使う現在時刻（省略時は実時刻）。テストで差し込む。 */
+  now?: number;
 };
 
 /**
  * 広告 / ギフトのお礼を「見せ場」にするための小さな履歴。
- * 連続しても消えないよう直近数件を新しい順に並べ、最新だけ強調する。
+ * 直近数件を新しい順に並べ、最新だけ強調する。また、お礼は一定時間
+ * （`SUPPORT_ANNOUNCEMENT_TTL_MS`）だけ表示し、経過したら消す。
  * 匿名の応援は `supporterLabel` が「匿名」になり、名前は描画しない。
  */
-export function SupportPanel({ announcements }: SupportPanelProps) {
-  const recent = (announcements ?? []).slice(
+export function SupportPanel({ announcements, now }: SupportPanelProps) {
+  const currentTime = now ?? Date.now();
+  const visible = (announcements ?? []).filter((announcement) =>
+    isSupportAnnouncementVisible(announcement, currentTime),
+  );
+  const recent = visible.slice(
     0,
     Math.min(SUPPORT_PANEL_VISIBLE_LIMIT, SUPPORT_ANNOUNCEMENT_LIMIT),
   );

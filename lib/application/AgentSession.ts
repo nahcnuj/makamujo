@@ -8,6 +8,7 @@ import {
 import {
   appendSupportAnnouncement,
   createSupportAnnouncement,
+  isSupportAnnouncementVisible,
   type SupportAnnouncement,
   type SupportKind,
 } from "../domain/comments/SupportAnnouncement";
@@ -92,6 +93,8 @@ export class AgentSession {
   recordSupportAnnouncement(input: {
     kind: SupportKind;
     name?: string;
+    /** ギフトのお礼の場合のギフト名。匿名・広告では渡さない。 */
+    giftName?: string;
     anonymous: boolean;
     at?: number;
   }): SupportAnnouncement {
@@ -100,12 +103,18 @@ export class AgentSession {
       id: `support-${this.#supportAnnouncementSequence}`,
       kind: input.kind,
       name: input.name,
+      giftName: input.giftName,
       anonymous: input.anonymous,
       at: input.at ?? Date.now(),
     });
     this.supportAnnouncements = appendSupportAnnouncement(
       this.supportAnnouncements,
       announcement,
+    );
+    // お礼は一定時間だけ履歴に残す（表示も同じ TTL で消える）。
+    const now = announcement.at;
+    this.supportAnnouncements = this.supportAnnouncements.filter((item) =>
+      isSupportAnnouncementVisible(item, now),
     );
     return announcement;
   }

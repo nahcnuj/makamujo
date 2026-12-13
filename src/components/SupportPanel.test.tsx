@@ -2,9 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { renderToString } from "hono/jsx/dom/server";
 import {
   createSupportAnnouncement,
+  SUPPORT_ANNOUNCEMENT_TTL_MS,
   type SupportAnnouncement,
 } from "../../lib/domain/comments/SupportAnnouncement";
 import { SUPPORT_PANEL_VISIBLE_LIMIT, SupportPanel } from "./SupportPanel";
+
+const NOW = 10_000;
 
 const namedAd = createSupportAnnouncement({
   id: "support-ad",
@@ -22,10 +25,19 @@ const anonymousGift = createSupportAnnouncement({
   at: 2,
 });
 
+const namedGift = createSupportAnnouncement({
+  id: "support-gift-named",
+  kind: "gift",
+  name: "RUGGER",
+  giftName: "お祭り提灯ガチャ子（10pt）",
+  anonymous: false,
+  at: 3,
+});
+
 describe("SupportPanel", () => {
   it("renders who supported with which kind, newest first", () => {
     const html = renderToString(
-      <SupportPanel announcements={[anonymousGift, namedAd]} />,
+      <SupportPanel announcements={[anonymousGift, namedAd]} now={NOW} />,
     );
 
     expect(html).toContain("匿名からギフト");
@@ -40,11 +52,20 @@ describe("SupportPanel", () => {
 
   it("never renders an anonymous supporter's name", () => {
     const html = renderToString(
-      <SupportPanel announcements={[anonymousGift]} />,
+      <SupportPanel announcements={[anonymousGift]} now={NOW} />,
     );
 
     expect(html).toContain("匿名からギフト");
     expect(html).not.toContain("表示しない名前");
+  });
+
+  it("shows the giver name and the gift name for a named gift", () => {
+    const html = renderToString(
+      <SupportPanel announcements={[namedGift]} now={NOW} />,
+    );
+
+    expect(html).toContain("RUGGERさんからギフト");
+    expect(html).toContain("お祭り提灯ガチャ子（10pt）");
   });
 
   it("keeps only the visible recent announcements", () => {
@@ -58,11 +79,37 @@ describe("SupportPanel", () => {
       }),
     );
 
-    const html = renderToString(<SupportPanel announcements={many} />);
+    const html = renderToString(
+      <SupportPanel announcements={many} now={NOW} />,
+    );
 
     expect(html).toContain("支援者0さん");
     expect(html).toContain(`支援者${SUPPORT_PANEL_VISIBLE_LIMIT - 1}さん`);
     expect(html).not.toContain(`支援者${SUPPORT_PANEL_VISIBLE_LIMIT}さん`);
+  });
+
+  it("drops announcements that are older than the display TTL", () => {
+    const expired = createSupportAnnouncement({
+      id: "support-expired",
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+      at: NOW - SUPPORT_ANNOUNCEMENT_TTL_MS - 1,
+    });
+    const fresh = createSupportAnnouncement({
+      id: "support-fresh",
+      kind: "gift",
+      name: "太郎",
+      anonymous: false,
+      at: NOW - 1_000,
+    });
+
+    const html = renderToString(
+      <SupportPanel announcements={[expired, fresh]} now={NOW} />,
+    );
+
+    expect(html).toContain("太郎さんからギフト");
+    expect(html).not.toContain("花子さん");
   });
 
   it("renders nothing when no support has arrived", () => {

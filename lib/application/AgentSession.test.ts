@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SUPPORT_ANNOUNCEMENT_TTL_MS } from "../domain/comments/SupportAnnouncement";
 import { AgentSession } from "./AgentSession";
 
 describe("AgentSession stream baseline", () => {
@@ -97,5 +98,25 @@ describe("AgentSession support announcements", () => {
         anonymous: false,
       }).id,
     ).toBe("support-2");
+  });
+
+  test("drops announcements that are older than the display TTL", () => {
+    const session = new AgentSession();
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "花子",
+      anonymous: false,
+      at: 1_000,
+    });
+    session.recordSupportAnnouncement({
+      kind: "gift",
+      name: "太郎",
+      anonymous: false,
+      at: 1_000 + SUPPORT_ANNOUNCEMENT_TTL_MS + 1,
+    });
+
+    expect(session.supportAnnouncements.map((item) => item.name)).toEqual([
+      "太郎",
+    ]);
   });
 });

@@ -14,6 +14,10 @@ import {
   STREAM_END_SPEECHES,
 } from "../domain/comments/SystemSpeechScripts";
 import { pickTopic } from "../domain/comments/TopicPicker";
+import {
+  extractGiftAdvertiserName,
+  extractGiftItemName,
+} from "../domain/comments/watchPageComments";
 import type { AgentSession } from "./AgentSession";
 import type { StreamBaseline } from "./streamBaselineStore";
 import type { CommentData, SpeechPort, TalkModelPort } from "./types";
@@ -168,16 +172,34 @@ export class CommentApplicationService {
 
       // Step 9 — gift
       if (data.hasGift && !isAd) {
-        const name = (
-          data as {
-            origin?: { message?: { gift?: { advertiserName?: string } } };
-          }
-        ).origin?.message?.gift?.advertiserName;
         const anonymous = Boolean(data.anonymity);
+        let name: string | undefined;
+        let giftName: string | undefined;
+        if (!anonymous) {
+          // 広告と同様に、origin で取れない場合はコメント本文から取り出す。
+          const origin = (
+            data as {
+              origin?: {
+                message?: {
+                  gift?: { advertiserName?: string; giftName?: string };
+                };
+              };
+            }
+          ).origin;
+          name = origin?.message?.gift?.advertiserName;
+          giftName = origin?.message?.gift?.giftName;
+          if (name === undefined) {
+            name = extractGiftAdvertiserName(comment);
+          }
+          if (giftName === undefined) {
+            giftName = extractGiftItemName(comment);
+          }
+        }
         const announcement = this.#session.recordSupportAnnouncement({
           kind: "gift",
           name,
           anonymous,
+          giftName,
         });
         console.log("[GIFT]", anonymous ? "(anonymous)" : name);
         void this.#speech.speech(announcement.speech);

@@ -4,7 +4,9 @@ import {
   createSupportAnnouncement,
   formatSupportHeadline,
   formatSupportSupporterLabel,
+  isSupportAnnouncementVisible,
   SUPPORT_ANNOUNCEMENT_LIMIT,
+  SUPPORT_ANNOUNCEMENT_TTL_MS,
   supportIcon,
   supportKindLabel,
 } from "./SupportAnnouncement";
@@ -44,6 +46,38 @@ describe("createSupportAnnouncement", () => {
     expect(announcement.kindLabel).toBe("ギフト");
     expect(announcement.supporterLabel).toBe("花子さん");
     expect(announcement.speech).toBe("花子さん、ギフトありがとうございます！");
+  });
+
+  it("keeps the gift name for a named gift and shows it in the headline", () => {
+    const announcement = createSupportAnnouncement({
+      id: "support-gift-named",
+      kind: "gift",
+      name: "RUGGER",
+      giftName: "お祭り提灯ガチャ子（10pt）",
+      anonymous: false,
+      at: 250,
+    });
+
+    expect(announcement.giftName).toBe("お祭り提灯ガチャ子（10pt）");
+    expect(announcement.name).toBe("RUGGER");
+    expect(formatSupportHeadline(announcement)).toBe(
+      "RUGGERさんからギフト「お祭り提灯ガチャ子（10pt）」",
+    );
+  });
+
+  it("drops the gift name when the gift is anonymous", () => {
+    const announcement = createSupportAnnouncement({
+      id: "support-gift-anon",
+      kind: "gift",
+      name: "秘密のギフト",
+      giftName: "秘密のギフト名",
+      anonymous: true,
+      at: 260,
+    });
+
+    expect(announcement.anonymous).toBe(true);
+    expect(announcement.giftName).toBeUndefined();
+    expect(JSON.stringify(announcement)).not.toContain("秘密のギフト名");
   });
 
   it("never keeps an anonymous supporter's name", () => {
@@ -105,6 +139,39 @@ describe("support presentation helpers", () => {
     expect(formatSupportSupporterLabel("花子", false)).toBe("花子さん");
     expect(formatSupportSupporterLabel("花子", true)).toBe("匿名");
     expect(formatSupportSupporterLabel(undefined, false)).toBe("匿名");
+  });
+});
+
+describe("support announcement visibility", () => {
+  const announcement = createSupportAnnouncement({
+    id: "support-visibility",
+    kind: "gift",
+    name: "花子",
+    anonymous: false,
+    at: 1_000,
+  });
+
+  it("exposes the display TTL", () => {
+    expect(SUPPORT_ANNOUNCEMENT_TTL_MS).toBe(60_000);
+  });
+
+  it("keeps an announcement visible before the TTL elapses", () => {
+    expect(isSupportAnnouncementVisible(announcement, 1_000)).toBe(true);
+    expect(
+      isSupportAnnouncementVisible(
+        announcement,
+        1_000 + SUPPORT_ANNOUNCEMENT_TTL_MS - 1,
+      ),
+    ).toBe(true);
+  });
+
+  it("drops an announcement once the TTL has elapsed", () => {
+    expect(
+      isSupportAnnouncementVisible(
+        announcement,
+        1_000 + SUPPORT_ANNOUNCEMENT_TTL_MS,
+      ),
+    ).toBe(false);
   });
 });
 

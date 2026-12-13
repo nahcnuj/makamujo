@@ -120,12 +120,24 @@ export const classifyWatchPageComment = (
 /**
  * ギフトの本文から贈り主名を取り出す。
  * 例: `【ギフト貢献1位】花子さんがギフト「ハート（100pt）」を贈りました`
+ *
+ * ギフト名の引用は「」と『』のどちらでもよいため、両方に耐える。
  */
 export const extractGiftAdvertiserName = (
   rawComment: string,
 ): string | undefined => {
   const text = rawComment.replace(/^【ギフト貢献\d+位】/, "");
-  const match = /^(.+?)さんがギフト「/.exec(text);
+  const match = /^(.+?)さんがギフト[「『]/.exec(text);
+  return match?.[1];
+};
+
+/**
+ * ギフトの本文からギフト名（引用内の内容）を取り出す。
+ * 例: `【ギフト貢献1位】花子さんがギフト「ハート（100pt）」を贈りました` → `ハート（100pt）`
+ */
+export const extractGiftItemName = (rawComment: string): string | undefined => {
+  const text = rawComment.replace(/^【ギフト貢献\d+位】/, "");
+  const match = /ギフト[「『]([^」』]+)[」』]/.exec(text);
   return match?.[1];
 };
 
@@ -143,7 +155,9 @@ const toPositiveCommentNo = (value: unknown): number | undefined => {
 
 export type WatchPageAgentComment = {
   data: CommentData & {
-    origin?: { message?: { gift?: { advertiserName?: string } } };
+    origin?: {
+      message?: { gift?: { advertiserName?: string; giftName?: string } };
+    };
   };
 };
 
@@ -188,7 +202,14 @@ export const toWatchPageCommentData = (
     if (kind === "gift" && !anonymity) {
       const advertiserName = extractGiftAdvertiserName(comment);
       if (advertiserName !== undefined) {
-        base.origin = { message: { gift: { advertiserName } } };
+        const giftName = extractGiftItemName(comment);
+        const gift: { advertiserName: string; giftName?: string } = {
+          advertiserName,
+        };
+        if (giftName !== undefined) {
+          gift.giftName = giftName;
+        }
+        base.origin = { message: { gift } };
       }
     }
     return { data: base };

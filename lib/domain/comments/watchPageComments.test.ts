@@ -7,6 +7,7 @@ import {
   classifyWatchPageComment,
   EMPTY_COMMENT_CURSOR,
   extractGiftAdvertiserName,
+  extractGiftItemName,
   isAnonymousCommentUserId,
   isKnownWatchPageCommentType,
   parseCommentCursor,
@@ -133,6 +134,14 @@ describe("extractGiftAdvertiserName", () => {
     ).toBe("花子");
   });
 
+  it("reads the giver from a single-quoted gift message", () => {
+    expect(
+      extractGiftAdvertiserName(
+        "【ギフト貢献1位】RUGGERさんがギフト『お祭り提灯ガチャ子（10pt）』を贈りました",
+      ),
+    ).toBe("RUGGER");
+  });
+
   it("ignores the contribution rank prefix", () => {
     expect(
       extractGiftAdvertiserName(
@@ -143,6 +152,26 @@ describe("extractGiftAdvertiserName", () => {
 
   it("returns undefined for a message it cannot parse", () => {
     expect(extractGiftAdvertiserName("ギフトありがとう")).toBeUndefined();
+  });
+});
+
+describe("extractGiftItemName", () => {
+  it("reads the item from a double-quoted gift message", () => {
+    expect(
+      extractGiftItemName("花子さんがギフト「ハート（100pt）」を贈りました"),
+    ).toBe("ハート（100pt）");
+  });
+
+  it("reads the item from a single-quoted gift message", () => {
+    expect(
+      extractGiftItemName(
+        "【ギフト貢献1位】RUGGERさんがギフト『お祭り提灯ガチャ子（10pt）』を贈りました",
+      ),
+    ).toBe("お祭り提灯ガチャ子（10pt）");
+  });
+
+  it("returns undefined for a message without a quoted item", () => {
+    expect(extractGiftItemName("花子さんがギフトを贈りました")).toBeUndefined();
   });
 });
 
@@ -277,7 +306,11 @@ describe("toWatchPageCommentData", () => {
         hasGift: true,
         userId: "onecomme.system",
         no: undefined,
-        origin: { message: { gift: { advertiserName: "花子" } } },
+        origin: {
+          message: {
+            gift: { advertiserName: "花子", giftName: "ハート（100pt）" },
+          },
+        },
       },
     });
   });
