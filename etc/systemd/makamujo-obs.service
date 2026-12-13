@@ -23,6 +23,11 @@ Environment=LIBGL_ALWAYS_SOFTWARE=1
 Environment=OBS_BROWSER_HW_ACCEL=0
 Environment=OBS_USE_EGL=0
 Environment=QT_OPENGL=software
+# A Flatpak OBS can outlive this unit's control group and keep the abstract
+# single-instance socket. Reclaim it instead of waiting forever for a slot:
+# without this the service restarts into the already-running dialog loop and
+# the broadcast never recovers.
+Environment=OBS_RECLAIM_STALE_INSTANCE=1
 ExecStart=/opt/src/makamujo/bin/x/obs
 StandardOutput=journal
 StandardError=journal
