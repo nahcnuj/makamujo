@@ -36,6 +36,27 @@ export type SupportAnnouncementInput = {
   at: number;
 };
 
+/**
+ * 画面に出すために、同じ人・同じ種別のお礼をまとめた値。
+ * 発話はイベントごとの `SupportAnnouncement.speech` を使い、ここでは変えない。
+ */
+export type SupportAnnouncementSummary = {
+  /** まとめた中で最新のお礼の ID（画面の key に使う）。 */
+  id: string;
+  kind: SupportKind;
+  kindLabel: string;
+  supporterLabel: string;
+  anonymous: boolean;
+  /** 表示してよい名前だけを持つ。匿名ではキー自体を作らない。 */
+  name?: string;
+  /** まとめた中で最新のギフト名。匿名・広告では持たない。 */
+  giftName?: string;
+  /** 直近履歴に残っている、同じ人の同じ種別のお礼の回数。 */
+  count: number;
+  /** まとめた中で最新の観測時刻（epoch ms）。 */
+  at: number;
+};
+
 /** 公開ペイロードと画面に残す直近のお礼の件数。 */
 export const SUPPORT_ANNOUNCEMENT_LIMIT = 8;
 
@@ -74,7 +95,10 @@ export const formatSupportSupporterLabel = (
  * ギフトで名前が分かる場合は、右下のお礼表示にギフト名も含める。
  */
 export const formatSupportHeadline = (
-  announcement: SupportAnnouncement,
+  announcement: Pick<
+    SupportAnnouncement,
+    "supporterLabel" | "kindLabel" | "giftName"
+  >,
 ): string => {
   const base = `${announcement.supporterLabel}から${announcement.kindLabel}`;
   if (announcement.giftName !== undefined) {
@@ -119,6 +143,56 @@ export const createSupportAnnouncement = (
     announcement.giftName = giftName;
   }
   return announcement;
+};
+
+/**
+ * 同じ人・同じ種別のお礼を、表示用に 1 件へまとめる。
+ *
+ * - 入力は新しい順。まとめた行も、最初に現れた（最新の）位置に置く。
+ * - 名前のある応援だけを名前でまとめる。匿名は 1 件ずつ別の応援として扱い、
+ *   同じ「匿名」でも同一人物にはしない。
+ * - 名前は既存の `name` を表示用に写すだけで、新しい識別子は作らない。
+ */
+export const summarizeSupportAnnouncements = (
+  announcements: readonly SupportAnnouncement[],
+): SupportAnnouncementSummary[] => {
+  const summaries: SupportAnnouncementSummary[] = [];
+  const namedIndex = new Map<string, number>();
+
+  for (const announcement of announcements) {
+    const name = announcement.anonymous ? undefined : announcement.name;
+    if (name !== undefined) {
+      const key = `${announcement.kind}\u0000${name}`;
+      const existingIndex = namedIndex.get(key);
+      if (existingIndex !== undefined) {
+        const existing = summaries[existingIndex];
+        if (existing !== undefined) {
+          summaries[existingIndex] = { ...existing, count: existing.count + 1 };
+        }
+        continue;
+      }
+      namedIndex.set(key, summaries.length);
+    }
+
+    const summary: SupportAnnouncementSummary = {
+      id: announcement.id,
+      kind: announcement.kind,
+      kindLabel: announcement.kindLabel,
+      supporterLabel: announcement.supporterLabel,
+      anonymous: announcement.anonymous,
+      count: 1,
+      at: announcement.at,
+    };
+    if (name !== undefined) {
+      summary.name = name;
+    }
+    if (announcement.giftName !== undefined) {
+      summary.giftName = announcement.giftName;
+    }
+    summaries.push(summary);
+  }
+
+  return summaries;
 };
 
 /** 新しいお礼を先頭に置き、直近 `limit` 件だけ残す。 */
