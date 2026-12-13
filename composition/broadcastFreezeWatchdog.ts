@@ -402,7 +402,7 @@ export const startBroadcastFreezeWatchdog = (
       persistState();
       if (judged !== undefined) {
         log.log(
-          `[INFO] measured the delivered picture (${judged}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s)`,
+          `[INFO] measured the delivered picture (${judged}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
         );
       }
       if (decision.action !== undefined) {
