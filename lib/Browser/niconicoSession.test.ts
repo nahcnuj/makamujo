@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   type CookieLike,
-  clearNoVncReserveOwner,
   hasNiconicoSession,
   isNoVncReserveOwned,
   LOGIN_DISPLAY,
@@ -245,23 +244,20 @@ describe("isNoVncReserveOwned", () => {
 });
 
 describe("clearNoVncReserveOwner", () => {
-  test("removes an existing marker and ignores a missing one", () => {
-    const { files, fs } = createMemoryFileSystem();
-    files.set("owner", "123\n");
-
-    clearNoVncReserveOwner("owner", { remove: fs.remove });
-    expect(files.has("owner")).toBe(false);
-    expect(() =>
-      clearNoVncReserveOwner("owner", { remove: fs.remove }),
-    ).not.toThrow();
+  test("removes an existing marker through the injected remover", async () => {
+    const { clearNoVncReserveOwner } = await import("./niconicoSession");
+    const removed: string[] = [];
+    clearNoVncReserveOwner("owner", {
+      remove: (path) => {
+        removed.push(path);
+      },
+    });
+    expect(removed).toEqual(["owner"]);
   });
 
-  test("ignores a marker that disappears before removal", () => {
-    const remove = (): void => {
-      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-    };
-
-    expect(() => clearNoVncReserveOwner("owner", { remove })).not.toThrow();
+  test("ignores a missing marker with the default remover", async () => {
+    const { clearNoVncReserveOwner } = await import("./niconicoSession");
+    expect(() => clearNoVncReserveOwner("missing-marker")).not.toThrow();
   });
 });
 
@@ -297,6 +293,39 @@ describe("markNoVncReserveOwner", () => {
 
     expect(writes).toEqual([["owner", `${process.pid}\n`]]);
     expect(files.has("lock")).toBe(false);
+  });
+
+  test("writes a marker that isNoVncReserveOwned reports as owned until cleared", async () => {
+    const { files, fs } = createMemoryFileSystem();
+    const ownerPath = "owner";
+    await markNoVncReserveOwner({
+      ownerPath,
+      lockPath: "lock",
+      writeMarker: (path, content) => {
+        files.set(path, content);
+      },
+      lock: {
+        fileSystem: fs,
+        isProcessAlive: () => true,
+        now: () => 0,
+        sleep: async () => {},
+      },
+    });
+
+    const ownedDeps = {
+      exists: (path: string) => files.has(path),
+      read: (path: string) => files.get(path) ?? "",
+      isProcessAlive: (pid: number) => pid === process.pid,
+    };
+    expect(isNoVncReserveOwned(ownerPath, ownedDeps)).toBe(true);
+
+    const { clearNoVncReserveOwner } = await import("./niconicoSession");
+    clearNoVncReserveOwner(ownerPath, {
+      remove: (path: string) => {
+        files.delete(path);
+      },
+    });
+    expect(isNoVncReserveOwned(ownerPath, ownedDeps)).toBe(false);
   });
 
   test("does not write the marker when a live process holds the lock", async () => {

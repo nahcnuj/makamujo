@@ -20,6 +20,7 @@ import {
   waitForNiconicoSession,
 } from "../../lib/Browser/niconicoSession";
 import { openReservationSession } from "../../lib/Browser/reservationSession";
+import { registerReserveOwnerCleanup } from "../../lib/Browser/reserveOwnerCleanup";
 import { findLatestProgramEndAt } from "../../lib/domain/broadcasting/broadcastHistory";
 
 const {
@@ -100,11 +101,13 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   });
 }
 
-process.on("exit", () => {
-  clearNoVncReserveOwner();
-  if (noVncStarted) {
-    Bun.spawn({ cmd: ["systemctl", "stop", "makamujo-novnc.service"] });
-  }
+registerReserveOwnerCleanup({
+  clearOwner: () => clearNoVncReserveOwner(),
+  shouldStopUnit: () => noVncStarted,
+  spawn: (cmd) => {
+    void Bun.spawn({ cmd: [...cmd] });
+  },
+  onExit: (handler) => process.on("exit", handler),
 });
 
 // The sign-in display has to exist before Chromium connects to it, and starting

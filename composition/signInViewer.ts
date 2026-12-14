@@ -66,7 +66,7 @@ export const createSignInViewer = (
 
   return {
     onSignedOut: async () => {
-      // Allow a fresh stop/recovery attempt on the next sign-in transition.
+      // Allow a fresh stop/recovery attempt on the next signed-in poll.
       stopAttemptedAt = Number.NEGATIVE_INFINITY;
       recoveryStopAttempted = false;
       if (await isOwnedByOther()) {
@@ -98,7 +98,7 @@ export const createSignInViewer = (
       }
     },
     onSignedIn: async () => {
-      // Next sign-out should be able to start immediately.
+      // Reset start throttling so the next signed-out observation can start immediately.
       startAttemptedAt = Number.NEGATIVE_INFINITY;
       warnedSignedOut = false;
       if (await isOwnedByOther()) {

@@ -121,6 +121,34 @@ describe("createSignInViewer", () => {
     expect(calls).toEqual(["stopIfUnowned", "stopIfUnowned"]);
   });
 
+  it("logs the signed-out warning only once while signed out", async () => {
+    const logs: string[] = [];
+    let current = 0;
+    const viewer = createSignInViewer({
+      start: async () => {},
+      stop: async () => {},
+      log: {
+        log: (message: string) => {
+          logs.push(message);
+        },
+        warn: (message: string) => {
+          logs.push(message);
+        },
+      },
+      now: () => current,
+      retryIntervalMs: 60_000,
+    });
+
+    await viewer.onSignedOut();
+    current = 60_000;
+    await viewer.onSignedOut();
+    current = 120_000;
+    await viewer.onSignedOut();
+
+    const warnings = logs.filter((entry) => entry.includes("signed out; open"));
+    expect(warnings).toHaveLength(1);
+  });
+
   it("throttles start attempts while staying signed out", async () => {
     const calls: string[] = [];
     let current = 0;
