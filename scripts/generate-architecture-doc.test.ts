@@ -52,6 +52,13 @@ describe("docs/architecture.html", () => {
     );
   });
 
+  it("documents the implemented watch-page comment source", () => {
+    const text = dom.window.document.body.textContent ?? "";
+    expect(text).toContain("niconamaCommentSource");
+    expect(text).toContain("コメント/番組情報取得");
+    expect(text).not.toContain("Playwright, 任意");
+  });
+
   it("pins the pre-mermaid-12 layout, look and theme", () => {
     const scripts = [...dom.window.document.querySelectorAll("script")]
       .map((script) => script.textContent)

@@ -111,10 +111,10 @@ flowchart LR
     VIEWER["視聴者ブラウザ"]
   end
 
-  ONECOME -->|"POST /api/comments\nPOST /api/meta"| ROUTES
+  ONECOME -->|"PUT /api/comments (取得無効時)\nPOST /api/meta"| ROUTES
   ROUTES --> IDX
-  NICONICO -->|"配信ページ (描画)"| COMP
-  COMP -->|"コメント/番組情報取得\n(Playwright, 任意)"| IDX
+  NICONICO -->|"配信ページ (ログイン/描画)"| COMP
+  COMP -->|"コメント/番組情報取得\n(Playwright)"| IDX
   COMP -->|"統計読み取り\n(Playwright)"| IDX
   IDX --> COMP
   COMP --> AGT
@@ -137,7 +137,7 @@ flowchart TB
     IDLE["idleSpeechTimer"]
     WPS["watchPageStatisticsSource"]
     WPB["watchPageBrowser / chromiumWatchPageBrowser"]
-    NCS["niconamaCommentSource\n(commentPageBrowser)"]
+    NCS["niconamaCommentSource\n(commentPageBrowser /\nchromiumCommentPageBrowser)"]
     CFW["broadcastFreezeWatchdog"]
   end
   subgraph app["lib/application (アプリ層)"]
@@ -182,7 +182,9 @@ flowchart TB
 const diagramComment = `
 sequenceDiagram
   autonumber
-  participant OC as わんコメ
+  participant NIC as ニコニコ配信ページ (常駐ブラウザ)
+  participant SRC as niconamaCommentSource
+  participant OC as わんコメ (取得無効時)
   participant API as routes/api (PUT /api/comments)
   participant CAS as CommentApplicationService
   participant AG as MakaMujo (Agent)
@@ -191,6 +193,9 @@ sequenceDiagram
   participant SSE as SSE/WS broadcast
   participant UI as 配信画面 (src/)
 
+  NIC->>SRC: コメント/番組情報を読み直す
+  SRC->>CAS: 新着コメントを postComments で取り込み
+  SRC-->>PUB: 番組情報を niconama へマージ
   OC->>API: PUT /api/comments (comments[])
   API->>CAS: コメント取り込み
   CAS->>AG: listen(comments) / canSpeak 判定
@@ -373,7 +378,7 @@ const html = `<!doctype html>
         <li>HTTP フレームワーク: Hono <code>${esc(depHono)}</code></li>
         <li>配信画面 UI: Hono JSX（<code>react</code> は <code>hono/jsx/dom</code> へリマップ。React ではない）</li>
         <li>ゲーム/エージェント連携: <code>automated-gameplay-transmitter</code> <code>${esc(depAgt)}</code></li>
-        <li>ブラウザ操作/統計読み取り: Playwright <code>${esc(depPlaywright)}</code>（Chromium）</li>
+        <li>ブラウザ操作/コメント・番組情報・統計読み取り: Playwright <code>${esc(depPlaywright)}</code>（Chromium）</li>
       </ul>
       <p class="note">
         このページの図は Mermaid で記述しています。描画用ライブラリは devDependency の
@@ -385,8 +390,13 @@ const html = `<!doctype html>
 
     <section>
       <h2>2. 全体構成</h2>
-      <p>コメント入力から配信画面描画・配信ページ統計の取り込みまでの全体の流れです。</p>
+      <p>コメント取得（配信ページ / わんコメ）から配信画面描画・番組情報/統計の取り込みまでの全体の流れです。</p>
       <pre class="mermaid">${esc(diagramSystem)}</pre>
+      <p class="note">
+        コメントと番組情報は、放送者としてログインした配信ページを常駐ブラウザで読み取る経路が
+        本番の主経路です（<code>NICONAMA_COMMENT_SOURCE_ENABLED=1</code>）。有効時は PUT /
+        からのコメント転送を止めて二重処理を防ぎ、無効時はわんコメ経路を使います。
+      </p>
     </section>
 
     <section>
@@ -409,25 +419,28 @@ ${moduleRowsHtml}
 
     <section>
       <h2>4. コメントから発話・画面反映まで</h2>
-      <p>わんコメ等から届くコメントが、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
+      <p>コメント（本番は配信ページからの取得、無効時はわんコメからの PUT）が、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
       <pre class="mermaid">${esc(diagramComment)}</pre>
       <ul>
-        <li>HTTP 受信: <code>routes/index.ts</code> (POST), <code>routes/api/speech-history.ts</code> (GET) など。</li>
+        <li>配信ページからの取得: <code>composition/niconamaCommentSource.ts</code> が常駐ブラウザ（<code>composition/commentPageBrowser.ts</code> / <code>composition/chromiumCommentPageBrowser.ts</code>）でコメントと番組情報を読み直し、新着コメントを <code>index.ts</code> 経由で <code>CommentApplicationService.listen</code> へ渡す。カーソルを <code>var/</code> に永続化して再起動時の二重処理を防ぐ。</li>
+        <li>HTTP 受信: <code>routes/index.ts</code> (PUT /api/comments は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
         <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
         <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
       </ul>
     </section>
 
     <section>
-      <h2>5. 配信ページ統計の読み取りと停止回復</h2>
+      <h2>5. 配信ページからの情報読み取りと停止回復</h2>
       <p>
         視聴者数/コメント数/広告pt/ギフトpt は配信ページをブラウザで描画して読む（HTML には値が無く unama WebSocket で埋まるため）。
-        取得値は公開ペイロードへマージされます。また、配信映像の停止（合成出力のフリーズ）を検知した場合は
-        純粋ポリシーの判定に従い段階的に回復します。
+        取得値は公開ペイロードへマージされます。番組情報（タイトル / URL・ID / 開始時刻 / 放送中判定）も
+        同じページの埋め込み JSON から読み、公開ペイロードの <code>niconama</code> へ反映します。
+        また、配信映像の停止（合成出力のフリーズ）を検知した場合は純粋ポリシーの判定に従い段階的に回復します。
       </p>
       <pre class="mermaid">${esc(diagramStats)}</pre>
       <ul>
         <li>統計の純関数: <code>lib/domain/broadcasting/watchPageStatistics.ts</code> / <code>lib/domain/publication/assemblePublishedPayload.ts</code></li>
+        <li>コメント/番組情報の純関数: <code>lib/domain/comments/watchPageComments.ts</code> / <code>lib/domain/broadcasting/watchPageProgram.ts</code></li>
         <li>ブラウザ実体: <code>composition/watchPageBrowser.ts</code>（契約） / <code>composition/chromiumWatchPageBrowser.ts</code>（Playwright 実装、必要時に動的 import）</li>
         <li>停止回復ポリシー: <code>lib/domain/broadcasting/CompositeFreezePolicy.ts</code>、実行: <code>composition/broadcastFreezeWatchdog.ts</code></li>
       </ul>
