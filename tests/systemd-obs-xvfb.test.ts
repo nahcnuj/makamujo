@@ -59,4 +59,17 @@ describe("OBS single-instance guard", () => {
     expect(guardIndex).toBeGreaterThanOrEqual(0);
     expect(launchIndex).toBeGreaterThan(guardIndex);
   });
+
+  it("starts the window guard before OBS so a dialog is caught on its first frame", () => {
+    // The single-instance guard keeps the known dialog from opening, but any
+    // other OBS dialog (crash recovery, a runtime error) opens at the centre
+    // of :10 and overlaps the XSHM crop. The window guard moves OBS windows out
+    // of that crop, and must already be running when OBS maps its UI.
+    const wrapper = readFileSync("bin/x/obs", "utf-8");
+    const windowGuardIndex = wrapper.indexOf("obs-window-guard.ts");
+    const launchIndex = wrapper.indexOf("--geometry");
+
+    expect(windowGuardIndex).toBeGreaterThanOrEqual(0);
+    expect(launchIndex).toBeGreaterThan(windowGuardIndex);
+  });
 });

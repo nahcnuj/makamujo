@@ -486,7 +486,9 @@ Chromium 内しか見えない）の管轄外にあたる。
     ここを全消しにすると、周期ごとに測れない本番（中割り広告・要素の再構築・
     プロセス再起動後の最初の周期）ではラングが `obs` のまま進まず、
     OBS を繰り返し落とすだけで合成出力が回復しなかった（issue #889）。
-  - 回復の間隔は `recoveryCooldownMs`（既定 60 秒）。連続回復を防ぐ。
+  - 回復の間隔は `recoveryCooldownMs`（既定 30 秒）。連続回復を防ぎつつ、
+    ラングを 1 分ほどで最深まで上げる。以前の 60 秒は、深いラングへ移るたびに
+    丸 1 分を空費し、黒画面のまま数分間視聴者へ届いた（2026-12-14 朝）。
   - ラングは `obs` → `xorgAndObs` → `browserAndBroadcastStack` の順に深くなり
     最深で留まる。やることは systemd restart:
     `composition/broadcastFreezeWatchdog.ts` の `RECOVERY_SERVICES`。
@@ -587,6 +589,20 @@ Chromium 内しか見えない）の管轄外にあたる。
 - unit が `OBS_RECLAIM_STALE_INSTANCE=1` を持つことと、wrapper が guard を
   OBS 起動より前に呼ぶことは `tests/systemd-obs-xvfb.test.ts` で固定する。
 
+単一インスタンスの門番は既知のダイアログを出さないための対策で、クラッシュ
+復帰の確認など別の OBS ダイアログは依然として :10 の中央に開き、切り出し領域に
+重なる。最終防衛として `bin/x/obs` は OBS 起動前に
+`composition/streamDisplayGuard.ts`（CLI: `bin/x/obs-window-guard.ts`）を
+バックグラウンドで走らせる。1 秒ごとに `xdotool` で可視の OBS ウィンドウを
+列挙し、切り出し領域（`STREAM_DISPLAY_CAPTURE_REGION`、シーン設定の
+`cut_left`/`cut_top` と一致）に重なるものを領域外の左下
+（`STREAM_DISPLAY_SAFE_POSITION`）へ移す。OBS の画面は VNC で見られる場所に
+残るので遠隔監視を妨げず、ゲーム用ブラウザ（Chromium）には触れない。
+列挙・移動・時刻は `StreamDisplayGuardPorts` の差し替え口に閉じ、
+`composition/streamDisplayGuard.test.ts` が実 X を起動せずに判定と xdotool の
+引数を固定する（外部依存のテストダブル）。`xdotool` が無い / X が落ちている
+間は OBS を止めず、同じ失敗のログを 60 秒に 1 回へ間引く。
+
 ### モジュールと配線
 
 | モジュール                                         | 層               | 役割                                                                  |
@@ -597,6 +613,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `composition/watchPageStatisticsSource.ts`         | composition      | 開いたままのページでの測定の代理。無効時 / 未オープン時は `undefined` |
 | `composition/broadcastFreezeWatchdog.ts`           | composition      | 採取の周期、ポリシーへの投入、systemd 回復の実行口                    |
 | `composition/obsSingleInstanceGuard.ts`            | composition      | OBS 起動前の単一インスタンス判定と残骸の reclaim                      |
+| `composition/streamDisplayGuard.ts`                | composition      | 切り出し領域に重なる OBS ウィンドウを領域外へ移す                     |
 | `lib/application/compositeFreezeStateStore.ts`     | application      | ポリシー状態の `var/` への永続化（壊れたファイルは新規扱い）          |
 
 `index.ts` が統計の採取と同じ場所で 1 回だけ配線する。回復口は
@@ -606,17 +623,33 @@ Chromium 内しか見えない）の管轄外にあたる。
 起動時に前プロセスの状態を引き継いだら journal に
 `resumed the composite freeze state` を残す（どのラングまで進んでいたかの根拠）。
 
+- 観測周期は 20 秒（`BROADCAST_FREEZE_CHECK_INTERVAL_MS`）。以前は 60 秒で、
+  停止してから次の観測まで最大 1 分待つ間に黒い配信が届き続けた。測定の窓は
+  3 秒と周期よりずっと短く、tick は `ticking` で重複を防ぐので、短縮しても
+  測定が重なることはない。
+- 最深ラングを打っても絵が戻らない状態は、黙って再試行し続けず `[ERROR]` で
+  journal に残す。`CompositeFreezeState.stalledSinceMs` が「今の静止が始まった
+  時刻」を回復の streak リセットをまたいで保持し（`var/` にも永続化する）、
+  最深ラング到達後 `BROADCAST_FREEZE_UNRECOVERED_ALERT_MS`（既定 120 秒）
+  経っても `still` なら `the delivered picture has stayed black / still for ...`
+  を出す。`moving` と放映外（clock が進まない一枚絵）ではアンカーを消すので、
+  前夜の停滞を翌朝の番組へ持ち越さない。回復コマンド自体の失敗も
+  `N consecutive failure(s)` として数える。
+
 ### 環境変数
 
-| 変数                                      | 既定     | 意味                                               |
-| ----------------------------------------- | -------- | -------------------------------------------------- |
-| `BROADCAST_FREEZE_CHECK_INTERVAL_MS`      | `60000`  | 観測周期                                           |
-| `BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS` | `180000` | 1 周期の測定の上限。超えたら測定不能として次へ進む |
-| `BROADCAST_FREEZE_CYCLES`                 | `1`      | 回復を打つまでに必要な `still` の連続周期          |
-| `BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS`   | `60000`  | 二つの回復の最短間隔                               |
-| `OBS_SINGLE_INSTANCE_WAIT_MS`             | `10000`  | 既存 OBS の終了を待つ上限                          |
-| `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`    | `5000`   | reclaim で TERM から KILL へ進む猶予               |
-| `OBS_RECLAIM_STALE_INSTANCE`              | （unit） | `1` のとき残骸を終了させて起動を奪う               |
+| 変数                                         | 既定     | 意味                                                |
+| -------------------------------------------- | -------- | --------------------------------------------------- |
+| `BROADCAST_FREEZE_CHECK_INTERVAL_MS`         | `20000`  | 観測周期                                            |
+| `BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS`    | `180000` | 1 周期の測定の上限。超えたら測定不能として次へ進む  |
+| `BROADCAST_FREEZE_CYCLES`                    | `1`      | 回復を打つまでに必要な `still` の連続周期           |
+| `BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS`      | `30000`  | 二つの回復の最短間隔                                |
+| `BROADCAST_FREEZE_UNRECOVERED_ALERT_MS`      | `120000` | 最深ラング後も静止が続くときに `[ERROR]` を出す閾値 |
+| `STREAM_DISPLAY_GUARD_INTERVAL_MS`           | `1000`   | OBS ウィンドウの列挙周期                            |
+| `STREAM_DISPLAY_GUARD_ERROR_LOG_INTERVAL_MS` | `60000`  | 同じ失敗をログに出し直す最短間隔                    |
+| `OBS_SINGLE_INSTANCE_WAIT_MS`                | `10000`  | 既存 OBS の終了を待つ上限                           |
+| `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`       | `5000`   | reclaim で TERM から KILL へ進む猶予                |
+| `OBS_RECLAIM_STALE_INSTANCE`                 | （unit） | `1` のとき残骸を終了させて起動を奪う                |
 
 ## 実装マップ
 
@@ -629,6 +662,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | 統計のブラウザ読み取り                    | `composition/watchPageBrowser.ts`, `composition/chromiumWatchPageBrowser.ts`, `composition/watchPageStatisticsSource.ts`                                                                                                                                     | 済                          |
 | 配信画面の停止回復                        | `lib/domain/broadcasting/CompositeFreezePolicy.ts`, `composition/broadcastFreezeWatchdog.ts`                                                                                                                                                                 | 済                          |
 | OBS の二重起動防止                        | `composition/obsSingleInstanceGuard.ts`, `bin/x/obs`, `bin/x/obs-single-instance.ts`                                                                                                                                                                         | 済                          |
+| OBS ウィンドウの配信映り込み防止          | `composition/streamDisplayGuard.ts`, `bin/x/obs`, `bin/x/obs-window-guard.ts`                                                                                                                                                                                | 済                          |
 | コメント・番組情報のVPS単体での取得       | `lib/domain/broadcasting/watchPageProgram.ts`, `lib/domain/comments/watchPageComments.ts`, `lib/application/commentCursorStore.ts`, `composition/commentPageBrowser.ts`, `composition/chromiumCommentPageBrowser.ts`, `composition/niconamaCommentSource.ts` | 済                          |
 | Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                                                                                                                                                        | 済（Basic auth 純関数含む） |
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
