@@ -167,6 +167,33 @@ describe("startBroadcastFreezeWatchdog", () => {
     expect(options.recoveries).toEqual(["obs"]);
   });
 
+  it("recovers a video-only black picture while the media clock advances", async () => {
+    // 2026-12-14 夜: 音声と media clock は進むのに映像トラックが 1 枚も
+    // 描画されない。#1770 の黒判定は sampledFrames >= 2 を要求するため窓は
+    // 判定不能になり、回復が走らず黒画面が 13 分以上続いた。
+    const audioOnlyBlack: PictureMotion = {
+      comparedFrames: 0,
+      changedFrames: 0,
+      windowMs: 3_000,
+      tainted: false,
+      sawAdvertisement: false,
+      clockAdvancedSeconds: 3,
+      sampledFrames: 0,
+      blackFrames: 0,
+    };
+    const options = createWatcherOptions([audioOnlyBlack], {
+      intervalMs: 5,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 60_000 },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    await waitTick();
+    await waitTick();
+    await waitTick();
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual(["obs"]);
+  });
+
   it("reports when the deepest rung has not restored the picture", async () => {
     // The picture has already survived the first rung; the next still window
     // takes the deepest rung but the anchor shows it has been stalled for a
