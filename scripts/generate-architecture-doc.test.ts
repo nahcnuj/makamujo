@@ -57,6 +57,20 @@ describe("docs/architecture.html", () => {
     expect(text).toContain("niconamaCommentSource");
     expect(text).toContain("コメント/番組情報取得");
     expect(text).not.toContain("Playwright, 任意");
+    expect(text).not.toContain("PUT /api/comments");
+  });
+
+  it("renders the module diagram from the scanned source files", () => {
+    const diagrams = [
+      ...dom.window.document.querySelectorAll("pre.mermaid"),
+    ].map((element) => element.textContent ?? "");
+    const moduleDiagram =
+      diagrams.find((text) => text.startsWith("flowchart TB")) ?? "";
+
+    expect(moduleDiagram).toContain("niconamaCommentSource");
+    expect(moduleDiagram).toContain("obsSingleInstanceGuard");
+    expect(moduleDiagram).toContain("speech");
+    expect(moduleDiagram).toContain("tts");
   });
 
   it("pins the pre-mermaid-12 layout, look and theme", () => {

@@ -70,6 +70,16 @@ const consoleSrcFiles = listFiles("console/src", [".ts", ".tsx"]);
 const srcComponents = listFiles("src/components", [".ts", ".tsx"]);
 const binScripts = listFiles("bin", [".ts", ".sh"]).length;
 const scripts = listFiles("scripts", [".ts", ".sh"]);
+const applicationFiles = listFiles("lib/application", [".ts"]);
+
+// Module names (source file / directory basenames) used to render the module
+// diagram from the scanned source tree.
+const compositionModuleNames = compositionFiles.map((name) =>
+  name.replace(/\.ts$/, ""),
+);
+const applicationModuleNames = applicationFiles
+  .map((name) => name.replace(/\.ts$/, ""))
+  .filter((name) => name !== "types");
 
 const depAgt = pkg.dependencies?.["automated-gameplay-transmitter"] ?? "(none)";
 const depHono = pkg.dependencies?.hono ?? "(none)";
@@ -89,9 +99,16 @@ function li(items: string[]): string {
   return items.map((i) => `<li><code>${esc(i)}</code></li>`).join("\n");
 }
 
-// Mermaid diagrams. Kept as string literals that reflect the actual source
-// structure (verified against the codebase). The generator assembles them into
-// the published page so the page is regenerated on every main push.
+// Render a Mermaid flowchart node declaration for each given module name.
+function mermaidNodeLines(names: string[]): string {
+  return names.map((name) => `    ${name}["${name}"]`).join("\n");
+}
+
+// Mermaid diagrams. The module diagram is rendered from the scanned source
+// tree (its node lists are derived from the file/dir listings above), while
+// the flow diagrams describe the runtime flow and are kept in sync with the
+// source. The generator assembles them into the published page so the page
+// is regenerated on every main push.
 const diagramSystem = `
 flowchart LR
   subgraph OBS["OBS (配信PC)"]
@@ -111,7 +128,7 @@ flowchart LR
     VIEWER["視聴者ブラウザ"]
   end
 
-  ONECOME -->|"PUT /api/comments (取得無効時)\nPOST /api/meta"| ROUTES
+  ONECOME -->|"PUT / (取得無効時)\nPOST /api/meta"| ROUTES
   ROUTES --> IDX
   NICONICO -->|"配信ページ (ログイン/描画)"| COMP
   COMP -->|"コメント/番組情報取得\n(Playwright)"| IDX
@@ -132,27 +149,13 @@ flowchart TB
     INDEX["index.ts"]
   end
   subgraph composition["composition/ (配線・副作用)"]
-    AW["agentWiring"]
-    BR["broadcast (SSE/WS)"]
-    IDLE["idleSpeechTimer"]
-    WPS["watchPageStatisticsSource"]
-    WPB["watchPageBrowser / chromiumWatchPageBrowser"]
-    NCS["niconamaCommentSource\n(commentPageBrowser /\nchromiumCommentPageBrowser)"]
-    CFW["broadcastFreezeWatchdog"]
+${mermaidNodeLines(compositionModuleNames)}
   end
   subgraph app["lib/application (アプリ層)"]
-    SESS["AgentSession"]
-    CMT["CommentApplicationService"]
-    SPQ["SpeechQueue"]
-    STM["StreamApplicationService"]
-    GAPP["GameplayApplicationService"]
+${mermaidNodeLines(applicationModuleNames)}
   end
   subgraph domain["lib/domain (純関数ポリシー)"]
-    BC["broadcasting\n(SilencePolicy, NGramPolicy,\nCompositeFreezePolicy, watchPageStatistics)"]
-    CM["comments\n(TopicPicker, CommentRecorder,\nAnonymousPresenceLearn, SystemSpeechScripts)"]
-    PUB["publication\n(assemblePublishedPayload)"]
-    GAME["games\n(GameActivityPolicy, VigilantFiesta*)"]
-    CON["console\n(access, agentStatusPlan)"]
+${mermaidNodeLines(libDomain)}
   end
   subgraph agent["lib/Agent + model + TTS + browser"]
     MAKA["MakaMujo (Agent)"]
@@ -185,7 +188,7 @@ sequenceDiagram
   participant NIC as ニコニコ配信ページ (常駐ブラウザ)
   participant SRC as niconamaCommentSource
   participant OC as わんコメ (取得無効時)
-  participant API as routes/api (PUT /api/comments)
+  participant API as ルート (PUT /)
   participant CAS as CommentApplicationService
   participant AG as MakaMujo (Agent)
   participant SQ as SpeechQueue / TTS
@@ -196,7 +199,7 @@ sequenceDiagram
   NIC->>SRC: コメント/番組情報を読み直す
   SRC->>CAS: 新着コメントを postComments で取り込み
   SRC-->>PUB: 番組情報を niconama へマージ
-  OC->>API: PUT /api/comments (comments[])
+  OC->>API: PUT / (comments[])
   API->>CAS: コメント取り込み
   CAS->>AG: listen(comments) / canSpeak 判定
   AG->>AG: MarkovChainModel で返答生成
@@ -423,7 +426,7 @@ ${moduleRowsHtml}
       <pre class="mermaid">${esc(diagramComment)}</pre>
       <ul>
         <li>配信ページからの取得: <code>composition/niconamaCommentSource.ts</code> が常駐ブラウザ（<code>composition/commentPageBrowser.ts</code> / <code>composition/chromiumCommentPageBrowser.ts</code>）でコメントと番組情報を読み直し、新着コメントを <code>index.ts</code> 経由で <code>CommentApplicationService.listen</code> へ渡す。カーソルを <code>var/</code> に永続化して再起動時の二重処理を防ぐ。</li>
-        <li>HTTP 受信: <code>routes/index.ts</code> (PUT /api/comments は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
+        <li>HTTP 受信: <code>routes/index.ts</code> (PUT / は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
         <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
         <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
       </ul>

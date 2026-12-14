@@ -156,7 +156,7 @@
     VIEWER[&quot;視聴者ブラウザ&quot;]
   end
 
-  ONECOME --&gt;|&quot;PUT /api/comments (取得無効時)
+  ONECOME --&gt;|&quot;PUT / (取得無効時)
 POST /api/meta&quot;| ROUTES
   ROUTES --&gt; IDX
   NICONICO --&gt;|&quot;配信ページ (ログイン/描画)&quot;| COMP
@@ -192,36 +192,39 @@ state payload&quot;| UI
     INDEX[&quot;index.ts&quot;]
   end
   subgraph composition[&quot;composition/ (配線・副作用)&quot;]
-    AW[&quot;agentWiring&quot;]
-    BR[&quot;broadcast (SSE/WS)&quot;]
-    IDLE[&quot;idleSpeechTimer&quot;]
-    WPS[&quot;watchPageStatisticsSource&quot;]
-    WPB[&quot;watchPageBrowser / chromiumWatchPageBrowser&quot;]
-    NCS[&quot;niconamaCommentSource
-(commentPageBrowser /
-chromiumCommentPageBrowser)&quot;]
-    CFW[&quot;broadcastFreezeWatchdog&quot;]
+    agentWiring[&quot;agentWiring&quot;]
+    broadcast[&quot;broadcast&quot;]
+    broadcastFreezeWatchdog[&quot;broadcastFreezeWatchdog&quot;]
+    chromiumCommentPageBrowser[&quot;chromiumCommentPageBrowser&quot;]
+    chromiumWatchPageBrowser[&quot;chromiumWatchPageBrowser&quot;]
+    commentPageBrowser[&quot;commentPageBrowser&quot;]
+    consoleOuterWebSocket[&quot;consoleOuterWebSocket&quot;]
+    idleSpeechTimer[&quot;idleSpeechTimer&quot;]
+    niconamaCommentSource[&quot;niconamaCommentSource&quot;]
+    obsSingleInstanceGuard[&quot;obsSingleInstanceGuard&quot;]
+    signInViewer[&quot;signInViewer&quot;]
+    streamDisplayGuard[&quot;streamDisplayGuard&quot;]
+    watchPageBrowser[&quot;watchPageBrowser&quot;]
+    watchPageStatisticsSource[&quot;watchPageStatisticsSource&quot;]
   end
   subgraph app[&quot;lib/application (アプリ層)&quot;]
-    SESS[&quot;AgentSession&quot;]
-    CMT[&quot;CommentApplicationService&quot;]
-    SPQ[&quot;SpeechQueue&quot;]
-    STM[&quot;StreamApplicationService&quot;]
-    GAPP[&quot;GameplayApplicationService&quot;]
+    AgentSession[&quot;AgentSession&quot;]
+    CommentApplicationService[&quot;CommentApplicationService&quot;]
+    GameplayApplicationService[&quot;GameplayApplicationService&quot;]
+    SpeechQueue[&quot;SpeechQueue&quot;]
+    StreamApplicationService[&quot;StreamApplicationService&quot;]
+    commentCursorStore[&quot;commentCursorStore&quot;]
+    compositeFreezeStateStore[&quot;compositeFreezeStateStore&quot;]
+    streamBaselineStore[&quot;streamBaselineStore&quot;]
   end
   subgraph domain[&quot;lib/domain (純関数ポリシー)&quot;]
-    BC[&quot;broadcasting
-(SilencePolicy, NGramPolicy,
-CompositeFreezePolicy, watchPageStatistics)&quot;]
-    CM[&quot;comments
-(TopicPicker, CommentRecorder,
-AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
-    PUB[&quot;publication
-(assemblePublishedPayload)&quot;]
-    GAME[&quot;games
-(GameActivityPolicy, VigilantFiesta*)&quot;]
-    CON[&quot;console
-(access, agentStatusPlan)&quot;]
+    broadcasting[&quot;broadcasting&quot;]
+    comments[&quot;comments&quot;]
+    console[&quot;console&quot;]
+    games[&quot;games&quot;]
+    publication[&quot;publication&quot;]
+    speech[&quot;speech&quot;]
+    tts[&quot;tts&quot;]
   end
   subgraph agent[&quot;lib/Agent + model + TTS + browser&quot;]
     MAKA[&quot;MakaMujo (Agent)&quot;]
@@ -278,7 +281,7 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
   participant NIC as ニコニコ配信ページ (常駐ブラウザ)
   participant SRC as niconamaCommentSource
   participant OC as わんコメ (取得無効時)
-  participant API as routes/api (PUT /api/comments)
+  participant API as ルート (PUT /)
   participant CAS as CommentApplicationService
   participant AG as MakaMujo (Agent)
   participant SQ as SpeechQueue / TTS
@@ -289,7 +292,7 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
   NIC-&gt;&gt;SRC: コメント/番組情報を読み直す
   SRC-&gt;&gt;CAS: 新着コメントを postComments で取り込み
   SRC--&gt;&gt;PUB: 番組情報を niconama へマージ
-  OC-&gt;&gt;API: PUT /api/comments (comments[])
+  OC-&gt;&gt;API: PUT / (comments[])
   API-&gt;&gt;CAS: コメント取り込み
   CAS-&gt;&gt;AG: listen(comments) / canSpeak 判定
   AG-&gt;&gt;AG: MarkovChainModel で返答生成
@@ -303,7 +306,7 @@ AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
   UI--&gt;&gt;UI: 字幕/状態を描画</pre>
       <ul>
         <li>配信ページからの取得: <code>composition/niconamaCommentSource.ts</code> が常駐ブラウザ（<code>composition/commentPageBrowser.ts</code> / <code>composition/chromiumCommentPageBrowser.ts</code>）でコメントと番組情報を読み直し、新着コメントを <code>index.ts</code> 経由で <code>CommentApplicationService.listen</code> へ渡す。カーソルを <code>var/</code> に永続化して再起動時の二重処理を防ぐ。</li>
-        <li>HTTP 受信: <code>routes/index.ts</code> (PUT /api/comments は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
+        <li>HTTP 受信: <code>routes/index.ts</code> (PUT / は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
         <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
         <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
       </ul>
