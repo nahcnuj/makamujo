@@ -54,6 +54,7 @@ export const defaultNoVncViewerLockPath = (
 export type NoVncReserveOwnerDeps = {
   exists?: (path: string) => boolean;
   read?: (path: string) => string;
+  remove?: (path: string) => void;
   isProcessAlive?: (pid: number) => boolean;
 };
 
@@ -97,9 +98,11 @@ export const markNoVncReserveOwner = async (
 
 export const clearNoVncReserveOwner = (
   path = defaultNoVncReserveOwnerPath(),
+  deps: NoVncReserveOwnerDeps = {},
 ): void => {
+  const remove = deps.remove ?? unlinkSync;
   try {
-    unlinkSync(path);
+    remove(path);
   } catch {
     // already gone
   }

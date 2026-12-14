@@ -53,6 +53,74 @@ describe("createSignInViewer", () => {
     expect(calls).toEqual([]);
   });
 
+  it("recovers an orphaned viewer on signed-in when this viewer never started it", async () => {
+    const calls: string[] = [];
+    let current = 0;
+    const viewer = createSignInViewer({
+      start: async () => {
+        calls.push("start");
+      },
+      stop: async () => {
+        calls.push("stop");
+      },
+      stopIfUnowned: async () => {
+        calls.push("stopIfUnowned");
+        return true;
+      },
+      log: silentLog,
+      now: () => current,
+      retryIntervalMs: 60_000,
+    });
+
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["stopIfUnowned"]);
+
+    current = 60_000;
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["stopIfUnowned"]);
+  });
+
+  it("retries orphaned-viewer recovery when stop fails or ownership blocks it", async () => {
+    const calls: string[] = [];
+    let current = 0;
+    let reserveOwns = false;
+    const viewer = createSignInViewer({
+      start: async () => {
+        calls.push("start");
+      },
+      stop: async () => {
+        calls.push("stop");
+      },
+      stopIfUnowned: async () => {
+        calls.push("stopIfUnowned");
+        if (reserveOwns) return false;
+        if (calls.filter((c) => c === "stopIfUnowned").length === 1) {
+          throw new Error("stop failed");
+        }
+        return true;
+      },
+      isOwnedByOther: () => reserveOwns,
+      log: silentLog,
+      now: () => current,
+      retryIntervalMs: 60_000,
+    });
+
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["stopIfUnowned"]);
+
+    // Reserve owns it now: coarse ownership check prevents stopping and marks seen.
+    current = 60_000;
+    reserveOwns = true;
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["stopIfUnowned"]);
+
+    // Ownership released: normal signed-in path stops the viewer.
+    reserveOwns = false;
+    current = 120_000;
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["stopIfUnowned", "stopIfUnowned"]);
+  });
+
   it("throttles start attempts while staying signed out", async () => {
     const calls: string[] = [];
     let current = 0;
@@ -180,6 +248,32 @@ describe("createSignInViewer", () => {
     current = 120_000;
     await viewer.onSignedIn();
     expect(calls).toEqual(["start", "stop", "stop"]);
+  });
+
+  it("rechecks ownership before non-atomic stop fallback", async () => {
+    const calls: string[] = [];
+    const current = 0;
+    let checks = 0;
+    const viewer = createSignInViewer({
+      start: async () => {
+        calls.push("start");
+      },
+      stop: async () => {
+        calls.push("stop");
+      },
+      isOwnedByOther: () => {
+        checks++;
+        // first check (coarse): false, second (pre-stop recheck): true
+        return checks >= 2;
+      },
+      log: silentLog,
+      now: () => current,
+      retryIntervalMs: 60_000,
+    });
+
+    await viewer.onSignedOut();
+    await viewer.onSignedIn();
+    expect(calls).toEqual(["start"]);
   });
 
   it("does not stop when reserve takes ownership after the coarse check", async () => {
