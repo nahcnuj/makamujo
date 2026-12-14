@@ -159,6 +159,11 @@
   ONECOME --&gt;|&quot;POST /api/comments
 POST /api/meta&quot;| ROUTES
   ROUTES --&gt; IDX
+  NICONICO --&gt;|&quot;配信ページ (描画)&quot;| COMP
+  COMP --&gt;|&quot;コメント/番組情報取得
+(Playwright, 任意)&quot;| IDX
+  COMP --&gt;|&quot;統計読み取り
+(Playwright)&quot;| IDX
   IDX --&gt; COMP
   COMP --&gt; AGT
   AGT --&gt;|&quot;発話 (speech state)&quot;| IDX
@@ -166,9 +171,6 @@ POST /api/meta&quot;| ROUTES
 state payload&quot;| UI
   UI --&gt;|&quot;配信画面 (HTTP)&quot;| CAP
   CAP --&gt;|&quot;RTMP(S)&quot;| NICONICO
-  NICONICO --&gt;|&quot;配信ページ (描画)&quot;| COMP
-  COMP --&gt;|&quot;統計読み取り
-(Playwright)&quot;| IDX
   VIEWER --&gt;|&quot;視聴&quot;| NICONICO
   CONSOLE --&gt;|&quot;管理操作&quot;| IDX</pre>
     </section>
@@ -190,6 +192,8 @@ state payload&quot;| UI
     IDLE[&quot;idleSpeechTimer&quot;]
     WPS[&quot;watchPageStatisticsSource&quot;]
     WPB[&quot;watchPageBrowser / chromiumWatchPageBrowser&quot;]
+    NCS[&quot;niconamaCommentSource
+(commentPageBrowser)&quot;]
     CFW[&quot;broadcastFreezeWatchdog&quot;]
   end
   subgraph app[&quot;lib/application (アプリ層)&quot;]
