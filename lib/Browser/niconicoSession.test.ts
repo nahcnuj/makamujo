@@ -231,6 +231,40 @@ describe("isNoVncReserveOwned", () => {
       }),
     ).toBe(false);
   });
+
+  test("treats an invalid pid as not owned", () => {
+    expect(
+      isNoVncReserveOwned("owner", {
+        exists: () => true,
+        read: () => "not-a-pid",
+        isProcessAlive: () => true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("clearNoVncReserveOwner", () => {
+  test("removes an existing marker and ignores a missing one", async () => {
+    const fs = await import("node:fs");
+    const { clearNoVncReserveOwner } = await import("./niconicoSession");
+    const path = `/tmp/opencode/novnc-owner-test-${process.pid}`;
+    fs.mkdirSync("/tmp/opencode", { recursive: true });
+    fs.writeFileSync(path, "123\n");
+    clearNoVncReserveOwner(path);
+    expect(fs.existsSync(path)).toBe(false);
+    // missing is a no-op
+    expect(() => clearNoVncReserveOwner(path)).not.toThrow();
+  });
+});
+
+describe("defaultNoVncReserveOwnerPath / lockPath", () => {
+  test("lock path is derived next to the owner marker", async () => {
+    const { defaultNoVncReserveOwnerPath, defaultNoVncViewerLockPath } =
+      await import("./niconicoSession");
+    expect(defaultNoVncReserveOwnerPath()).toBe("var/novnc-reserve-owner");
+    expect(defaultNoVncViewerLockPath()).toBe("var/novnc-reserve-owner.lock");
+    expect(defaultNoVncViewerLockPath("/tmp/owner")).toBe("/tmp/owner.lock");
+  });
 });
 
 describe("markNoVncReserveOwner", () => {

@@ -101,6 +101,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 }
 
 process.on("exit", () => {
+  clearNoVncReserveOwner();
   if (noVncStarted) {
     Bun.spawn({ cmd: ["systemctl", "stop", "makamujo-novnc.service"] });
   }
