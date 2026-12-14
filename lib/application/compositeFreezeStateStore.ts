@@ -33,6 +33,8 @@ const toPositiveNumber = (value: unknown): number | undefined => {
  * Invalid fields fall back to the fresh-session defaults so a bad file never
  * crashes startup; a rung index beyond the ladder is clamped to the deepest
  * rung, the same as the policy does when the ladder is already at the bottom.
+ * `stalledSinceMs` keeps the start of the current still run across the cron
+ * restarts so an unrecovered freeze stays visible in later processes.
  */
 export const parseCompositeFreezeState = (
   raw: unknown,
@@ -48,6 +50,7 @@ export const parseCompositeFreezeState = (
       COMPOSITE_FREEZE_RECOVERIES.length - 1,
     ),
     lastRecoveryAtMs: toPositiveNumber(record?.lastRecoveryAtMs),
+    stalledSinceMs: toPositiveNumber(record?.stalledSinceMs),
   };
 };
 

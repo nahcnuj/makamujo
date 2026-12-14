@@ -48,13 +48,30 @@ import type {
 } from "../lib/domain/broadcasting/CompositeFreezePolicy";
 import {
   COMPOSITE_FREEZE_DEFAULT_CONFIG,
+  COMPOSITE_FREEZE_RECOVERIES,
   createCompositeFreezeState,
   observeCompositeFreezeCycle,
 } from "../lib/domain/broadcasting/CompositeFreezePolicy";
 import type { PictureMotion } from "./watchPageBrowser";
 import { isOnAirFromClock, judgePictureMotion } from "./watchPageBrowser";
 
-export const DEFAULT_FREEZE_CHECK_INTERVAL_MS = 60_000;
+/**
+ * 配信画面の停止を測る周期。
+ *
+ * 以前は 60 秒だったが、停止してから次の観測まで最大 1 分待つことになり、
+ * その間に配信は黒いまま視聴者へ届き続けた（2026-12-14 朝）。測定の窓
+ * (3 秒) はこの周期よりずっと短く、`ticking` で重複も防いでいるので、
+ * 20 秒へ縮めて検知までの遅れを 1/3 にする。回復のクールダウン
+ * (`COMPOSITE_FREEZE_DEFAULT_CONFIG.recoveryCooldownMs`) は別に効く。
+ */
+export const DEFAULT_FREEZE_CHECK_INTERVAL_MS = 20_000;
+
+/**
+ * 最深ラングを打っても絵が戻らない状態を `[ERROR]` で報告し始めるまでの
+ * 静止継続時間。回復の各ラングは 30 秒間隔で打たれるので、最深まで約 1 分、
+ * そこからさらに 2 分戻らなければ「回復に失敗し続けている」と判断できる。
+ */
+export const DEFAULT_UNRECOVERED_ALERT_MS = 120_000;
 
 /**
  * 1 周期の測定に許す上限。
@@ -102,6 +119,11 @@ export const RECOVERY_SERVICES: Record<CompositeFreezeRecovery, string[]> = {
     "makamujo-screen.service",
   ],
 };
+
+/** 回復ラダーの最深ラング。停滞の報告に名前を出すために持つ。 */
+const DEEPEST_RECOVERY_RUNG: CompositeFreezeRecovery =
+  COMPOSITE_FREEZE_RECOVERIES[COMPOSITE_FREEZE_RECOVERIES.length - 1] ??
+  "browserAndBroadcastStack";
 
 /** unit 間の間隔。Xorg を落としたあとの XSHM 再捕捉が落ち着くのを待つ。 */
 const RESTART_SETTLE_MS = 3_000;
@@ -227,6 +249,12 @@ export interface BroadcastFreezeWatchdogOptions {
    * 省略時は `BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS` か既定値。
    */
   measurementTimeoutMs?: number;
+  /**
+   * 最深ラングを打っても絵が戻らない状態を `[ERROR]` で報告し始めるまでの
+   * 静止継続時間（ミリ秒）。省略時は
+   * `BROADCAST_FREEZE_UNRECOVERED_ALERT_MS` か既定値。
+   */
+  unrecoveredAlertMs?: number;
   env?: Record<string, string | undefined>;
   log?: Pick<Console, "log" | "warn" | "error">;
 }
@@ -251,6 +279,7 @@ export const resolveBroadcastFreezeWatchdogEnv = (
 ): {
   intervalMs: number;
   measurementTimeoutMs: number;
+  unrecoveredAlertMs: number;
   config: CompositeFreezeConfig;
 } => ({
   intervalMs: parsePositive(
@@ -260,6 +289,10 @@ export const resolveBroadcastFreezeWatchdogEnv = (
   measurementTimeoutMs: parsePositive(
     env.BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS,
     DEFAULT_MEASUREMENT_TIMEOUT_MS,
+  ),
+  unrecoveredAlertMs: parsePositive(
+    env.BROADCAST_FREEZE_UNRECOVERED_ALERT_MS,
+    DEFAULT_UNRECOVERED_ALERT_MS,
   ),
   config: {
     cyclesRequired: parsePositive(
@@ -315,23 +348,42 @@ export const startBroadcastFreezeWatchdog = (
   const intervalMs = options.intervalMs ?? resolved.intervalMs;
   const measurementTimeoutMs =
     options.measurementTimeoutMs ?? resolved.measurementTimeoutMs;
+  const unrecoveredAlertMs =
+    options.unrecoveredAlertMs ?? resolved.unrecoveredAlertMs;
   const config = options.config ?? resolved.config;
 
   let stopped = false;
   let ticking = false;
   let state: CompositeFreezeState =
     options.stateStore?.load() ?? createCompositeFreezeState();
+  let lastUnrecoveredAlertAtMs: number | undefined;
+  let consecutiveRecoveryFailures = 0;
   if (
     state.stillCycles > 0 ||
     state.recoveryIndex > 0 ||
-    state.lastRecoveryAtMs !== undefined
+    state.lastRecoveryAtMs !== undefined ||
+    state.stalledSinceMs !== undefined
   ) {
     // 前プロセスが残したラングを無視すると、cron の再起動ごとに `obs` から
     // 始まって OBS を落とすだけの永久運動になる。どこまで進んでいたかは
     // journal に残しておく（次に深いラングが動く理由が追えるように）。
     log.log(
-      `[INFO] resumed the composite freeze state (stillCycles=${state.stillCycles}, recoveryIndex=${state.recoveryIndex}, lastRecoveryAtMs=${state.lastRecoveryAtMs ?? "none"})`,
+      `[INFO] resumed the composite freeze state (stillCycles=${state.stillCycles}, recoveryIndex=${state.recoveryIndex}, lastRecoveryAtMs=${state.lastRecoveryAtMs ?? "none"}, stalledSinceMs=${state.stalledSinceMs ?? "none"})`,
     );
+  }
+  if (
+    state.recoveryIndex === COMPOSITE_FREEZE_RECOVERIES.length - 1 &&
+    state.stalledSinceMs !== undefined
+  ) {
+    const resumedStalledForMs = Date.now() - state.stalledSinceMs;
+    if (resumedStalledForMs >= unrecoveredAlertMs) {
+      // 前のプロセスが最深ラングまで打っても戻らなかった状態を引き継いだ。
+      // 次の still 周期を待たず、起動時点で異常として残す。
+      lastUnrecoveredAlertAtMs = Date.now();
+      log.error(
+        `[ERROR] resumed an unrecovered freeze: the delivered picture has been black / still for ${Math.round(resumedStalledForMs / 1000)}s after the deepest recovery rung ("${DEEPEST_RECOVERY_RUNG}")`,
+      );
+    }
   }
   const persistState = (): void => {
     try {
@@ -374,7 +426,8 @@ export const startBroadcastFreezeWatchdog = (
         );
       }
       const measured = result.timedOut ? undefined : result.motion;
-      if (measured === undefined || isOnAirFromClock(measured) !== true) {
+      const onAir = isOnAirFromClock(measured);
+      if (measured === undefined || onAir !== true) {
         // 放映外（clock が進まない = 番組終了の一枚絵）または放映中か判断
         // できない周期は観測しない。ポリシーには `unknown` として投入して
         // streak をリセットするだけで、ラングとクールダウンは消さない: それは
@@ -382,39 +435,78 @@ export const startBroadcastFreezeWatchdog = (
         // 回復した証拠ではない。ここで状態を全消しすると、cron の再起動ごとに
         // 永続化された状態が消え、issue #889 で引き継ぐようにしたはずのラングが
         // `obs` のまま深まらない（issue #927）。
-        if (state.stillCycles !== 0) {
+        const offAir = measured !== undefined && onAir === false;
+        if (
+          state.stillCycles !== 0 ||
+          (offAir && state.stalledSinceMs !== undefined)
+        ) {
           state = observeCompositeFreezeCycle(
             state,
             { motion: "unknown", nowMs: Date.now() },
             config,
           ).state;
+          if (offAir) {
+            // 番組終了の一枚絵は「回復に失敗し続けている静止」ではない。
+            // 前夜の停滞アンカーを翌朝の番組へ持ち越さない。
+            state = { ...state, stalledSinceMs: undefined };
+            lastUnrecoveredAlertAtMs = undefined;
+            consecutiveRecoveryFailures = 0;
+          }
           persistState();
         }
         return;
       }
       const judged = judgePictureMotion(measured);
+      const nowMs = Date.now();
       const decision = observeCompositeFreezeCycle(
         state,
-        { motion: judged ?? "unknown", nowMs: Date.now() },
+        { motion: judged ?? "unknown", nowMs },
         config,
       );
       state = decision.state;
       persistState();
+      if (judged === "moving") {
+        lastUnrecoveredAlertAtMs = undefined;
+        consecutiveRecoveryFailures = 0;
+      }
       if (judged !== undefined) {
         log.log(
           `[INFO] measured the delivered picture (${judged}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
         );
       }
       if (decision.action !== undefined) {
+        const stalledForSeconds =
+          state.stalledSinceMs === undefined
+            ? 0
+            : Math.max(0, Math.round((nowMs - state.stalledSinceMs) / 1000));
         log.warn(
-          `[WARN] the delivered picture has been still for consecutive cycles; recovering with "${decision.action}"`,
+          `[WARN] the delivered picture has been still for ${stalledForSeconds}s; recovering with "${decision.action}"`,
         );
         try {
           await recover(decision.action);
+          consecutiveRecoveryFailures = 0;
         } catch (error) {
+          consecutiveRecoveryFailures += 1;
           log.error(
-            `[ERROR] recovery "${decision.action}" failed:`,
+            `[ERROR] recovery "${decision.action}" failed (${consecutiveRecoveryFailures} consecutive failure(s)):`,
             error instanceof Error ? error.message : String(error),
+          );
+        }
+      }
+      if (
+        judged === "still" &&
+        state.recoveryIndex === COMPOSITE_FREEZE_RECOVERIES.length - 1 &&
+        state.stalledSinceMs !== undefined
+      ) {
+        const stalledForMs = Math.max(0, nowMs - state.stalledSinceMs);
+        if (
+          stalledForMs >= unrecoveredAlertMs &&
+          (lastUnrecoveredAlertAtMs === undefined ||
+            nowMs - lastUnrecoveredAlertAtMs >= unrecoveredAlertMs)
+        ) {
+          lastUnrecoveredAlertAtMs = nowMs;
+          log.error(
+            `[ERROR] the delivered picture has stayed black / still for ${Math.round(stalledForMs / 1000)}s and the broadcast has not recovered after the deepest recovery rung ("${DEEPEST_RECOVERY_RUNG}")`,
           );
         }
       }

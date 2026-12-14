@@ -85,6 +85,24 @@ else
   echo "WARNING: bun not found; skipping the OBS single-instance guard" >&2
 fi
 
+# Keep OBS's own windows (including dialogs that open at the centre of :10)
+# out of the top-right region the Display Capture crops into the broadcast.
+# The guard is best-effort: without bun/xdotool OBS still starts, the watchdog
+# and the single-instance guard above remain the primary defences.
+_WINDOW_GUARD_PID=''
+if command -v bun >/dev/null 2>&1; then
+  bun "${SCRIPT_PATH}/obs-window-guard.ts" &
+  _WINDOW_GUARD_PID=$!
+fi
+
+_cleanup_window_guard() {
+  if [ -n "${_WINDOW_GUARD_PID}" ]; then
+    kill "${_WINDOW_GUARD_PID}" 2>/dev/null || true
+  fi
+}
+trap '_cleanup_window_guard' EXIT
+trap '_cleanup_window_guard; exit 143' INT TERM HUP
+
 # OBS 32+: --disable-shutdown-check was removed; clear sentinel to skip Safe Mode dialog
 rm -rf \
   "${HOME}/.var/app/com.obsproject.Studio/config/obs-studio/.sentinel" \

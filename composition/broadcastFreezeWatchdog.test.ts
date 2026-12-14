@@ -71,12 +71,18 @@ const waitTick = async () => {
 describe("resolveBroadcastFreezeWatchdogEnv", () => {
   it("keeps the documented defaults", () => {
     const resolved = resolveBroadcastFreezeWatchdogEnv({});
-    expect(resolved.intervalMs).toBe(60_000);
+    // The 3s measurement window is far shorter than the check cycle. A full
+    // minute between checks let a black picture reach viewers for up to a
+    // minute before the watchdog even looked (2026-12-14 朝).
+    expect(resolved.intervalMs).toBe(20_000);
     expect(resolved.measurementTimeoutMs).toBe(180_000);
     // One zero-fps window already proves the composite stalled; waiting for
     // more cycles only delayed the recovery (issue #989).
     expect(resolved.config.cyclesRequired).toBe(1);
-    expect(resolved.config.recoveryCooldownMs).toBe(60_000);
+    // Long enough for the deeper rungs to settle, short enough to climb the
+    // ladder in about a minute instead of three.
+    expect(resolved.config.recoveryCooldownMs).toBe(30_000);
+    expect(resolved.unrecoveredAlertMs).toBe(120_000);
   });
 
   it("honors the environment overrides", () => {
@@ -85,11 +91,13 @@ describe("resolveBroadcastFreezeWatchdogEnv", () => {
       BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS: "5000",
       BROADCAST_FREEZE_CYCLES: "5",
       BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS: "30000",
+      BROADCAST_FREEZE_UNRECOVERED_ALERT_MS: "90000",
     });
     expect(resolved.intervalMs).toBe(10_000);
     expect(resolved.measurementTimeoutMs).toBe(5_000);
     expect(resolved.config.cyclesRequired).toBe(5);
     expect(resolved.config.recoveryCooldownMs).toBe(30_000);
+    expect(resolved.unrecoveredAlertMs).toBe(90_000);
   });
 
   it("allows the measurement more time than one advertisement wait", () => {
@@ -159,6 +167,96 @@ describe("startBroadcastFreezeWatchdog", () => {
     expect(options.recoveries).toEqual(["obs"]);
   });
 
+  it("reports when the deepest rung has not restored the picture", async () => {
+    // The picture has already survived the first rung; the next still window
+    // takes the deepest rung but the anchor shows it has been stalled for a
+    // while. That is the state operators need to find in the journal: the
+    // watchdog is not quietly retrying a lost cause.
+    const errors: string[] = [];
+    const options = createWatcherOptions([still, still, still], {
+      intervalMs: 5,
+      unrecoveredAlertMs: 25,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
+      stateStore: {
+        load: () => ({
+          stillCycles: 0,
+          recoveryIndex: 1,
+          lastRecoveryAtMs: undefined,
+          stalledSinceMs: Date.now() - 1_000,
+        }),
+        save: () => {},
+      },
+      log: { ...silentLog, error: (...args) => errors.push(args.join(" ")) },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let tick = 0; tick < 4; tick++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    expect(options.recoveries).toContain("browserAndBroadcastStack");
+    expect(
+      errors.some((line) => line.includes("has stayed black / still")),
+    ).toBe(true);
+  });
+
+  it("does not report an unrecovered freeze once the picture moves", async () => {
+    const errors: string[] = [];
+    const options = createWatcherOptions([moving, still], {
+      intervalMs: 5,
+      unrecoveredAlertMs: 25,
+      stateStore: {
+        load: () => ({
+          stillCycles: 0,
+          recoveryIndex: 1,
+          lastRecoveryAtMs: undefined,
+          stalledSinceMs: Date.now() - 1_000,
+        }),
+        save: () => {},
+      },
+      log: { ...silentLog, error: (...args) => errors.push(args.join(" ")) },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let tick = 0; tick < 4; tick++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    // The moving window resets the stall anchor, so the following still is
+    // new and has not been failing for the alert threshold yet.
+    expect(
+      errors.some((line) => line.includes("has stayed black / still")),
+    ).toBe(false);
+  });
+
+  it("counts consecutive recovery command failures in the log", async () => {
+    const errors: string[] = [];
+    const recoveries: CompositeFreezeRecovery[] = [];
+    const options = createWatcherOptions([still, still, still], {
+      intervalMs: 5,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
+      recover: async (recovery) => {
+        recoveries.push(recovery);
+        if (recoveries.length <= 2) {
+          throw new Error("systemctl restart failed");
+        }
+      },
+      log: { ...silentLog, error: (...args) => errors.push(args.join(" ")) },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let tick = 0; tick < 4; tick++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    expect(errors.some((line) => line.includes("1 consecutive failure"))).toBe(
+      true,
+    );
+    expect(errors.some((line) => line.includes("2 consecutive failure"))).toBe(
+      true,
+    );
+  });
+
   it("never recovers while the picture keeps moving", async () => {
     const options = createWatcherOptions([moving, moving, moving], {
       intervalMs: 5,
@@ -201,6 +299,7 @@ describe("startBroadcastFreezeWatchdog", () => {
             stillCycles: 0,
             recoveryIndex: 1,
             lastRecoveryAtMs: Date.now() - 60_000,
+            stalledSinceMs: undefined,
           }),
           save: () => {},
         },
@@ -234,8 +333,18 @@ describe("startBroadcastFreezeWatchdog", () => {
     // 静止が 2 周期分。以降の周期は測定が尽きて unknown になるが、ここでは
     // 保存されることだけを見ている。
     expect(saved.slice(0, 2)).toEqual([
-      { stillCycles: 1, recoveryIndex: 0, lastRecoveryAtMs: undefined },
-      { stillCycles: 2, recoveryIndex: 0, lastRecoveryAtMs: undefined },
+      {
+        stillCycles: 1,
+        recoveryIndex: 0,
+        lastRecoveryAtMs: undefined,
+        stalledSinceMs: expect.any(Number),
+      },
+      {
+        stillCycles: 2,
+        recoveryIndex: 0,
+        lastRecoveryAtMs: undefined,
+        stalledSinceMs: expect.any(Number),
+      },
     ]);
   });
 
@@ -266,6 +375,7 @@ describe("startBroadcastFreezeWatchdog", () => {
       stillCycles: 0,
       recoveryIndex: 0,
       lastRecoveryAtMs: undefined,
+      stalledSinceMs: undefined,
     });
   });
 
@@ -289,6 +399,7 @@ describe("startBroadcastFreezeWatchdog", () => {
           stillCycles: 0,
           recoveryIndex: 1,
           lastRecoveryAtMs: undefined,
+          stalledSinceMs: undefined,
         }),
         save: () => {},
       },

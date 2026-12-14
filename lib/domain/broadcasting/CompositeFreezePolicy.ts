@@ -33,12 +33,21 @@ export interface CompositeFreezeState {
   recoveryIndex: number;
   /** When the last recovery ran (`undefined` = nothing has run yet). */
   lastRecoveryAtMs: number | undefined;
+  /**
+   * When the current uninterrupted run of still observations began. Unlike
+   * `stillCycles`, this survives the streak reset after a recovery, so the
+   * watchdog can tell how long the picture has been failing to recover even
+   * while it keeps shaking the ladder. Cleared by a moving picture (and by the
+   * watchdog on an off-air cycle).
+   */
+  stalledSinceMs: number | undefined;
 }
 
 export const createCompositeFreezeState = (): CompositeFreezeState => ({
   stillCycles: 0,
   recoveryIndex: 0,
   lastRecoveryAtMs: undefined,
+  stalledSinceMs: undefined,
 });
 /**
  * One cycle's measurement of the delivered picture.
@@ -76,7 +85,11 @@ export const COMPOSITE_FREEZE_DEFAULT_CONFIG: CompositeFreezeConfig = {
   // a legitimately still stretch is excluded upstream by `isOnAirFromClock`
   // (its media clock does not advance), not by the streak length.
   cyclesRequired: 1,
-  recoveryCooldownMs: 60_000,
+  // A still window has already proven the composite stalled. The cooldown is
+  // only there to let a recovery settle before the next, deeper rung; a full
+  // minute spent waiting between rungs left the picture black for minutes
+  // after the 2026-12-14 freeze. 30s is enough for OBS/Xorg to come back.
+  recoveryCooldownMs: 30_000,
 };
 
 export type CompositeFreezeDecision = {
@@ -85,9 +98,13 @@ export type CompositeFreezeDecision = {
   action: CompositeFreezeRecovery | undefined;
 };
 
-const frozenState = (state: CompositeFreezeState): CompositeFreezeState => ({
+const frozenState = (
+  state: CompositeFreezeState,
+  nowMs: number,
+): CompositeFreezeState => ({
   ...state,
   stillCycles: state.stillCycles + 1,
+  stalledSinceMs: state.stalledSinceMs ?? nowMs,
 });
 
 const resetState = (): CompositeFreezeState => createCompositeFreezeState();
@@ -130,7 +147,7 @@ export const observeCompositeFreezeCycle = (
     state.lastRecoveryAtMs !== undefined &&
     cycle.nowMs - state.lastRecoveryAtMs < config.recoveryCooldownMs;
   if (stillCycles < config.cyclesRequired) {
-    return { state: frozenState(state), action: undefined };
+    return { state: frozenState(state, cycle.nowMs), action: undefined };
   }
   if (cooldownActive) {
     // The cooldown spaces recoveries; a still cycle observed inside it does
@@ -153,6 +170,9 @@ export const observeCompositeFreezeCycle = (
       // The cooldown is anchored to when the recovery actually runs, so the
       // measured picture has a fair chance to settle before the next rung.
       lastRecoveryAtMs: cycle.nowMs,
+      // Keep the original anchor across the streak reset: the watchdog uses it
+      // to report a picture that stays broken after the deepest rung.
+      stalledSinceMs: state.stalledSinceMs ?? cycle.nowMs,
     },
     action: COMPOSITE_FREEZE_RECOVERIES[rungIndex],
   };

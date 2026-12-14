@@ -39,17 +39,19 @@ describe("parseCompositeFreezeState", () => {
     );
   });
 
-  it("keeps a recorded rung and cooldown anchor", () => {
+  it("keeps a recorded rung, cooldown anchor and stall anchor", () => {
     expect(
       parseCompositeFreezeState({
         stillCycles: 2,
         recoveryIndex: 1,
         lastRecoveryAtMs: 1_800_000,
+        stalledSinceMs: 1_500_000,
       }),
     ).toEqual({
       stillCycles: 2,
       recoveryIndex: 1,
       lastRecoveryAtMs: 1_800_000,
+      stalledSinceMs: 1_500_000,
     });
   });
 
@@ -59,6 +61,7 @@ describe("parseCompositeFreezeState", () => {
         stillCycles: -1,
         recoveryIndex: "1",
         lastRecoveryAtMs: Number.NaN,
+        stalledSinceMs: 0,
       }),
     ).toEqual(createCompositeFreezeState());
   });
@@ -88,6 +91,7 @@ describe("loadCompositeFreezeState", () => {
       stillCycles: 1,
       recoveryIndex: 1,
       lastRecoveryAtMs: 60_000,
+      stalledSinceMs: 30_000,
     };
     saveCompositeFreezeState(filePath, state);
     expect(loadCompositeFreezeState(filePath)).toEqual(state);
@@ -113,6 +117,7 @@ describe("saveCompositeFreezeState", () => {
       stillCycles: 0,
       recoveryIndex: 2,
       lastRecoveryAtMs: 12_000,
+      stalledSinceMs: undefined,
     });
 
     expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual({
@@ -131,17 +136,20 @@ describe("saveCompositeFreezeState", () => {
       stillCycles: 3,
       recoveryIndex: 0,
       lastRecoveryAtMs: undefined,
+      stalledSinceMs: 60_000,
     });
     saveCompositeFreezeState(filePath, {
       stillCycles: 0,
       recoveryIndex: 1,
       lastRecoveryAtMs: 180_000,
+      stalledSinceMs: undefined,
     });
 
     expect(loadCompositeFreezeState(filePath)).toEqual({
       stillCycles: 0,
       recoveryIndex: 1,
       lastRecoveryAtMs: 180_000,
+      stalledSinceMs: undefined,
     });
   });
 });

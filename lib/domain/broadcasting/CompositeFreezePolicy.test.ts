@@ -62,6 +62,40 @@ describe("observeCompositeFreezeCycle", () => {
     expect(first.action).toBe("obs");
   });
 
+  it("keeps the stall anchor across recoveries until the picture moves", () => {
+    // `stillCycles` restarts after every recovery, but the watchdog needs to
+    // know how long the picture has been failing in total so it can report a
+    // freeze that survives even the deepest rung.
+    const first = stillStreak(createCompositeFreezeState(), 0, 1, {
+      cyclesRequired: 1,
+      recoveryCooldownMs: 0,
+    });
+    expect(first.action).toBe("obs");
+    expect(first.state.stalledSinceMs).toBe(stepMs(0));
+
+    const second = stillStreak(first.state, 1, 1, {
+      cyclesRequired: 1,
+      recoveryCooldownMs: 0,
+    });
+    expect(second.action).toBe("xorgAndObs");
+    expect(second.state.stillCycles).toBe(0);
+    expect(second.state.stalledSinceMs).toBe(stepMs(0));
+
+    const unknown = observeCompositeFreezeCycle(
+      second.state,
+      cycle("unknown", stepMs(2)),
+      { cyclesRequired: 1, recoveryCooldownMs: 0 },
+    );
+    expect(unknown.state.stalledSinceMs).toBe(stepMs(0));
+
+    const moved = observeCompositeFreezeCycle(
+      unknown.state,
+      cycle("moving", stepMs(3)),
+      { cyclesRequired: 1, recoveryCooldownMs: 0 },
+    );
+    expect(moved.state.stalledSinceMs).toBeUndefined();
+  });
+
   it("requires consecutive still cycles before any recovery runs", () => {
     const first = stillStreak(createCompositeFreezeState(), 0, 2);
     expect(first.action).toBeUndefined();
@@ -225,7 +259,7 @@ describe("observeCompositeFreezeCycle", () => {
     expect(first.state.recoveryIndex).toBe(1);
     expect(first.state.lastRecoveryAtMs).toBe(stepMs(0));
 
-    // Still two minutes later: the cooldown (60s) has elapsed since the first
+    // Still two minutes later: the cooldown (30s) has elapsed since the first
     // recovery, so the second rung runs.
     const second = observeCompositeFreezeCycle(
       first.state,
@@ -238,7 +272,7 @@ describe("observeCompositeFreezeCycle", () => {
     // runs (and the anchor does not move).
     const tooSoon = observeCompositeFreezeCycle(
       second.state,
-      cycle("still", stepMs(2) + 30_000),
+      cycle("still", stepMs(2) + 10_000),
       COMPOSITE_FREEZE_DEFAULT_CONFIG,
     );
     expect(tooSoon.action).toBeUndefined();
@@ -252,6 +286,6 @@ describe("observeCompositeFreezeCycle", () => {
       "xorgAndObs",
       "browserAndBroadcastStack",
     ]);
-    expect(COMPOSITE_FREEZE_DEFAULT_CONFIG.recoveryCooldownMs).toBe(60_000);
+    expect(COMPOSITE_FREEZE_DEFAULT_CONFIG.recoveryCooldownMs).toBe(30_000);
   });
 });
