@@ -246,14 +246,17 @@ describe("isNoVncReserveOwned", () => {
 describe("clearNoVncReserveOwner", () => {
   test("removes an existing marker and ignores a missing one", async () => {
     const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
     const { clearNoVncReserveOwner } = await import("./niconicoSession");
-    const path = `/tmp/opencode/novnc-owner-test-${process.pid}`;
-    fs.mkdirSync("/tmp/opencode", { recursive: true });
-    fs.writeFileSync(path, "123\n");
-    clearNoVncReserveOwner(path);
-    expect(fs.existsSync(path)).toBe(false);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "novnc-owner-"));
+    const markerPath = path.join(dir, "owner");
+    fs.writeFileSync(markerPath, "123\n");
+    clearNoVncReserveOwner(markerPath);
+    expect(fs.existsSync(markerPath)).toBe(false);
     // missing is a no-op
-    expect(() => clearNoVncReserveOwner(path)).not.toThrow();
+    expect(() => clearNoVncReserveOwner(markerPath)).not.toThrow();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 
