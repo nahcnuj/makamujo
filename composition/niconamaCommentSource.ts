@@ -66,9 +66,9 @@ export type NiconamaCommentSourceOptions = {
    */
   onSignedOut?: () => void | Promise<void>;
   /**
-   * サインアウト後に再ログインできたことを検知したとき（signed-out ->
-   * signed-in の遷移）。呼び出し側はサインイン用に起動した noVNC ビューアを
-   * 止める。表示 :11 と常駐ブラウザは止めない。
+   * サインイン中の各読み取りで呼ばれる（毎周期）。呼び出し側はサインイン用に
+   * 起動した noVNC ビューアが残っていれば止める（失敗時は再試行）。表示 :11 と
+   * 常駐ブラウザは止めない。
    */
   onSignedIn?: () => void | Promise<void>;
   /** テスト用。 */

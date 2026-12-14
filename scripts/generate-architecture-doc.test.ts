@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
+import { collectArchitectureSourceFacts } from "./architectureDocSource.ts";
 import { resolveMermaidAsset } from "./mermaidAsset.ts";
 
 const root = path.resolve(import.meta.dir, "..");
@@ -10,6 +11,7 @@ const html = readFileSync(
   "utf-8",
 );
 const dom = new JSDOM(html, { url: "https://example.com/" });
+const facts = collectArchitectureSourceFacts(root);
 const previousGlobals = new Map<string, PropertyDescriptor | undefined>();
 
 beforeAll(() => {
@@ -37,6 +39,16 @@ afterAll(() => {
   dom.window.close();
 });
 
+function bodyText(): string {
+  return dom.window.document.body.textContent ?? "";
+}
+
+function diagrams(): string[] {
+  return [...dom.window.document.querySelectorAll("pre.mermaid")].map(
+    (element) => element.textContent ?? "",
+  );
+}
+
 describe("docs/architecture.html", () => {
   it("loads the installed mermaid version with its integrity hash", () => {
     const asset = resolveMermaidAsset(root);
@@ -47,41 +59,73 @@ describe("docs/architecture.html", () => {
     expect(script).not.toBeNull();
     expect(script?.getAttribute("integrity")).toBe(asset.integrity);
     expect(script?.getAttribute("crossorigin")).toBe("anonymous");
-    expect(dom.window.document.body.textContent).toContain(
-      `mermaid@${asset.version}`,
-    );
+    expect(bodyText()).toContain(`mermaid@${asset.version}`);
   });
 
-  it("documents the implemented watch-page comment source", () => {
-    const text = dom.window.document.body.textContent ?? "";
-    const routeSource = readFileSync(
-      path.join(root, "routes/index.ts"),
-      "utf-8",
-    );
-    const commentMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"].filter(
-      (m) => new RegExp(`export\\s+const\\s+${m}\\b`).test(routeSource),
-    );
-    const expectedRoute =
-      commentMethods.length > 0 ? `${commentMethods.join("/")} /` : "(none)";
+  it("derives the entry point and package metadata from package.json", () => {
+    expect(facts.entryPath).toBeDefined();
+    const entry = facts.entryPath ?? "";
+    expect(bodyText()).toContain(entry);
+    expect(bodyText()).toContain(facts.packageJson.name ?? "");
+    expect(bodyText()).toContain(facts.packageJson.version ?? "");
+  });
 
-    expect(text).toContain("niconamaCommentSource");
-    expect(text).toContain("コメント/番組情報取得");
-    expect(text).toContain(expectedRoute);
-    expect(text).not.toContain("Playwright, 任意");
+  it("renders every scanned source path and export in the module section", () => {
+    const source = facts.sources.find(
+      (item) => item.path === "routes/index.ts",
+    );
+    expect(source).toBeDefined();
+    expect(source?.exports).toContain("POST");
+    expect(bodyText()).toContain("routes/index.ts");
+
+    const moduleDiagram = diagrams().find((text) =>
+      text.includes("routes/index.ts"),
+    );
+    expect(moduleDiagram).toBeDefined();
+    for (const fact of facts.sources.slice(0, 10)) {
+      expect(bodyText()).toContain(fact.path);
+    }
+  });
+
+  it("derives HTTP routes from source call sites instead of hardcoded paths", () => {
+    const routes = facts.sources.flatMap((item) => item.routes);
+    expect(routes.length).toBeGreaterThan(0);
+    const routeDiagram = diagrams().find((text) => text.includes("GET /api/"));
+    expect(routeDiagram).toBeDefined();
+    for (const route of routes) {
+      expect(routeDiagram).toContain(`${route.method} ${route.path}`);
+      expect(bodyText()).toContain(`${route.source}:${route.line}`);
+    }
+  });
+
+  it("derives environment variables from source references", () => {
+    const names = new Set(facts.sources.flatMap((item) => item.envVars));
+    expect(names.size).toBeGreaterThan(0);
+    const envDiagram = diagrams().find((text) => text.includes("NICONAMA_"));
+    expect(envDiagram).toBeDefined();
+    for (const name of names) {
+      expect(envDiagram).toContain(name);
+      expect(bodyText()).toContain(name);
+    }
+  });
+
+  it("derives workflow metadata from the Pages workflow", () => {
+    expect(facts.workflow.path).toBeDefined();
+    expect(facts.workflow.triggers).toContain("push");
+    expect(facts.workflow.commands).toContain(
+      "bun run generate-architecture-doc",
+    );
+    expect(bodyText()).toContain(facts.workflow.path ?? "");
+    for (const command of facts.workflow.commands ?? []) {
+      expect(bodyText()).toContain(command.split("\n")[0] ?? "");
+    }
+  });
+
+  it("does not contain stale hardcoded architecture labels", () => {
+    const text = bodyText();
     expect(text).not.toContain("PUT /api/comments");
-  });
-
-  it("renders the module diagram from the scanned source files", () => {
-    const diagrams = [
-      ...dom.window.document.querySelectorAll("pre.mermaid"),
-    ].map((element) => element.textContent ?? "");
-    const moduleDiagram =
-      diagrams.find((text) => text.startsWith("flowchart TB")) ?? "";
-
-    expect(moduleDiagram).toContain("niconamaCommentSource");
-    expect(moduleDiagram).toContain("obsSingleInstanceGuard");
-    expect(moduleDiagram).toContain("speech");
-    expect(moduleDiagram).toContain("tts");
+    expect(text).not.toContain("XSHM capture");
+    expect(text).not.toContain("わんコメ");
   });
 
   it("pins the pre-mermaid-12 layout, look and theme", () => {
@@ -97,10 +141,7 @@ describe("docs/architecture.html", () => {
   });
 
   it("contains diagrams that parse with the installed mermaid version", async () => {
-    const diagrams = [
-      ...dom.window.document.querySelectorAll("pre.mermaid"),
-    ].map((element) => element.textContent ?? "");
-    expect(diagrams).toHaveLength(4);
+    expect(diagrams()).toHaveLength(4);
 
     const { default: mermaid } = await import("mermaid");
     mermaid.initialize({
@@ -111,7 +152,7 @@ describe("docs/architecture.html", () => {
       look: "classic",
     });
 
-    for (const diagram of diagrams) {
+    for (const diagram of diagrams()) {
       const result = await mermaid.parse(diagram);
       expect(result.diagramType).not.toBe("");
     }

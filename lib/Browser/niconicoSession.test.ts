@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type CookieLike,
+  clearNoVncReserveOwner,
   hasNiconicoSession,
   isNoVncReserveOwned,
   LOGIN_DISPLAY,
@@ -230,6 +231,47 @@ describe("isNoVncReserveOwned", () => {
         isProcessAlive: () => true,
       }),
     ).toBe(false);
+  });
+
+  test("treats an invalid pid as not owned", () => {
+    expect(
+      isNoVncReserveOwned("owner", {
+        exists: () => true,
+        read: () => "not-a-pid",
+        isProcessAlive: () => true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("clearNoVncReserveOwner", () => {
+  test("removes an existing marker and ignores a missing one", () => {
+    const { files, fs } = createMemoryFileSystem();
+    files.set("owner", "123\n");
+
+    clearNoVncReserveOwner("owner", { remove: fs.remove });
+    expect(files.has("owner")).toBe(false);
+    expect(() =>
+      clearNoVncReserveOwner("owner", { remove: fs.remove }),
+    ).not.toThrow();
+  });
+
+  test("ignores a marker that disappears before removal", () => {
+    const remove = (): void => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+
+    expect(() => clearNoVncReserveOwner("owner", { remove })).not.toThrow();
+  });
+});
+
+describe("defaultNoVncReserveOwnerPath / lockPath", () => {
+  test("lock path is derived next to the owner marker", async () => {
+    const { defaultNoVncReserveOwnerPath, defaultNoVncViewerLockPath } =
+      await import("./niconicoSession");
+    expect(defaultNoVncReserveOwnerPath()).toBe("var/novnc-reserve-owner");
+    expect(defaultNoVncViewerLockPath()).toBe("var/novnc-reserve-owner.lock");
+    expect(defaultNoVncViewerLockPath("/tmp/owner")).toBe("/tmp/owner.lock");
   });
 });
 
