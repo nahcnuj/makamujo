@@ -131,51 +131,38 @@
       <p>コメント取得（配信ページ / わんコメ）から配信画面描画・番組情報/統計の取り込みまでの全体の流れです。</p>
       <pre class="mermaid">flowchart LR
   subgraph OBS[&quot;OBS (配信PC)&quot;]
-    CAP[&quot;XSHM capture
-(Xorg :10)&quot;]
+    CAP[&quot;XSHM capture\n(Xorg :10)&quot;]
   end
   subgraph HOST[&quot;配信ホスト (Bun / Hono プロセス)&quot;]
-    IDX[&quot;index.ts
-(入口・配線)&quot;]
-    COMP[&quot;composition/*
-(組み立て)&quot;]
-    ROUTES[&quot;routes/
-(HTTP API)&quot;]
-    CONSOLE[&quot;console/
-(管理UI/API)&quot;]
-    UI[&quot;src/ + routes/index
-(配信画面 UI)&quot;]
-    AGT[&quot;lib/Agent (MakaMujo)
-+ MarkovChainModel + TTS&quot;]
+    IDX[&quot;index.ts\n(入口・配線)&quot;]
+    COMP[&quot;composition/*\n(組み立て)&quot;]
+    ROUTES[&quot;routes/\n(HTTP API)&quot;]
+    CONSOLE[&quot;console/\n(管理UI/API)&quot;]
+    UI[&quot;src/ + routes/index\n(配信画面 UI)&quot;]
+    AGT[&quot;lib/Agent (MakaMujo)\n+ MarkovChainModel + TTS&quot;]
   end
   subgraph EXT[&quot;外部&quot;]
-    NICONICO[&quot;ニコニコ生放送
-(配信ページ / コメント)&quot;]
-    ONECOME[&quot;わんコメ
-(コメント/メタ POST)&quot;]
+    NICONICO[&quot;ニコニコ生放送\n(配信ページ / コメント)&quot;]
+    ONECOME[&quot;わんコメ\n(コメント/メタ POST)&quot;]
     VIEWER[&quot;視聴者ブラウザ&quot;]
   end
 
-  ONECOME --&gt;|&quot;PUT / (取得無効時)
-POST /api/meta&quot;| ROUTES
+  ONECOME --&gt;|&quot;POST/PUT / (取得無効時)\nPOST /api/meta&quot;| ROUTES
   ROUTES --&gt; IDX
   NICONICO --&gt;|&quot;配信ページ (ログイン/描画)&quot;| COMP
-  COMP --&gt;|&quot;コメント/番組情報取得
-(Playwright)&quot;| IDX
-  COMP --&gt;|&quot;統計読み取り
-(Playwright)&quot;| IDX
+  COMP --&gt;|&quot;コメント/番組情報取得\n(Playwright)&quot;| IDX
+  COMP --&gt;|&quot;統計読み取り\n(Playwright)&quot;| IDX
   IDX --&gt; COMP
   COMP --&gt; AGT
   AGT --&gt;|&quot;発話 (speech state)&quot;| IDX
-  IDX --&gt;|&quot;SSE / WebSocket
-state payload&quot;| UI
+  IDX --&gt;|&quot;SSE / WebSocket\nstate payload&quot;| UI
   UI --&gt;|&quot;配信画面 (HTTP)&quot;| CAP
   CAP --&gt;|&quot;RTMP(S)&quot;| NICONICO
   VIEWER --&gt;|&quot;視聴&quot;| NICONICO
   CONSOLE --&gt;|&quot;管理操作&quot;| IDX</pre>
       <p class="note">
         コメントと番組情報は、放送者としてログインした配信ページを常駐ブラウザで読み取る経路が
-        本番の主経路です（<code>NICONAMA_COMMENT_SOURCE_ENABLED=1</code>）。有効時は PUT /
+        本番の主経路です（<code>NICONAMA_COMMENT_SOURCE_ENABLED=1</code>）。有効時は <code>POST/PUT /</code>
         からのコメント転送を止めて二重処理を防ぎ、無効時はわんコメ経路を使います。
       </p>
     </section>
@@ -275,13 +262,13 @@ state payload&quot;| UI
 
     <section>
       <h2>4. コメントから発話・画面反映まで</h2>
-      <p>コメント（本番は配信ページからの取得、無効時はわんコメからの PUT）が、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
+      <p>コメント（本番は配信ページからの取得、無効時はわんコメからの <code>POST/PUT /</code>）が、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
       <pre class="mermaid">sequenceDiagram
   autonumber
   participant NIC as ニコニコ配信ページ (常駐ブラウザ)
   participant SRC as niconamaCommentSource
   participant OC as わんコメ (取得無効時)
-  participant API as ルート (PUT /)
+  participant API as ルート (POST/PUT /)
   participant CAS as CommentApplicationService
   participant AG as MakaMujo (Agent)
   participant SQ as SpeechQueue / TTS
@@ -292,7 +279,7 @@ state payload&quot;| UI
   NIC-&gt;&gt;SRC: コメント/番組情報を読み直す
   SRC-&gt;&gt;CAS: 新着コメントを postComments で取り込み
   SRC--&gt;&gt;PUB: 番組情報を niconama へマージ
-  OC-&gt;&gt;API: PUT / (comments[])
+  OC-&gt;&gt;API: POST/PUT / (comments[])
   API-&gt;&gt;CAS: コメント取り込み
   CAS-&gt;&gt;AG: listen(comments) / canSpeak 判定
   AG-&gt;&gt;AG: MarkovChainModel で返答生成
@@ -306,7 +293,7 @@ state payload&quot;| UI
   UI--&gt;&gt;UI: 字幕/状態を描画</pre>
       <ul>
         <li>配信ページからの取得: <code>composition/niconamaCommentSource.ts</code> が常駐ブラウザ（<code>composition/commentPageBrowser.ts</code> / <code>composition/chromiumCommentPageBrowser.ts</code>）でコメントと番組情報を読み直し、新着コメントを <code>index.ts</code> 経由で <code>CommentApplicationService.listen</code> へ渡す。カーソルを <code>var/</code> に永続化して再起動時の二重処理を防ぐ。</li>
-        <li>HTTP 受信: <code>routes/index.ts</code> (PUT / は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
+        <li>HTTP 受信: <code>routes/index.ts</code> (<code>POST/PUT /</code> は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
         <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
         <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
       </ul>
@@ -321,20 +308,13 @@ state payload&quot;| UI
         また、配信映像の停止（合成出力のフリーズ）を検知した場合は純粋ポリシーの判定に従い段階的に回復します。
       </p>
       <pre class="mermaid">flowchart LR
-  PAGE[&quot;配信ページ
-(nicolive)&quot;] --&gt;|&quot;Playwright で描画
-(30s周期, 開いたまま)&quot;| READ[&quot;composition/watchPageBrowser
-(read / measurePictureMotion)&quot;]
-  READ --&gt;|&quot;DisplayedStatistics&quot;| MERGE[&quot;assemblePublishedPayload
-(applyDisplayedStatistics)&quot;]
-  META[&quot;POST /api/meta
-(わんコメ)&quot;] --&gt;|&quot;番組情報/フォールバック&quot;| MERGE
+  PAGE[&quot;配信ページ\n(nicolive)&quot;] --&gt;|&quot;Playwright で描画\n(30s周期, 開いたまま)&quot;| READ[&quot;composition/watchPageBrowser\n(read / measurePictureMotion)&quot;]
+  READ --&gt;|&quot;DisplayedStatistics&quot;| MERGE[&quot;assemblePublishedPayload\n(applyDisplayedStatistics)&quot;]
+  META[&quot;POST /api/meta\n(わんコメ)&quot;] --&gt;|&quot;番組情報/フォールバック&quot;| MERGE
   MERGE --&gt; PAYLOAD[&quot;PublishedStreamPayload&quot;]
   PAYLOAD --&gt; SSE[&quot;SSE / WS / GET /api/meta&quot;]
-  READ --&gt;|&quot;motion (still/moving/unknown)&quot;| FREEZE[&quot;CompositeFreezePolicy
-(純粋ポリシー)&quot;]
-  FREEZE --&gt;|&quot;回復ラング&quot;| WD[&quot;broadcastFreezeWatchdog
-(systemd restart)&quot;]</pre>
+  READ --&gt;|&quot;motion (still/moving/unknown)&quot;| FREEZE[&quot;CompositeFreezePolicy\n(純粋ポリシー)&quot;]
+  FREEZE --&gt;|&quot;回復ラング&quot;| WD[&quot;broadcastFreezeWatchdog\n(systemd restart)&quot;]</pre>
       <ul>
         <li>統計の純関数: <code>lib/domain/broadcasting/watchPageStatistics.ts</code> / <code>lib/domain/publication/assemblePublishedPayload.ts</code></li>
         <li>コメント/番組情報の純関数: <code>lib/domain/comments/watchPageComments.ts</code> / <code>lib/domain/broadcasting/watchPageProgram.ts</code></li>

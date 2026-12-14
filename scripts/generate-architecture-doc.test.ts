@@ -54,8 +54,19 @@ describe("docs/architecture.html", () => {
 
   it("documents the implemented watch-page comment source", () => {
     const text = dom.window.document.body.textContent ?? "";
+    const routeSource = readFileSync(
+      path.join(root, "routes/index.ts"),
+      "utf-8",
+    );
+    const commentMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"].filter(
+      (m) => new RegExp(`export\\s+const\\s+${m}\\b`).test(routeSource),
+    );
+    const expectedRoute =
+      commentMethods.length > 0 ? `${commentMethods.join("/")} /` : "(none)";
+
     expect(text).toContain("niconamaCommentSource");
     expect(text).toContain("コメント/番組情報取得");
+    expect(text).toContain(expectedRoute);
     expect(text).not.toContain("Playwright, 任意");
     expect(text).not.toContain("PUT /api/comments");
   });

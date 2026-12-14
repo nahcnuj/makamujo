@@ -72,14 +72,58 @@ const binScripts = listFiles("bin", [".ts", ".sh"]).length;
 const scripts = listFiles("scripts", [".ts", ".sh"]);
 const applicationFiles = listFiles("lib/application", [".ts"]);
 
-// Module names (source file / directory basenames) used to render the module
-// diagram from the scanned source tree.
+function readSource(rel: string): string {
+  try {
+    return readFileSync(path.join(root, rel), "utf-8");
+  } catch {
+    return "";
+  }
+}
+
+function hasSource(rel: string): boolean {
+  return readSource(rel).length > 0;
+}
+
+function exportedHttpMethods(rel: string): string[] {
+  const src = readSource(rel);
+  return ["GET", "POST", "PUT", "PATCH", "DELETE"].filter((method) =>
+    new RegExp(String.raw`export\s+const\s+${method}\b`).test(src),
+  );
+}
+
+// Module names (source file / directory basenames) used to render diagrams from
+// the scanned source tree.
 const compositionModuleNames = compositionFiles.map((name) =>
   name.replace(/\.ts$/, ""),
 );
 const applicationModuleNames = applicationFiles
   .map((name) => name.replace(/\.ts$/, ""))
   .filter((name) => name !== "types");
+
+const indexSource = readSource("index.ts");
+const commentRouteMethods = exportedHttpMethods("routes/index.ts");
+const metaRouteMethods = exportedHttpMethods("routes/api/meta.ts");
+const hasNiconamaCommentSource =
+  hasSource("composition/niconamaCommentSource.ts") &&
+  indexSource.includes("niconamaCommentSource");
+const hasWatchPageStatisticsSource =
+  hasSource("composition/watchPageStatisticsSource.ts") &&
+  indexSource.includes("watchPageStatisticsSource");
+const hasFreezeWatchdog =
+  hasSource("composition/broadcastFreezeWatchdog.ts") &&
+  indexSource.includes("broadcastFreezeWatchdog");
+const hasConsole = hasSource("console/index.ts") || consoleSrcFiles.length > 0;
+const hasSseWs =
+  indexSource.includes("/api/ws") || indexSource.includes("text/event-stream");
+
+const commentRouteLabel =
+  commentRouteMethods.length > 0
+    ? `${commentRouteMethods.join("/")} / (取得無効時)`
+    : "(none)";
+const metaRouteLabel =
+  metaRouteMethods.length > 0
+    ? metaRouteMethods.map((m) => `${m} /api/meta`).join(", ")
+    : "POST /api/meta";
 
 const depAgt = pkg.dependencies?.["automated-gameplay-transmitter"] ?? "(none)";
 const depHono = pkg.dependencies?.hono ?? "(none)";
@@ -104,125 +148,178 @@ function mermaidNodeLines(names: string[]): string {
   return names.map((name) => `    ${name}["${name}"]`).join("\n");
 }
 
-// Mermaid diagrams. The module diagram is rendered from the scanned source
-// tree (its node lists are derived from the file/dir listings above), while
-// the flow diagrams describe the runtime flow and are kept in sync with the
-// source. The generator assembles them into the published page so the page
-// is regenerated on every main push.
-const diagramSystem = `
-flowchart LR
-  subgraph OBS["OBS (配信PC)"]
-    CAP["XSHM capture\n(Xorg :10)"]
-  end
-  subgraph HOST["配信ホスト (Bun / Hono プロセス)"]
-    IDX["index.ts\n(入口・配線)"]
-    COMP["composition/*\n(組み立て)"]
-    ROUTES["routes/\n(HTTP API)"]
-    CONSOLE["console/\n(管理UI/API)"]
-    UI["src/ + routes/index\n(配信画面 UI)"]
-    AGT["lib/Agent (MakaMujo)\n+ MarkovChainModel + TTS"]
-  end
-  subgraph EXT["外部"]
-    NICONICO["ニコニコ生放送\n(配信ページ / コメント)"]
-    ONECOME["わんコメ\n(コメント/メタ POST)"]
-    VIEWER["視聴者ブラウザ"]
-  end
+// Mermaid diagrams. Node/module names are derived from the scanned source
+// tree and source-presence checks above. Edges describe runtime flow and should
+// be kept consistent with the code; node identifiers/labels come from source
+// facts (file names, exported HTTP methods, detected modules) so the generator
+// reflects the current source rather than hard-coding stale names.
+const diagramSystem = (() => {
+  const lines: string[] = ["flowchart LR"];
+  lines.push(`  subgraph OBS["OBS (配信PC)"]`);
+  lines.push(`    CAP["XSHM capture\\n(Xorg :10)"]`);
+  lines.push("  end");
+  lines.push(`  subgraph HOST["配信ホスト (Bun / Hono プロセス)"]`);
+  lines.push(`    IDX["index.ts\\n(入口・配線)"]`);
+  if (compositionModuleNames.length > 0) {
+    lines.push(`    COMP["composition/*\\n(組み立て)"]`);
+  }
+  lines.push(`    ROUTES["routes/\\n(HTTP API)"]`);
+  if (hasConsole) {
+    lines.push(`    CONSOLE["console/\\n(管理UI/API)"]`);
+  }
+  lines.push(`    UI["src/ + routes/index\\n(配信画面 UI)"]`);
+  lines.push(`    AGT["lib/Agent (MakaMujo)\\n+ MarkovChainModel + TTS"]`);
+  lines.push("  end");
+  lines.push(`  subgraph EXT["外部"]`);
+  lines.push(`    NICONICO["ニコニコ生放送\\n(配信ページ / コメント)"]`);
+  lines.push(`    ONECOME["わんコメ\\n(コメント/メタ POST)"]`);
+  lines.push(`    VIEWER["視聴者ブラウザ"]`);
+  lines.push("  end");
+  lines.push("");
+  lines.push(
+    `  ONECOME -->|"${commentRouteLabel}\\n${metaRouteLabel}"| ROUTES`,
+  );
+  lines.push("  ROUTES --> IDX");
+  if (hasNiconamaCommentSource && compositionModuleNames.length > 0) {
+    lines.push(`  NICONICO -->|"配信ページ (ログイン/描画)"| COMP`);
+    lines.push(`  COMP -->|"コメント/番組情報取得\\n(Playwright)"| IDX`);
+  }
+  if (hasWatchPageStatisticsSource && compositionModuleNames.length > 0) {
+    lines.push(`  COMP -->|"統計読み取り\\n(Playwright)"| IDX`);
+  }
+  if (compositionModuleNames.length > 0) {
+    lines.push("  IDX --> COMP");
+    lines.push("  COMP --> AGT");
+  } else {
+    lines.push("  IDX --> AGT");
+  }
+  lines.push(`  AGT -->|"発話 (speech state)"| IDX`);
+  if (hasSseWs) {
+    lines.push(`  IDX -->|"SSE / WebSocket\\nstate payload"| UI`);
+  } else {
+    lines.push(`  IDX -->|"state payload"| UI`);
+  }
+  lines.push(`  UI -->|"配信画面 (HTTP)"| CAP`);
+  lines.push(`  CAP -->|"RTMP(S)"| NICONICO`);
+  lines.push(`  VIEWER -->|"視聴"| NICONICO`);
+  if (hasConsole) {
+    lines.push(`  CONSOLE -->|"管理操作"| IDX`);
+  }
+  return lines.join("\n").trim();
+})();
 
-  ONECOME -->|"PUT / (取得無効時)\nPOST /api/meta"| ROUTES
-  ROUTES --> IDX
-  NICONICO -->|"配信ページ (ログイン/描画)"| COMP
-  COMP -->|"コメント/番組情報取得\n(Playwright)"| IDX
-  COMP -->|"統計読み取り\n(Playwright)"| IDX
-  IDX --> COMP
-  COMP --> AGT
-  AGT -->|"発話 (speech state)"| IDX
-  IDX -->|"SSE / WebSocket\nstate payload"| UI
-  UI -->|"配信画面 (HTTP)"| CAP
-  CAP -->|"RTMP(S)"| NICONICO
-  VIEWER -->|"視聴"| NICONICO
-  CONSOLE -->|"管理操作"| IDX
-`.trim();
+const diagramModules = (() => {
+  const lines: string[] = ["flowchart TB"];
+  lines.push(`  subgraph entry["入口"]`);
+  lines.push(`    INDEX["index.ts"]`);
+  lines.push("  end");
+  lines.push(`  subgraph composition["composition/ (配線・副作用)"]`);
+  lines.push(mermaidNodeLines(compositionModuleNames));
+  lines.push("  end");
+  lines.push(`  subgraph app["lib/application (アプリ層)"]`);
+  lines.push(mermaidNodeLines(applicationModuleNames));
+  lines.push("  end");
+  lines.push(`  subgraph domain["lib/domain (純関数ポリシー)"]`);
+  lines.push(mermaidNodeLines(libDomain));
+  lines.push("  end");
+  lines.push(`  subgraph agent["lib/Agent + model + TTS + browser"]`);
+  lines.push(`    MAKA["MakaMujo (Agent)"]`);
+  lines.push(`    MKV["MarkovChainModel"]`);
+  lines.push(`    TTS["TTS (OpenJTalk/ALSA)"]`);
+  lines.push(`    BRS["Browser (chromium, socket, heartbeat)"]`);
+  lines.push("  end");
+  lines.push(`  subgraph ui["UI / routes"]`);
+  lines.push(`    ROUTE["routes/ (index, api/*)"]`);
+  lines.push(`    SRC["src/ (Hono JSX 配信画面)"]`);
+  if (hasConsole) lines.push(`    CONS["console/ (管理コンソール)"]`);
+  lines.push("  end");
+  lines.push("");
+  if (compositionModuleNames.length > 0) {
+    lines.push("  INDEX --> composition");
+    lines.push("  composition --> app");
+    lines.push("  composition --> agent");
+    lines.push("  app --> domain");
+  } else {
+    lines.push("  INDEX --> app");
+    lines.push("  app --> domain");
+  }
+  lines.push("  app --> agent");
+  lines.push("  INDEX --> ROUTE");
+  if (hasConsole) lines.push("  INDEX --> CONS");
+  lines.push("  ROUTE --> SRC");
+  lines.push("  MAKA --> MKV");
+  lines.push("  MAKA --> TTS");
+  lines.push("  MAKA --> BRS");
+  return lines.join("\n").trim();
+})();
 
-const diagramModules = `
-flowchart TB
-  subgraph entry["入口"]
-    INDEX["index.ts"]
-  end
-  subgraph composition["composition/ (配線・副作用)"]
-${mermaidNodeLines(compositionModuleNames)}
-  end
-  subgraph app["lib/application (アプリ層)"]
-${mermaidNodeLines(applicationModuleNames)}
-  end
-  subgraph domain["lib/domain (純関数ポリシー)"]
-${mermaidNodeLines(libDomain)}
-  end
-  subgraph agent["lib/Agent + model + TTS + browser"]
-    MAKA["MakaMujo (Agent)"]
-    MKV["MarkovChainModel"]
-    TTS["TTS (OpenJTalk/ALSA)"]
-    BRS["Browser (chromium, socket, heartbeat)"]
-  end
-  subgraph ui["UI / routes"]
-    ROUTE["routes/ (index, api/*)"]
-    SRC["src/ (Hono JSX 配信画面)"]
-    CONS["console/ (管理コンソール)"]
-  end
+const diagramComment = (() => {
+  const commentRoute = commentRouteLabel.replace(" (取得無効時)", "");
+  const lines: string[] = ["sequenceDiagram", "  autonumber"];
+  if (hasNiconamaCommentSource) {
+    lines.push(`  participant NIC as ニコニコ配信ページ (常駐ブラウザ)`);
+    lines.push(`  participant SRC as niconamaCommentSource`);
+  }
+  lines.push(`  participant OC as わんコメ (取得無効時)`);
+  lines.push(`  participant API as ルート (${commentRoute})`);
+  lines.push(`  participant CAS as CommentApplicationService`);
+  lines.push(`  participant AG as MakaMujo (Agent)`);
+  lines.push(`  participant SQ as SpeechQueue / TTS`);
+  lines.push(`  participant PUB as assemblePublishedPayload`);
+  lines.push(`  participant SSE as SSE/WS broadcast`);
+  lines.push(`  participant UI as 配信画面 (src/)`);
+  lines.push("");
+  if (hasNiconamaCommentSource) {
+    lines.push(`  NIC->>SRC: コメント/番組情報を読み直す`);
+    lines.push(`  SRC->>CAS: 新着コメントを postComments で取り込み`);
+    lines.push(`  SRC-->>PUB: 番組情報を niconama へマージ`);
+  }
+  lines.push(`  OC->>API: ${commentRoute} (comments[])`);
+  lines.push(`  API->>CAS: コメント取り込み`);
+  lines.push(`  CAS->>AG: listen(comments) / canSpeak 判定`);
+  lines.push(`  AG->>AG: MarkovChainModel で返答生成`);
+  lines.push(`  AG->>SQ: speech(text)`);
+  lines.push(`  SQ->>SQ: OpenJTalk -> 再生 (TTS)`);
+  lines.push(`  SQ-->>AG: 発話完了`);
+  lines.push(`  AG-->>API: speech state 更新`);
+  lines.push(`  API->>PUB: 現在状態を集約`);
+  lines.push(`  PUB-->>SSE: PublishedStreamPayload`);
+  lines.push(`  SSE-->>UI: state (speech, niconama, history...)`);
+  lines.push(`  UI-->>UI: 字幕/状態を描画`);
+  return lines.join("\n").trim();
+})();
 
-  INDEX --> composition
-  composition --> app
-  composition --> agent
-  app --> domain
-  app --> agent
-  INDEX --> ROUTE
-  INDEX --> CONS
-  ROUTE --> SRC
-  MAKA --> MKV
-  MAKA --> TTS
-  MAKA --> BRS
-`.trim();
-
-const diagramComment = `
-sequenceDiagram
-  autonumber
-  participant NIC as ニコニコ配信ページ (常駐ブラウザ)
-  participant SRC as niconamaCommentSource
-  participant OC as わんコメ (取得無効時)
-  participant API as ルート (PUT /)
-  participant CAS as CommentApplicationService
-  participant AG as MakaMujo (Agent)
-  participant SQ as SpeechQueue / TTS
-  participant PUB as assemblePublishedPayload
-  participant SSE as SSE/WS broadcast
-  participant UI as 配信画面 (src/)
-
-  NIC->>SRC: コメント/番組情報を読み直す
-  SRC->>CAS: 新着コメントを postComments で取り込み
-  SRC-->>PUB: 番組情報を niconama へマージ
-  OC->>API: PUT / (comments[])
-  API->>CAS: コメント取り込み
-  CAS->>AG: listen(comments) / canSpeak 判定
-  AG->>AG: MarkovChainModel で返答生成
-  AG->>SQ: speech(text)
-  SQ->>SQ: OpenJTalk -> 再生 (TTS)
-  SQ-->>AG: 発話完了
-  AG-->>API: speech state 更新
-  API->>PUB: 現在状態を集約
-  PUB-->>SSE: PublishedStreamPayload
-  SSE-->>UI: state (speech, niconama, history...)
-  UI-->>UI: 字幕/状態を描画
-`.trim();
-
-const diagramStats = `
-flowchart LR
-  PAGE["配信ページ\n(nicolive)"] -->|"Playwright で描画\n(30s周期, 開いたまま)"| READ["composition/watchPageBrowser\n(read / measurePictureMotion)"]
-  READ -->|"DisplayedStatistics"| MERGE["assemblePublishedPayload\n(applyDisplayedStatistics)"]
-  META["POST /api/meta\n(わんコメ)"] -->|"番組情報/フォールバック"| MERGE
-  MERGE --> PAYLOAD["PublishedStreamPayload"]
-  PAYLOAD --> SSE["SSE / WS / GET /api/meta"]
-  READ -->|"motion (still/moving/unknown)"| FREEZE["CompositeFreezePolicy\n(純粋ポリシー)"]
-  FREEZE -->|"回復ラング"| WD["broadcastFreezeWatchdog\n(systemd restart)"]
-`.trim();
+const diagramStats = (() => {
+  const lines: string[] = ["flowchart LR"];
+  const watchBrowserName = compositionModuleNames.includes("watchPageBrowser")
+    ? "composition/watchPageBrowser"
+    : "composition/watchPageStatisticsSource";
+  lines.push(
+    `  PAGE["配信ページ\\n(nicolive)"] -->|"Playwright で描画\\n(30s周期, 開いたまま)"| READ["${watchBrowserName}\\n(read / measurePictureMotion)"]`,
+  );
+  lines.push(
+    `  READ -->|"DisplayedStatistics"| MERGE["assemblePublishedPayload\\n(applyDisplayedStatistics)"]`,
+  );
+  lines.push(
+    `  META["${metaRouteLabel}\\n(わんコメ)"] -->|"番組情報/フォールバック"| MERGE`,
+  );
+  lines.push(`  MERGE --> PAYLOAD["PublishedStreamPayload"]`);
+  lines.push(`  PAYLOAD --> SSE["SSE / WS / GET /api/meta"]`);
+  if (hasFreezeWatchdog) {
+    lines.push(
+      `  READ -->|"motion (still/moving/unknown)"| FREEZE["CompositeFreezePolicy\\n(純粋ポリシー)"]`,
+    );
+    const watchdogName = compositionModuleNames.includes(
+      "broadcastFreezeWatchdog",
+    )
+      ? "broadcastFreezeWatchdog"
+      : "freezeWatchdog";
+    lines.push(
+      `  FREEZE -->|"回復ラング"| WD["${watchdogName}\\n(systemd restart)"]`,
+    );
+  }
+  return lines.join("\n").trim();
+})();
 
 const moduleRows: Array<[string, string]> = [
   [
@@ -397,7 +494,7 @@ const html = `<!doctype html>
       <pre class="mermaid">${esc(diagramSystem)}</pre>
       <p class="note">
         コメントと番組情報は、放送者としてログインした配信ページを常駐ブラウザで読み取る経路が
-        本番の主経路です（<code>NICONAMA_COMMENT_SOURCE_ENABLED=1</code>）。有効時は PUT /
+        本番の主経路です（<code>NICONAMA_COMMENT_SOURCE_ENABLED=1</code>）。有効時は <code>${esc(commentRouteLabel.replace(" (取得無効時)", ""))}</code>
         からのコメント転送を止めて二重処理を防ぎ、無効時はわんコメ経路を使います。
       </p>
     </section>
@@ -422,11 +519,11 @@ ${moduleRowsHtml}
 
     <section>
       <h2>4. コメントから発話・画面反映まで</h2>
-      <p>コメント（本番は配信ページからの取得、無効時はわんコメからの PUT）が、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
+      <p>コメント（本番は配信ページからの取得、無効時はわんコメからの <code>${esc(commentRouteLabel.replace(" (取得無効時)", ""))}</code>）が、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
       <pre class="mermaid">${esc(diagramComment)}</pre>
       <ul>
         <li>配信ページからの取得: <code>composition/niconamaCommentSource.ts</code> が常駐ブラウザ（<code>composition/commentPageBrowser.ts</code> / <code>composition/chromiumCommentPageBrowser.ts</code>）でコメントと番組情報を読み直し、新着コメントを <code>index.ts</code> 経由で <code>CommentApplicationService.listen</code> へ渡す。カーソルを <code>var/</code> に永続化して再起動時の二重処理を防ぐ。</li>
-        <li>HTTP 受信: <code>routes/index.ts</code> (PUT / は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
+        <li>HTTP 受信: <code>routes/index.ts</code> (<code>${esc(commentRouteLabel.replace(" (取得無効時)", ""))}</code> は取得無効時のみ) と <code>routes/api/speech-history.ts</code> (GET) など。</li>
         <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
         <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
       </ul>
