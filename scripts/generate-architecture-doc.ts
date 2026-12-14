@@ -113,14 +113,15 @@ flowchart LR
 
   ONECOME -->|"POST /api/comments\nPOST /api/meta"| ROUTES
   ROUTES --> IDX
+  NICONICO -->|"配信ページ (描画)"| COMP
+  COMP -->|"コメント/番組情報取得\n(Playwright, 任意)"| IDX
+  COMP -->|"統計読み取り\n(Playwright)"| IDX
   IDX --> COMP
   COMP --> AGT
   AGT -->|"発話 (speech state)"| IDX
   IDX -->|"SSE / WebSocket\nstate payload"| UI
   UI -->|"配信画面 (HTTP)"| CAP
   CAP -->|"RTMP(S)"| NICONICO
-  NICONICO -->|"配信ページ (描画)"| COMP
-  COMP -->|"統計読み取り\n(Playwright)"| IDX
   VIEWER -->|"視聴"| NICONICO
   CONSOLE -->|"管理操作"| IDX
 `.trim();
@@ -136,6 +137,7 @@ flowchart TB
     IDLE["idleSpeechTimer"]
     WPS["watchPageStatisticsSource"]
     WPB["watchPageBrowser / chromiumWatchPageBrowser"]
+    NCS["niconamaCommentSource\n(commentPageBrowser)"]
     CFW["broadcastFreezeWatchdog"]
   end
   subgraph app["lib/application (アプリ層)"]
