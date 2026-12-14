@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type CookieLike,
+  clearNoVncReserveOwner,
   hasNiconicoSession,
   isNoVncReserveOwned,
   LOGIN_DISPLAY,
@@ -244,19 +245,23 @@ describe("isNoVncReserveOwned", () => {
 });
 
 describe("clearNoVncReserveOwner", () => {
-  test("removes an existing marker and ignores a missing one", async () => {
-    const fs = await import("node:fs");
-    const os = await import("node:os");
-    const path = await import("node:path");
-    const { clearNoVncReserveOwner } = await import("./niconicoSession");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "novnc-owner-"));
-    const markerPath = path.join(dir, "owner");
-    fs.writeFileSync(markerPath, "123\n");
-    clearNoVncReserveOwner(markerPath);
-    expect(fs.existsSync(markerPath)).toBe(false);
-    // missing is a no-op
-    expect(() => clearNoVncReserveOwner(markerPath)).not.toThrow();
-    fs.rmSync(dir, { recursive: true, force: true });
+  test("removes an existing marker and ignores a missing one", () => {
+    const { files, fs } = createMemoryFileSystem();
+    files.set("owner", "123\n");
+
+    clearNoVncReserveOwner("owner", { remove: fs.remove });
+    expect(files.has("owner")).toBe(false);
+    expect(() =>
+      clearNoVncReserveOwner("owner", { remove: fs.remove }),
+    ).not.toThrow();
+  });
+
+  test("ignores a marker that disappears before removal", () => {
+    const remove = (): void => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+
+    expect(() => clearNoVncReserveOwner("owner", { remove })).not.toThrow();
   });
 });
 
