@@ -163,6 +163,50 @@ describe("judgePictureMotion", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("reads an advancing clock with no decoded picture frames as still", () => {
+    // 2026-12-14 夜: 音声は流れて media clock も進むのに、映像トラックが
+    // 黒いまま 1 枚も描画されない。#1770 の黒判定（sampledFrames >= 2）では
+    // 判定不能になり、watchdog が回復ラングを上げられなかった。
+    expect(
+      judgePictureMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          blackFrames: 0,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe("still");
+    // 黒い 1 枚だけが提示された場合も、3 秒の窓で実質的に停止している。
+    expect(
+      judgePictureMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 1,
+          blackFrames: 1,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe("still");
+  });
+
+  it("keeps discarding undecodable picture frames when the clock stopped", () => {
+    // clock が止まっている一枚絵は放映外（番組終了等）なので回復対象にしない。
+    expect(
+      judgePictureMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          blackFrames: 0,
+          clockAdvancedSeconds: 0,
+        }),
+      ),
+    ).toBeUndefined();
+  });
 });
 
 describe("isPictureBlack", () => {

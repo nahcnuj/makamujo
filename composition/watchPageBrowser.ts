@@ -200,6 +200,19 @@ export const judgePictureMotion = (
   if (isPictureBlack(motion)) {
     return "still";
   }
+  // 音声 / media clock は進むのに映像トラックが 1 枚も（あるいは 1 枚だけ）
+  // 描画できない「映像のみ黒」では sampledFrames が 0 のままになる。
+  // #1770 の黒判定は sampledFrames >= 2 を要求するためこの形を判定不能として
+  // 捨て、回復ラングが一度も上がらなかった（2026-12-14 夜）。放映中に
+  // フレームがほぼ出ないのは合成出力の故障なので静止として回復の根拠にする。
+  // clock が止まっている放映外の一枚絵は従来どおり対象外。
+  if (
+    motion.sampledFrames !== undefined &&
+    motion.sampledFrames < 2 &&
+    motion.clockAdvancedSeconds > CLOCK_ADVANCE_MIN_SECONDS
+  ) {
+    return "still";
+  }
   if (motion.comparedFrames < 1) {
     return undefined;
   }
