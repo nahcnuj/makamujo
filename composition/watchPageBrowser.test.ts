@@ -6,6 +6,7 @@ import {
   isOnAirFromClock,
   isPictureBlack,
   isPlayerAdvertisement,
+  isUnresponsivePlaybackMotion,
   isWatchPageReadable,
   judgePictureMotion,
   PICTURE_BLACK_FRAME_RATIO,
@@ -206,6 +207,94 @@ describe("judgePictureMotion", () => {
         }),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("isUnresponsivePlaybackMotion", () => {
+  it("treats a window with no frames and no clock advance as unresponsive", () => {
+    expect(
+      isUnresponsivePlaybackMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          blackFrames: 0,
+          clockAdvancedSeconds: 0,
+          windowMs: 3000,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("treats a missing sampledFrames field the same as zero", () => {
+    expect(
+      isUnresponsivePlaybackMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: undefined,
+          blackFrames: undefined,
+          clockAdvancedSeconds: 0,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match an ended-program still image that rendered frames", () => {
+    expect(
+      isUnresponsivePlaybackMotion(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 0,
+          sampledFrames: 60,
+          blackFrames: 0,
+          clockAdvancedSeconds: 0,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not match a normal moving window", () => {
+    expect(isUnresponsivePlaybackMotion(motion())).toBe(false);
+  });
+
+  it("does not match tainted or advertisement windows", () => {
+    expect(
+      isUnresponsivePlaybackMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          clockAdvancedSeconds: 0,
+          tainted: true,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isUnresponsivePlaybackMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          clockAdvancedSeconds: 0,
+          sawAdvertisement: true,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not match a too-short window", () => {
+    expect(
+      isUnresponsivePlaybackMotion(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          clockAdvancedSeconds: 0,
+          windowMs: 500,
+        }),
+      ),
+    ).toBe(false);
   });
 });
 

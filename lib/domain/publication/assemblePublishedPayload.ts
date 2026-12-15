@@ -369,11 +369,11 @@ export const assemblePublishedPayload = (
           ),
     canSpeak: (base.canSpeak as boolean | undefined) ?? input.streamer.canSpeak,
     currentGame: base.currentGame ?? input.streamer.currentGame ?? null,
-    nGram:
-      (base.nGram as number | undefined) ?? input.streamer.currentNGramSize,
-    nGramRaw:
-      (base.nGramRaw as number | undefined) ??
-      input.streamer.currentNGramSizeRaw,
+    // nGram is derived from the agent's observed comment number. The live
+    // streamer value must win over a stale value carried in lastPublished,
+    // otherwise the rainbow voltage bar freezes after the first publish.
+    nGram: input.streamer.currentNGramSize,
+    nGramRaw: input.streamer.currentNGramSizeRaw,
     speech: base.speech ?? input.speechState,
     speechHistory: speechHistorySource.slice(0, historySseSize),
     supportAnnouncements: (input.streamer.supportAnnouncements ?? []).slice(),

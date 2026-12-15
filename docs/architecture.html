@@ -95,7 +95,7 @@
       <p class="lead">リポジトリのソースコードから生成した、現時点の設計ドキュメントです。</p>
       <p class="meta">
         <span class="pill">自動生成</span>
-        生成日: <code>2026-12-14</code>
+        生成日: <code>2026-12-15</code>
         / 対象: <code>@nahcnuj/makamujo</code> <code>0.1.0</code>
         / 生成元: <code>scripts/generate-architecture-doc.ts</code>
       </p>
@@ -689,7 +689,7 @@
 <tr><td><code>composition/obsSingleInstanceGuard.ts</code></td><td>OBS の二重起動を防ぎ、配信画面へのダイアログ映り込みを断つ。</td><td><code>DEFAULT_OBS_RECLAIM_GRACE_MS, DEFAULT_OBS_SINGLE_INSTANCE_POLL_MS, DEFAULT_OBS_SINGLE_INSTANCE_WAIT_MS, ObsInstance, ObsInstanceSignal, ObsSingleInstanceDecision, ObsSingleInstanceGuardOptions, ObsSingleInstanceGuardPorts, parseObsInstances, readObsInstancesFromProcNetUnix, resolveObsSingleInstanceGuardEnv, waitForExclusiveObsInstance</code></td><td>1</td></tr>
 <tr><td><code>composition/signInViewer.ts</code></td><td>noVNC（表示 :11）のビューアのライフサイクル。</td><td><code>SignInViewer, SignInViewerOptions, createSignInViewer</code></td><td>1</td></tr>
 <tr><td><code>composition/streamDisplayGuard.ts</code></td><td>OBS の UI / ダイアログを配信映像の切り出し領域から追い出す。</td><td><code>RunningStreamDisplayGuard, STREAM_DISPLAY_CAPTURE_REGION, STREAM_DISPLAY_SAFE_POSITION, StreamDisplayCommandResult, StreamDisplayCommandRunner, StreamDisplayGuardOptions, StreamDisplayGuardPorts, StreamDisplayWindow, StreamDisplayWindowMove, createXdotoolStreamDisplayGuardPorts, isObsWindow, parseXdotoolGeometry, planStreamDisplayMoves, runStreamDisplayGuardOnce, startStreamDisplayGuard</code></td><td>1</td></tr>
-<tr><td><code>composition/watchPageBrowser.ts</code></td><td>配信ページを描画したブラウザ実体の契約。統計行を読む責務だけを持つ。</td><td><code>AdvertisementWaitOptions, CLOCK_ADVANCE_MIN_SECONDS, DEFAULT_NICONAMA_WATCH_PAGE_URL, PICTURE_BLACK_FRAME_RATIO, PICTURE_BLACK_LUMINANCE_THRESHOLD, PICTURE_STILL_FPS_THRESHOLD, PictureMotion, PlayableVideo, WATCH_PAGE_READ_INTERVAL_MS, WatchPageBrowser, WatchPageRawReading, WatchPageVideoState, isAnyPlayerAdvertisementPlaying, isOnAirFromClock, isPictureBlack, isPlayerAdvertisement, isWatchPageReadable, judgePictureMotion, startVideoPlayback, toDisplayedStatistics, waitForAdvertisementEnd</code></td><td>1</td></tr>
+<tr><td><code>composition/watchPageBrowser.ts</code></td><td>配信ページを描画したブラウザ実体の契約。統計行を読む責務だけを持つ。</td><td><code>AdvertisementWaitOptions, CLOCK_ADVANCE_MIN_SECONDS, DEFAULT_NICONAMA_WATCH_PAGE_URL, PICTURE_BLACK_FRAME_RATIO, PICTURE_BLACK_LUMINANCE_THRESHOLD, PICTURE_STILL_FPS_THRESHOLD, PictureMotion, PlayableVideo, WATCH_PAGE_READ_INTERVAL_MS, WatchPageBrowser, WatchPageRawReading, WatchPageVideoState, isAnyPlayerAdvertisementPlaying, isOnAirFromClock, isPictureBlack, isPlayerAdvertisement, isUnresponsivePlaybackMotion, isWatchPageReadable, judgePictureMotion, startVideoPlayback, toDisplayedStatistics, waitForAdvertisementEnd</code></td><td>1</td></tr>
 <tr><td><code>composition/watchPageStatisticsSource.ts</code></td><td>統計の供給源。index.ts からブラウザの配線とログ制御を追い出す。</td><td><code>WatchPageStatisticsSource, WatchPageStatisticsSourceOptions, startWatchPageStatisticsSource</code></td><td>4</td></tr>
 <tr><td><code>console/index.ts</code></td><td>Start the console server.</td><td><code>ConsoleServer, StartConsoleServerOptions, startConsoleServer</code></td><td>9</td></tr>
 <tr><td><code>console/src/AgentStatus/AgentStatus.tsx</code></td><td>Publish the SSE endpoint on `window` so it can be read from the browser</td><td><code>AgentStatus</code></td><td>10</td></tr>
@@ -1209,7 +1209,7 @@ fi</code></pre>
     </section>
   </main>
   <footer class="wrap">
-    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on 2026-12-14.</p>
+    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on 2026-12-15.</p>
   </footer>
 
   <!--

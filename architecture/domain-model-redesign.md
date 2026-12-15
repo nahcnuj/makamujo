@@ -341,16 +341,16 @@ agentBase = normalize(agentStreamState) as object | {}
 
 **重要**: `lastPublished` が非 null のとき、**`niconama` は base のみ**。内部 agent の meta を niconama にマージしない。
 
-| 出力フィールド       | 規則                                                               |
-| -------------------- | ------------------------------------------------------------------ |
-| `niconama`           | `base.niconama ?? {}`                                              |
-| `canSpeak`           | `base.canSpeak ?? streamer.canSpeak`                               |
-| `currentGame`        | `base.currentGame ?? streamer.currentGame ?? null`                 |
-| `nGram` / `nGramRaw` | `base.* ?? streamer.currentNGram*`                                 |
-| `speech`             | `base.speech ?? speechState`（`{ speech, silent }`）               |
-| `speechHistory`      | base が配列ならそれ、否则 history。`.slice(0, 20)`                 |
-| `replyTargetComment` | base にあればそれ、**なければ agentBase**（streamer ではない）     |
-| `commentCount`       | `base.commentCount ?? streamer.streamState?.meta?.total?.comments` |
+| 出力フィールド       | 規則                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| `niconama`           | `base.niconama ?? {}`                                                                     |
+| `canSpeak`           | `base.canSpeak ?? streamer.canSpeak`                                                      |
+| `currentGame`        | `base.currentGame ?? streamer.currentGame ?? null`                                        |
+| `nGram` / `nGramRaw` | `streamer.currentNGram*`（live agent が正。lastPublished に古い値が残っても上書きしない） |
+| `speech`             | `base.speech ?? speechState`（`{ speech, silent }`）                                      |
+| `speechHistory`      | base が配列ならそれ、否则 history。`.slice(0, 20)`                                        |
+| `replyTargetComment` | base にあればそれ、**なければ agentBase**（streamer ではない）                            |
+| `commentCount`       | `base.commentCount ?? streamer.streamState?.meta?.total?.comments`                        |
 
 **Characterization fixture（必須）**: `lastPublished` 非 null + 内部 state のみに `replyTargetComment` がある場合 → 公開の replyTarget は agent 経路から出る。`niconama` は lastPublished 側のまま。
 
