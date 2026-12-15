@@ -49,6 +49,40 @@ describe("assemblePublishedPayload", () => {
     expect(payload.commentCount).toBe(99);
   });
 
+  it("uses live streamer nGram over stale nGram carried in lastPublished", () => {
+    // Reproduces: 198 comments should yield 2-gram (floor(2*log10(198)-2)=2),
+    // but a previously published payload can pin nGram to 1.
+    const payload = assemblePublishedPayload({
+      lastPublished: {
+        type: "niconama",
+        data: {
+          isLive: true,
+          title: "t",
+          startTime: 1,
+          total: 198,
+          points: { gift: 0, ad: 0 },
+          url: "https://example.test",
+        },
+        nGram: 1,
+        nGramRaw: -0.0,
+      },
+      agentStreamState: null,
+      streamer: {
+        ...streamer,
+        currentNGramSize: 2,
+        currentNGramSizeRaw: 2.593330380523062,
+        commentCount: 198,
+      },
+      speechState: {},
+      history: [],
+    });
+
+    expect(payload.nGram).toBe(2);
+    expect(payload.nGramRaw).toBeCloseTo(2.593330380523062);
+    // comment count remains available from the published/stats path independently
+    expect(payload.commentCount).toBe(198);
+  });
+
   it("does not merge agent niconama when lastPublished is set; replyTarget falls back to agent", () => {
     const lastPublished = {
       type: "niconama",
