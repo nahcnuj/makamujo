@@ -396,4 +396,15 @@ describe("AgentSession defaults", () => {
     expect(session.lastCommentAt).toBeUndefined();
     expect(session.streamState).toBeUndefined();
   });
+
+  test("derives 2-gram from comment no 198 (raw 2.59)", () => {
+    const { session, service } = createService();
+
+    service.listen([
+      comment({ comment: "198番目", no: 198, anonymity: false }),
+    ]);
+
+    expect(session.currentNGramSizeRaw).toBeCloseTo(2.593330380523062);
+    expect(session.currentNGramSize).toBe(2);
+  });
 });
