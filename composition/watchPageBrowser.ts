@@ -179,6 +179,23 @@ export const isOnAirFromClock = (
 };
 
 /**
+ * 以前は計測できていたプレイヤーが、窓の間まったく描画も再生もできなかったことを表す。
+ *
+ * 2026-12-15 朝のように `<video>` 要素は残るがフレームが 1 枚も出ず media clock も
+ * 進まない（黒画面・無音で LIVE 表示と経過時間だけ進む）状態は、純粋なピクセル/clock
+ * 判定では「測定不能/放映外」に落ちて watchdog が回復を走らせられない。呼び出し側は
+ * 「以前に計測できていた」文脈と組み合わせて、この状態を静止として扱う。
+ * ended-program の静止一枚絵は sampledFrames/comparedFrames が残るので該当しない。
+ */
+export const isUnresponsivePlaybackMotion = (motion: PictureMotion): boolean =>
+  motion.windowMs >= 1000 &&
+  !motion.tainted &&
+  !motion.sawAdvertisement &&
+  (motion.sampledFrames ?? 0) === 0 &&
+  motion.comparedFrames === 0 &&
+  motion.clockAdvancedSeconds <= CLOCK_ADVANCE_MIN_SECONDS;
+
+/**
  * 測定を静止 / 動き / 判定不能に分ける。
  *
  * 判定不能は `undefined`: 広告が流れた窓・tainted canvas・比較対象が少なすぎる

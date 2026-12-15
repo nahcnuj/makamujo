@@ -18,6 +18,7 @@ import {
 import {
   isAnyPlayerAdvertisementPlaying,
   isPlayerAdvertisement,
+  isUnresponsivePlaybackMotion,
   isWatchPageReadable,
   PICTURE_BLACK_LUMINANCE_THRESHOLD,
   type PictureMotion,
@@ -610,6 +611,30 @@ export const createChromiumWatchPageBrowser =
             }),
             timeoutPromise,
           ]);
+          // 以前に計測できた、または video 要素はあるが 30s 待っても再生可能にならない
+          // のに、この 3 秒の窓でも 1 枚も描画できず clock も進まなかった。プレイヤーが
+          // 壊れて ready でなくなった / 描画も再生も止まった状態（2026-12-15 朝: 黒画面・
+          // 無音で LIVE 表示と経過時間だけ進み 2 時間超継続、復旧ボタンも無効）を拾う。
+          // 判定不能/放映外として捨てると watchdog が streak を伸ばせず回復が走らない。
+          // ended-program の静止一枚絵は sampledFrames>0 / comparedFrames>0 になるので
+          // ここには来ない。cron 再起動直後の新プロセスでも検知できるよう、
+          // hasEverBeenMeasurable だけに依存しない。
+          if (
+            (hasEverBeenMeasurable || (measurable.found && !wasMeasurable)) &&
+            isUnresponsivePlaybackMotion(motion)
+          ) {
+            console.log(
+              "[WARN] the watch page video was measurable before but produced no frames and no clock advance; treating as still",
+            );
+            return {
+              comparedFrames: 1,
+              changedFrames: 0,
+              windowMs: motion.windowMs || MOTION_WINDOW_MS,
+              tainted: false,
+              sawAdvertisement: false,
+              clockAdvancedSeconds: 0,
+            };
+          }
           return motion;
         } catch {
           if (hasEverBeenMeasurable) {
