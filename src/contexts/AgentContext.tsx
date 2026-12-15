@@ -92,7 +92,10 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
   >([]);
 
   useInterval(100, async () => {
-    const res = await fetch("/api/speech", { unix: "./var/api-speech.sock" })
+    const res = await fetch("/api/speech", {
+      unix: "./var/api-speech.sock",
+      signal: AbortSignal.timeout(1000),
+    })
       .then((res) => (res.ok ? res.json() : null))
       .catch((err) => {
         console.warn("[WARN]", err);
@@ -107,7 +110,10 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
   });
 
   useInterval(100, async () => {
-    const res = await fetch("/api/game", { unix: "./var/api-game.sock" })
+    const res = await fetch("/api/game", {
+      unix: "./var/api-game.sock",
+      signal: AbortSignal.timeout(1000),
+    })
       .then((res) => (res.ok ? res.json() : { error: "not ok" }))
       .catch((error) => ({ error }));
     if (res?.name) {
@@ -116,7 +122,10 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
   });
 
   useInterval(100, async () => {
-    const res = await fetch("/api/meta", { unix: "./var/api-meta.sock" })
+    const res = await fetch("/api/meta", {
+      unix: "./var/api-meta.sock",
+      signal: AbortSignal.timeout(1000),
+    })
       .then((res) => (res.ok ? res.json() : null))
       .catch((error) => {
         console.warn("[WARN]", error);
