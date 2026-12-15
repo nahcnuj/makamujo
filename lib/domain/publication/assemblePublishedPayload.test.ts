@@ -79,7 +79,7 @@ describe("assemblePublishedPayload", () => {
 
     expect(payload.nGram).toBe(2);
     expect(payload.nGramRaw).toBeCloseTo(2.593330380523062);
-    // comment count remains available from the published/stats path independently
+    // commentCount is unaffected by the n-gram source change.
     expect(payload.commentCount).toBe(198);
   });
 
