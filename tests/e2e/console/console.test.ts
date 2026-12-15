@@ -453,7 +453,10 @@ test.describe("console", () => {
 
     const detailsLocator = page.getByTestId("agent-status-details");
     await detailsLocator.waitFor({ timeout: 10_000 });
-    await expect(detailsLocator).toContainText("4-gram", { timeout: 10_000 });
+    // The live streamer's n-gram wins over any value carried in the posted
+    // (possibly stale) payload. No comments have arrived in this test, so the
+    // initial size is 1.
+    await expect(detailsLocator).toContainText("1-gram", { timeout: 10_000 });
   });
 
   test("displays replyTargetComment in the console after broadcast event", async ({
@@ -642,7 +645,9 @@ test.describe("console", () => {
 
     const detailsLocator = page.getByTestId("agent-status-details");
     await detailsLocator.waitFor({ timeout: 10_000 });
-    await expect(detailsLocator).toContainText("4-gram", { timeout: 10_000 });
+    // The live streamer's n-gram wins over the posted value, so the initial
+    // size of 1 is what the console should display here.
+    await expect(detailsLocator).toContainText("1-gram", { timeout: 10_000 });
     await expect(
       page.waitForFunction(
         // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
