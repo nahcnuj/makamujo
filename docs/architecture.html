@@ -3,14 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>makamujo 現状の設計（ソースコードから生成）</title>
-  <meta name="description" content="makamujo の現状の設計。ソースコードから生成され、main への push ごとに更新されます。" />
+  <title>@nahcnuj/makamujo 現状の設計（ソースコードから生成）</title>
+  <meta name="description" content="@nahcnuj/makamujo の現状の設計。ソースコードから生成され、main への push ごとに更新されます。" />
   <link rel="icon" href="favicon-32x32.png" type="image/png" />
   <style>
     :root {
       --bg: #0b0f0d;
       --surface: #111a16;
-      --surface2: #0d1512;
       --text: #e7f3ec;
       --muted: #a7c7b8;
       --accent: #6ee7b7;
@@ -42,7 +41,6 @@
       padding: 0.08rem 0.35rem;
       border-radius: 4px;
     }
-    .meta code { color: var(--code); }
     main { padding: 1rem 1.25rem 3rem; }
     section {
       margin: 1.25rem 0;
@@ -56,7 +54,7 @@
     p { margin: 0.5rem 0; }
     ul { margin: 0.4rem 0 0.4rem 1.25rem; padding: 0; }
     li { margin: 0.2rem 0; }
-    pre.mermaid {
+    pre {
       background: #f7fffb;
       color: #102018;
       border-radius: 8px;
@@ -65,6 +63,7 @@
       border: 1px solid #cfe9dc;
       line-height: 1.35;
     }
+    pre code { background: transparent; color: inherit; padding: 0; }
     .note {
       font-size: 0.92rem;
       color: var(--muted);
@@ -92,11 +91,11 @@
   <header>
     <div class="wrap">
       <p class="meta"><a href="./index.html">← ランディングページ</a></p>
-      <h1>makamujo 現状の設計</h1>
-      <p class="lead">ソースコードから生成した、配信システム「馬可無序（まかむじょ）」の現状の設計ドキュメントです。</p>
+      <h1>@nahcnuj/makamujo 現状の設計</h1>
+      <p class="lead">リポジトリのソースコードから生成した、現時点の設計ドキュメントです。</p>
       <p class="meta">
         <span class="pill">自動生成</span>
-        生成日: <code>2026-12-12</code>
+        生成日: <code>2026-12-15</code>
         / 対象: <code>@nahcnuj/makamujo</code> <code>0.1.0</code>
         / 生成元: <code>scripts/generate-architecture-doc.ts</code>
       </p>
@@ -104,330 +103,1125 @@
   </header>
   <main class="wrap">
     <section>
-      <h2>1. システム概要</h2>
-      <p>
-        makamujo は、AI VTuber「馬可無序」が自らゲームをプレイし、マルコフ連鎖で生成したトークを
-        音声合成で読み上げながらライブ配信するシステムです。Bun + Hono の単一プロセス（<code>index.ts</code>）が
-        配信画面（OBS がキャプチャする UI）・コメント/メタ受信 API・SSE/WebSocket による状態配信・
-        管理コンソールをまとめて提供します。
-      </p>
+      <h2>1. 生成時点の事実</h2>
       <ul>
-        <li>ランタイム: Bun / TypeScript（strict, <code>noUncheckedIndexedAccess</code>）</li>
-        <li>HTTP フレームワーク: Hono <code>4.13.24</code></li>
-        <li>配信画面 UI: Hono JSX（<code>react</code> は <code>hono/jsx/dom</code> へリマップ。React ではない）</li>
-        <li>ゲーム/エージェント連携: <code>automated-gameplay-transmitter</code> <code>^0.6.4</code></li>
-        <li>ブラウザ操作/統計読み取り: Playwright <code>^1.65.2</code>（Chromium）</li>
+        <li>エントリ: <code>index.ts</code></li>
+        <li>ソースファイル: <code>154</code></li>
+        <li>HTTP ルート候補: <code>22</code></li>
+        <li>環境変数: <code>52</code></li>
+      </ul>
+      <h3>依存</h3>
+      <ul>
+        <li>@playwright/browser-chromium ^1.65.2</li>
+<li>automated-gameplay-transmitter ^0.6.4</li>
+<li>bun ^1.4.5</li>
+<li>bun-plugin-tailwind ^0.1.2</li>
+<li>hono 4.13.24</li>
+<li>playwright ^1.65.2</li>
+<li>playwright-extra ^4.3.6</li>
+<li>puppeteer-extra-plugin-stealth ^2.11.2</li>
+<li>tailwindcss ^4.3.5</li>
+      </ul>
+      <h3>開発依存</h3>
+      <ul>
+        <li>@biomejs/biome 2.6.10</li>
+<li>@playwright/test ^1.65.2</li>
+<li>@types/bun latest</li>
+<li>@types/jsdom ^30.0.0</li>
+<li>@types/node ^26.6.11</li>
+<li>jsdom ^31.0.0</li>
+<li>mermaid 12.4.1</li>
+<li>react ^19.3.1</li>
+<li>tsx ^4.23.15</li>
+<li>typescript ^7.0.2</li>
+      </ul>
+      <h3>import のリマップ</h3>
+      <ul>
+        <li>hono/jsx → hono/jsx/dom</li>
+<li>hono/jsx/jsx-dev-runtime → hono/jsx/dom/jsx-dev-runtime</li>
+<li>hono/jsx/jsx-runtime → hono/jsx/dom/jsx-runtime</li>
+<li>react → hono/jsx/dom</li>
+<li>react/jsx-dev-runtime → hono/jsx/dom/jsx-dev-runtime</li>
+<li>react/jsx-runtime → hono/jsx/dom/jsx-runtime</li>
       </ul>
       <p class="note">
         このページの図は Mermaid で記述しています。描画用ライブラリは devDependency の
         <code>mermaid@12.4.1</code> からバージョンと SRI（integrity）を
-        生成時に算出し、jsDelivr CDN からバージョン固定 + integrity 付きで読み込むことで
-        サプライチェーンリスクを低減しています。バージョン更新は Dependabot が行います。
+        生成時に算出し、<code>https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js</code> を integrity 付きで読み込みます。
       </p>
     </section>
 
     <section>
-      <h2>2. 全体構成</h2>
-      <p>コメント入力から配信画面描画・配信ページ統計の取り込みまでの全体の流れです。</p>
+      <h2>2. エントリの import</h2>
+      <p><code>index.ts</code> から直接 import しているパスと外部パッケージです。</p>
       <pre class="mermaid">flowchart LR
-  subgraph OBS[&quot;OBS (配信PC)&quot;]
-    CAP[&quot;XSHM capture
-(Xorg :10)&quot;]
+  subgraph n0[&quot;エントリ&quot;]
+    n1[&quot;index.ts&quot;]
   end
-  subgraph HOST[&quot;配信ホスト (Bun / Hono プロセス)&quot;]
-    IDX[&quot;index.ts
-(入口・配線)&quot;]
-    COMP[&quot;composition/*
-(組み立て)&quot;]
-    ROUTES[&quot;routes/
-(HTTP API)&quot;]
-    CONSOLE[&quot;console/
-(管理UI/API)&quot;]
-    UI[&quot;src/ + routes/index
-(配信画面 UI)&quot;]
-    AGT[&quot;lib/Agent (MakaMujo)
-+ MarkovChainModel + TTS&quot;]
+  subgraph n2[&quot;composition&quot;]
+    n3[&quot;composition/agentWiring.ts&quot;]
+    n4[&quot;composition/broadcast.ts&quot;]
+    n5[&quot;composition/broadcastFreezeWatchdog.ts&quot;]
+    n6[&quot;composition/idleSpeechTimer.ts&quot;]
+    n7[&quot;composition/niconamaCommentSource.ts&quot;]
+    n8[&quot;composition/signInViewer.ts&quot;]
+    n9[&quot;composition/watchPageStatisticsSource.ts&quot;]
   end
-  subgraph EXT[&quot;外部&quot;]
-    NICONICO[&quot;ニコニコ生放送
-(配信ページ / コメント)&quot;]
-    ONECOME[&quot;わんコメ
-(コメント/メタ POST)&quot;]
-    VIEWER[&quot;視聴者ブラウザ&quot;]
+  subgraph n10[&quot;console&quot;]
+    n11[&quot;console/index.ts&quot;]
   end
-
-  ONECOME --&gt;|&quot;POST /api/comments
-POST /api/meta&quot;| ROUTES
-  ROUTES --&gt; IDX
-  IDX --&gt; COMP
-  COMP --&gt; AGT
-  AGT --&gt;|&quot;発話 (speech state)&quot;| IDX
-  IDX --&gt;|&quot;SSE / WebSocket
-state payload&quot;| UI
-  UI --&gt;|&quot;配信画面 (HTTP)&quot;| CAP
-  CAP --&gt;|&quot;RTMP(S)&quot;| NICONICO
-  NICONICO --&gt;|&quot;配信ページ (描画)&quot;| COMP
-  COMP --&gt;|&quot;統計読み取り
-(Playwright)&quot;| IDX
-  VIEWER --&gt;|&quot;視聴&quot;| NICONICO
-  CONSOLE --&gt;|&quot;管理操作&quot;| IDX</pre>
+  subgraph n12[&quot;lib&quot;]
+    n13[&quot;lib/application/commentCursorStore.ts&quot;]
+    n14[&quot;lib/application/compositeFreezeStateStore.ts&quot;]
+    n15[&quot;lib/application/streamBaselineStore.ts&quot;]
+    n16[&quot;lib/Browser/niconicoSession.ts&quot;]
+    n17[&quot;lib/domain/broadcasting/watchPageProgram.ts&quot;]
+    n18[&quot;lib/domain/broadcasting/watchPageStatistics.ts&quot;]
+    n19[&quot;lib/domain/publication/assemblePublishedPayload.ts&quot;]
+    n20[&quot;lib/server.ts&quot;]
+    n21[&quot;lib/streamState.ts&quot;]
+    n22[&quot;lib/tailwind.ts&quot;]
+  end
+  subgraph n23[&quot;routes&quot;]
+    n24[&quot;routes/api/speech-history.ts&quot;]
+    n25[&quot;routes/index.ts&quot;]
+  end
+  subgraph n26[&quot;src&quot;]
+    n27[&quot;src/frontendServer.ts&quot;]
+  end
+  subgraph n28[&quot;外部パッケージ&quot;]
+    n29[&quot;bun&quot;]
+    n30[&quot;hono&quot;]
+    n31[&quot;node:fs&quot;]
+    n32[&quot;node:path&quot;]
+    n33[&quot;node:util&quot;]
+  end
+  n1 --&gt; n3
+  n1 --&gt; n4
+  n1 --&gt; n5
+  n1 --&gt; n6
+  n1 --&gt; n7
+  n1 --&gt; n8
+  n1 --&gt; n9
+  n1 --&gt; n11
+  n1 --&gt; n13
+  n1 --&gt; n14
+  n1 --&gt; n15
+  n1 --&gt; n16
+  n1 --&gt; n17
+  n1 --&gt; n18
+  n1 --&gt; n19
+  n1 --&gt; n20
+  n1 --&gt; n21
+  n1 --&gt; n22
+  n1 --&gt; n24
+  n1 --&gt; n25
+  n1 --&gt; n27
+  n1 --&gt; n29
+  n1 --&gt; n30
+  n1 --&gt; n31
+  n1 --&gt; n32
+  n1 --&gt; n33</pre>
     </section>
 
     <section>
-      <h2>3. モジュール構成（レイヤ）</h2>
-      <p>
-        入口（<code>index.ts</code>）が <code>composition/</code> で副作用を組み立て、
-        アプリ層（<code>lib/application</code>）がドメインの純関数ポリシー（<code>lib/domain</code>）と
-        エージェント/モデル/TTS を束ねます。依存の向きは「入口・配線 → アプリ層 → ドメイン/外部アダプタ」です。
-      </p>
+      <h2>3. ソース依存グラフ</h2>
+      <p>ソースツリー内の相対 import をそのまま結んだグラフです。ノードと辺は生成時に走査したファイルから取得しています。</p>
       <pre class="mermaid">flowchart TB
-  subgraph entry[&quot;入口&quot;]
-    INDEX[&quot;index.ts&quot;]
+  subgraph n0[&quot;.&quot;]
+    n1[&quot;index.ts&quot;]
+    n2[&quot;playwright.config.ts&quot;]
   end
-  subgraph composition[&quot;composition/ (配線・副作用)&quot;]
-    AW[&quot;agentWiring&quot;]
-    BR[&quot;broadcast (SSE/WS)&quot;]
-    IDLE[&quot;idleSpeechTimer&quot;]
-    WPS[&quot;watchPageStatisticsSource&quot;]
-    WPB[&quot;watchPageBrowser / chromiumWatchPageBrowser&quot;]
-    CFW[&quot;broadcastFreezeWatchdog&quot;]
+  subgraph n3[&quot;bin&quot;]
+    n4[&quot;bin/cleanup-temp.ts&quot;]
+    n5[&quot;bin/x/browser.session.ts&quot;]
+    n6[&quot;bin/x/browser.ts&quot;]
+    n7[&quot;bin/x/obs-single-instance.ts&quot;]
+    n8[&quot;bin/x/obs-window-guard.ts&quot;]
+    n9[&quot;bin/x/overlay.ts&quot;]
+    n10[&quot;bin/x/reserve.ts&quot;]
   end
-  subgraph app[&quot;lib/application (アプリ層)&quot;]
-    SESS[&quot;AgentSession&quot;]
-    CMT[&quot;CommentApplicationService&quot;]
-    SPQ[&quot;SpeechQueue&quot;]
-    STM[&quot;StreamApplicationService&quot;]
-    GAPP[&quot;GameplayApplicationService&quot;]
+  subgraph n11[&quot;composition&quot;]
+    n12[&quot;composition/agentWiring.ts&quot;]
+    n13[&quot;composition/broadcast.ts&quot;]
+    n14[&quot;composition/broadcastFreezeWatchdog.ts&quot;]
+    n15[&quot;composition/chromiumCommentPageBrowser.ts&quot;]
+    n16[&quot;composition/chromiumWatchPageBrowser.ts&quot;]
+    n17[&quot;composition/commentPageBrowser.ts&quot;]
+    n18[&quot;composition/consoleOuterWebSocket.ts&quot;]
+    n19[&quot;composition/idleSpeechTimer.ts&quot;]
+    n20[&quot;composition/niconamaCommentSource.ts&quot;]
+    n21[&quot;composition/obsSingleInstanceGuard.ts&quot;]
+    n22[&quot;composition/signInViewer.ts&quot;]
+    n23[&quot;composition/streamDisplayGuard.ts&quot;]
+    n24[&quot;composition/watchPageBrowser.ts&quot;]
+    n25[&quot;composition/watchPageStatisticsSource.ts&quot;]
   end
-  subgraph domain[&quot;lib/domain (純関数ポリシー)&quot;]
-    BC[&quot;broadcasting
-(SilencePolicy, NGramPolicy,
-CompositeFreezePolicy, watchPageStatistics)&quot;]
-    CM[&quot;comments
-(TopicPicker, CommentRecorder,
-AnonymousPresenceLearn, SystemSpeechScripts)&quot;]
-    PUB[&quot;publication
-(assemblePublishedPayload)&quot;]
-    GAME[&quot;games
-(GameActivityPolicy, VigilantFiesta*)&quot;]
-    CON[&quot;console
-(access, agentStatusPlan)&quot;]
+  subgraph n26[&quot;console&quot;]
+    n27[&quot;console/index.ts&quot;]
+    n28[&quot;console/src/AgentStatus/AgentStatus.tsx&quot;]
+    n29[&quot;console/src/AgentStatus/AgentStatusHeader.tsx&quot;]
+    n30[&quot;console/src/AgentStatus/AgentStatusSectionCard.tsx&quot;]
+    n31[&quot;console/src/AgentStatus/GameStatusSection.tsx&quot;]
+    n32[&quot;console/src/AgentStatus/LiveDeliveryStatusSection.tsx&quot;]
+    n33[&quot;console/src/AgentStatus/MarkovModelStatusSection.tsx&quot;]
+    n34[&quot;console/src/AgentStatus/NewItemsButton.tsx&quot;]
+    n35[&quot;console/src/AgentStatus/SpeechHistoryList.tsx&quot;]
+    n36[&quot;console/src/AgentStatus/UndoLearningButton.tsx&quot;]
+    n37[&quot;console/src/AgentStatus/agentStatusState.ts&quot;]
+    n38[&quot;console/src/AgentStatus/agentStatusUtils.tsx&quot;]
+    n39[&quot;console/src/AgentStatus/createAgentStatusRows.tsx&quot;]
+    n40[&quot;console/src/AgentStatus/createAgentStatusSections.ts&quot;]
+    n41[&quot;console/src/AgentStatus/index.tsx&quot;]
+    n42[&quot;console/src/AgentStatus/types.ts&quot;]
+    n43[&quot;console/src/App.tsx&quot;]
+    n44[&quot;console/src/agt-compat.tsx&quot;]
+    n45[&quot;console/src/frontend.tsx&quot;]
   end
-  subgraph agent[&quot;lib/Agent + model + TTS + browser&quot;]
-    MAKA[&quot;MakaMujo (Agent)&quot;]
-    MKV[&quot;MarkovChainModel&quot;]
-    TTS[&quot;TTS (OpenJTalk/ALSA)&quot;]
-    BRS[&quot;Browser (chromium, socket, heartbeat)&quot;]
+  subgraph n46[&quot;lib&quot;]
+    n47[&quot;lib/Agent/State.ts&quot;]
+    n48[&quot;lib/Agent/games/index.ts&quot;]
+    n49[&quot;lib/Agent/games/org.dashnet.orteil/cookieclicker/Action.ts&quot;]
+    n50[&quot;lib/Agent/games/org.dashnet.orteil/cookieclicker/ReactComponent.tsx&quot;]
+    n51[&quot;lib/Agent/games/org.dashnet.orteil/cookieclicker/State.ts&quot;]
+    n52[&quot;lib/Agent/games/org.dashnet.orteil/cookieclicker/index.ts&quot;]
+    n53[&quot;lib/Agent/games/org.dashnet.orteil/cookieclicker/server.ts&quot;]
+    n54[&quot;lib/Agent/games/org.dashnet.orteil/cookieclicker/solver.ts&quot;]
+    n55[&quot;lib/Agent/games/server.ts&quot;]
+    n56[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/ReactComponent.tsx&quot;]
+    n57[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/State.ts&quot;]
+    n58[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/index.ts&quot;]
+    n59[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server.ts&quot;]
+    n60[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts&quot;]
+    n61[&quot;lib/Agent/index.ts&quot;]
+    n62[&quot;lib/Browser/chromium.ts&quot;]
+    n63[&quot;lib/Browser/commentBrowserEndpoint.ts&quot;]
+    n64[&quot;lib/Browser/compositorHeartbeat.ts&quot;]
+    n65[&quot;lib/Browser/gameStall.ts&quot;]
+    n66[&quot;lib/Browser/niconicoSession.ts&quot;]
+    n67[&quot;lib/Browser/noVncViewerLock.ts&quot;]
+    n68[&quot;lib/Browser/reservationSession.ts&quot;]
+    n69[&quot;lib/Browser/socket.ts&quot;]
+    n70[&quot;lib/MarkovChainModel/choose.ts&quot;]
+    n71[&quot;lib/MarkovChainModel/index.ts&quot;]
+    n72[&quot;lib/TTS/ALSA.ts&quot;]
+    n73[&quot;lib/TTS/OpenJTalk.ts&quot;]
+    n74[&quot;lib/TTS/index.ts&quot;]
+    n75[&quot;lib/allowedIP.ts&quot;]
+    n76[&quot;lib/application/AgentSession.ts&quot;]
+    n77[&quot;lib/application/CommentApplicationService.ts&quot;]
+    n78[&quot;lib/application/GameplayApplicationService.ts&quot;]
+    n79[&quot;lib/application/SpeechQueue.ts&quot;]
+    n80[&quot;lib/application/StreamApplicationService.ts&quot;]
+    n81[&quot;lib/application/commentCursorStore.ts&quot;]
+    n82[&quot;lib/application/compositeFreezeStateStore.ts&quot;]
+    n83[&quot;lib/application/streamBaselineStore.ts&quot;]
+    n84[&quot;lib/application/types.ts&quot;]
+    n85[&quot;lib/console-proxy.ts&quot;]
+    n86[&quot;lib/consoleLogger.ts&quot;]
+    n87[&quot;lib/domain/broadcasting/CompositeFreezePolicy.ts&quot;]
+    n88[&quot;lib/domain/broadcasting/NGramPolicy.ts&quot;]
+    n89[&quot;lib/domain/broadcasting/SilencePolicy.ts&quot;]
+    n90[&quot;lib/domain/broadcasting/broadcastHistory.ts&quot;]
+    n91[&quot;lib/domain/broadcasting/watchPageProgram.ts&quot;]
+    n92[&quot;lib/domain/broadcasting/watchPageStatistics.ts&quot;]
+    n93[&quot;lib/domain/comments/AnonymousPresenceLearn.ts&quot;]
+    n94[&quot;lib/domain/comments/CommentRecorder.ts&quot;]
+    n95[&quot;lib/domain/comments/SupportAnnouncement.ts&quot;]
+    n96[&quot;lib/domain/comments/SystemSpeechScripts.ts&quot;]
+    n97[&quot;lib/domain/comments/TopicPicker.ts&quot;]
+    n98[&quot;lib/domain/comments/watchPageComments.ts&quot;]
+    n99[&quot;lib/domain/console/access.ts&quot;]
+    n100[&quot;lib/domain/console/agentStatusPlan.ts&quot;]
+    n101[&quot;lib/domain/console/sseFrames.ts&quot;]
+    n102[&quot;lib/domain/games/GameActivityPolicy.ts&quot;]
+    n103[&quot;lib/domain/games/VigilantFiestaRecords.ts&quot;]
+    n104[&quot;lib/domain/games/VigilantFiestaSpeech.ts&quot;]
+    n105[&quot;lib/domain/publication/assemblePublishedPayload.ts&quot;]
+    n106[&quot;lib/domain/publication/types.ts&quot;]
+    n107[&quot;lib/domain/speech/emptySpeech.ts&quot;]
+    n108[&quot;lib/domain/tts/audioAvailability.ts&quot;]
+    n109[&quot;lib/security/paths.ts&quot;]
+    n110[&quot;lib/server.ts&quot;]
+    n111[&quot;lib/streamState.ts&quot;]
+    n112[&quot;lib/tailwind.ts&quot;]
+    n113[&quot;lib/temporaryDirectory.ts&quot;]
   end
-  subgraph ui[&quot;UI / routes&quot;]
-    ROUTE[&quot;routes/ (index, api/*)&quot;]
-    SRC[&quot;src/ (Hono JSX 配信画面)&quot;]
-    CONS[&quot;console/ (管理コンソール)&quot;]
+  subgraph n114[&quot;routes&quot;]
+    n115[&quot;routes/api/speech-history.ts&quot;]
+    n116[&quot;routes/console/api/agent-state.ts&quot;]
+    n117[&quot;routes/console/api/speech-history.ts&quot;]
+    n118[&quot;routes/console/index.ts&quot;]
+    n119[&quot;routes/console/robots.txt.ts&quot;]
+    n120[&quot;routes/index.ts&quot;]
   end
-
-  INDEX --&gt; composition
-  composition --&gt; app
-  composition --&gt; agent
-  app --&gt; domain
-  app --&gt; agent
-  INDEX --&gt; ROUTE
-  INDEX --&gt; CONS
-  ROUTE --&gt; SRC
-  MAKA --&gt; MKV
-  MAKA --&gt; TTS
-  MAKA --&gt; BRS</pre>
-
-      <h3>主要ディレクトリ（ソースコード上の実体）</h3>
+  subgraph n121[&quot;scripts&quot;]
+    n122[&quot;scripts/architectureDocSource.ts&quot;]
+    n123[&quot;scripts/capture-console-agent-status.ts&quot;]
+    n124[&quot;scripts/check-stream.ts&quot;]
+    n125[&quot;scripts/debug-agent-status.ts&quot;]
+    n126[&quot;scripts/generate-architecture-doc.ts&quot;]
+    n127[&quot;scripts/generate-ogp.ts&quot;]
+    n128[&quot;scripts/mermaidAsset.ts&quot;]
+  end
+  subgraph n129[&quot;src&quot;]
+    n130[&quot;src/App.tsx&quot;]
+    n131[&quot;src/agt-compat.tsx&quot;]
+    n132[&quot;src/catchAll.ts&quot;]
+    n133[&quot;src/components/CharacterSprite.tsx&quot;]
+    n134[&quot;src/components/DeliveryVoltage.tsx&quot;]
+    n135[&quot;src/components/GamePanel.tsx&quot;]
+    n136[&quot;src/components/HighlightOnChange.tsx&quot;]
+    n137[&quot;src/components/ScreenReaderOnly.tsx&quot;]
+    n138[&quot;src/components/SilentCaption.tsx&quot;]
+    n139[&quot;src/components/SpeechLine.tsx&quot;]
+    n140[&quot;src/components/StreamerPanel.tsx&quot;]
+    n141[&quot;src/components/SupportPanel.tsx&quot;]
+    n142[&quot;src/components/silentCaptionVisibility.ts&quot;]
+    n143[&quot;src/components/spriteVisibility.ts&quot;]
+    n144[&quot;src/contexts/AgentContext.tsx&quot;]
+    n145[&quot;src/contexts/speechState.ts&quot;]
+    n146[&quot;src/frontend.tsx&quot;]
+    n147[&quot;src/frontendServer.ts&quot;]
+    n148[&quot;src/hooks/useInterval.ts&quot;]
+    n149[&quot;src/mount.tsx&quot;]
+  end
+  subgraph n150[&quot;tools&quot;]
+    n151[&quot;tools/markov/cli.ts&quot;]
+    n152[&quot;tools/markov/command.ts&quot;]
+    n153[&quot;tools/markov/commands.ts&quot;]
+    n154[&quot;tools/markov/commands/corpus.ts&quot;]
+    n155[&quot;tools/markov/commands/decrementPhrase.ts&quot;]
+    n156[&quot;tools/markov/commands/search.ts&quot;]
+    n157[&quot;tools/markov/commands/tokens.ts&quot;]
+    n158[&quot;tools/markov/commands/transitions.ts&quot;]
+    n159[&quot;tools/markov/commands/unlearn.ts&quot;]
+    n160[&quot;tools/markov/modelFile.ts&quot;]
+    n161[&quot;tools/markov/output.ts&quot;]
+    n162[&quot;tools/markov/testLib.ts&quot;]
+  end
+  n4 --&gt; n113
+  n5 --&gt; n55
+  n5 --&gt; n62
+  n5 --&gt; n64
+  n5 --&gt; n65
+  n5 --&gt; n69
+  n5 --&gt; n113
+  n7 --&gt; n21
+  n8 --&gt; n23
+  n9 --&gt; n113
+  n10 --&gt; n62
+  n10 --&gt; n63
+  n10 --&gt; n66
+  n10 --&gt; n68
+  n10 --&gt; n90
+  n14 --&gt; n87
+  n14 --&gt; n87
+  n14 --&gt; n24
+  n14 --&gt; n24
+  n15 --&gt; n62
+  n15 --&gt; n63
+  n15 --&gt; n66
+  n15 --&gt; n91
+  n15 --&gt; n98
+  n15 --&gt; n17
+  n16 --&gt; n124
+  n16 --&gt; n24
+  n17 --&gt; n91
+  n17 --&gt; n98
+  n20 --&gt; n62
+  n20 --&gt; n91
+  n20 --&gt; n91
+  n20 --&gt; n98
+  n20 --&gt; n15
+  n20 --&gt; n17
+  n20 --&gt; n24
+  n22 --&gt; n66
+  n24 --&gt; n92
+  n25 --&gt; n92
+  n25 --&gt; n16
+  n25 --&gt; n24
+  n25 --&gt; n24
+  n27 --&gt; n18
+  n27 --&gt; n75
+  n27 --&gt; n86
+  n27 --&gt; n99
+  n27 --&gt; n109
+  n27 --&gt; n118
+  n28 --&gt; n44
+  n28 --&gt; n29
+  n28 --&gt; n37
+  n28 --&gt; n38
+  n28 --&gt; n40
+  n28 --&gt; n31
+  n28 --&gt; n32
+  n28 --&gt; n33
+  n28 --&gt; n42
+  n30 --&gt; n42
+  n31 --&gt; n30
+  n31 --&gt; n42
+  n32 --&gt; n30
+  n32 --&gt; n42
+  n33 --&gt; n30
+  n33 --&gt; n42
+  n35 --&gt; n38
+  n35 --&gt; n34
+  n35 --&gt; n42
+  n35 --&gt; n36
+  n37 --&gt; n42
+  n38 --&gt; n100
+  n38 --&gt; n42
+  n39 --&gt; n38
+  n39 --&gt; n35
+  n39 --&gt; n42
+  n40 --&gt; n39
+  n40 --&gt; n42
+  n41 --&gt; n28
+  n41 --&gt; n37
+  n41 --&gt; n39
+  n41 --&gt; n40
+  n43 --&gt; n41
+  n45 --&gt; n43
+  n1 --&gt; n12
+  n1 --&gt; n13
+  n1 --&gt; n14
+  n1 --&gt; n19
+  n1 --&gt; n20
+  n1 --&gt; n22
+  n1 --&gt; n25
+  n1 --&gt; n27
+  n1 --&gt; n81
+  n1 --&gt; n82
+  n1 --&gt; n83
+  n1 --&gt; n83
+  n1 --&gt; n66
+  n1 --&gt; n91
+  n1 --&gt; n92
+  n1 --&gt; n105
+  n1 --&gt; n110
+  n1 --&gt; n111
+  n1 --&gt; n112
+  n1 --&gt; n115
+  n1 --&gt; n115
+  n1 --&gt; n120
+  n1 --&gt; n147
+  n48 --&gt; n52
+  n48 --&gt; n58
+  n50 --&gt; n53
+  n50 --&gt; n51
+  n52 --&gt; n50
+  n52 --&gt; n54
+  n53 --&gt; n50
+  n53 --&gt; n54
+  n53 --&gt; n51
+  n55 --&gt; n53
+  n55 --&gt; n59
+  n56 --&gt; n57
+  n58 --&gt; n56
+  n58 --&gt; n59
+  n58 --&gt; n60
+  n59 --&gt; n56
+  n59 --&gt; n60
+  n59 --&gt; n57
+  n60 --&gt; n59
+  n60 --&gt; n57
+  n61 --&gt; n76
+  n61 --&gt; n77
+  n61 --&gt; n78
+  n61 --&gt; n79
+  n61 --&gt; n80
+  n61 --&gt; n83
+  n61 --&gt; n84
+  n61 --&gt; n89
+  n61 --&gt; n97
+  n62 --&gt; n113
+  n63 --&gt; n62
+  n66 --&gt; n67
+  n68 --&gt; n63
+  n71 --&gt; n61
+  n74 --&gt; n61
+  n74 --&gt; n108
+  n74 --&gt; n113
+  n74 --&gt; n72
+  n74 --&gt; n73
+  n76 --&gt; n55
+  n76 --&gt; n47
+  n76 --&gt; n88
+  n76 --&gt; n95
+  n76 --&gt; n83
+  n77 --&gt; n88
+  n77 --&gt; n93
+  n77 --&gt; n94
+  n77 --&gt; n96
+  n77 --&gt; n97
+  n77 --&gt; n98
+  n77 --&gt; n76
+  n77 --&gt; n83
+  n77 --&gt; n84
+  n78 --&gt; n55
+  n78 --&gt; n60
+  n78 --&gt; n69
+  n78 --&gt; n102
+  n78 --&gt; n103
+  n78 --&gt; n104
+  n78 --&gt; n76
+  n78 --&gt; n84
+  n79 --&gt; n107
+  n80 --&gt; n89
+  n80 --&gt; n91
+  n80 --&gt; n96
+  n80 --&gt; n76
+  n80 --&gt; n79
+  n80 --&gt; n83
+  n80 --&gt; n84
+  n81 --&gt; n98
+  n82 --&gt; n87
+  n83 --&gt; n92
+  n83 --&gt; n94
+  n85 --&gt; n101
+  n85 --&gt; n101
+  n95 --&gt; n96
+  n98 --&gt; n84
+  n98 --&gt; n91
+  n98 --&gt; n96
+  n105 --&gt; n111
+  n105 --&gt; n91
+  n105 --&gt; n92
+  n105 --&gt; n106
+  n106 --&gt; n47
+  n106 --&gt; n95
+  n110 --&gt; n61
+  n110 --&gt; n61
+  n110 --&gt; n71
+  n110 --&gt; n74
+  n118 --&gt; n85
+  n118 --&gt; n85
+  n118 --&gt; n109
+  n118 --&gt; n112
+  n118 --&gt; n116
+  n118 --&gt; n117
+  n118 --&gt; n119
+  n120 --&gt; n75
+  n123 --&gt; n118
+  n125 --&gt; n41
+  n126 --&gt; n122
+  n126 --&gt; n128
+  n130 --&gt; n131
+  n130 --&gt; n135
+  n130 --&gt; n140
+  n130 --&gt; n144
+  n131 --&gt; n136
+  n131 --&gt; n148
+  n132 --&gt; n147
+  n133 --&gt; n131
+  n134 --&gt; n88
+  n135 --&gt; n48
+  n135 --&gt; n131
+  n135 --&gt; n144
+  n135 --&gt; n134
+  n135 --&gt; n141
+  n139 --&gt; n137
+  n140 --&gt; n131
+  n140 --&gt; n144
+  n140 --&gt; n133
+  n140 --&gt; n138
+  n140 --&gt; n142
+  n140 --&gt; n139
+  n140 --&gt; n143
+  n141 --&gt; n95
+  n144 --&gt; n48
+  n144 --&gt; n47
+  n144 --&gt; n95
+  n144 --&gt; n148
+  n144 --&gt; n145
+  n146 --&gt; n130
+  n146 --&gt; n149
+  n147 --&gt; n112
+  n151 --&gt; n152
+  n151 --&gt; n153
+  n153 --&gt; n152
+  n153 --&gt; n154
+  n153 --&gt; n155
+  n153 --&gt; n156
+  n153 --&gt; n157
+  n153 --&gt; n158
+  n153 --&gt; n159
+  n154 --&gt; n71
+  n154 --&gt; n152
+  n154 --&gt; n160
+  n155 --&gt; n71
+  n155 --&gt; n152
+  n155 --&gt; n160
+  n155 --&gt; n161
+  n156 --&gt; n71
+  n156 --&gt; n152
+  n156 --&gt; n161
+  n157 --&gt; n71
+  n157 --&gt; n152
+  n157 --&gt; n161
+  n158 --&gt; n71
+  n158 --&gt; n152
+  n158 --&gt; n161
+  n159 --&gt; n71
+  n159 --&gt; n152
+  n159 --&gt; n160
+  n160 --&gt; n71
+  n162 --&gt; n160</pre>
       <table>
-        <thead><tr><th>パス</th><th>役割</th></tr></thead>
+        <thead><tr><th>パス</th><th>先頭コメント</th><th>export</th><th>import 数</th></tr></thead>
         <tbody>
-<tr><td><code>index.ts</code></td><td>プロセス入口。Hono サーバ起動、配線、SSE/WS、コメント/メタ API、終了処理</td></tr>
-<tr><td><code>composition/</code></td><td>副作用の組み立て（agent 配線、配信、アイドル発話、統計採取、停止回復）</td></tr>
-<tr><td><code>lib/application/</code></td><td>ユースケース層（コメント処理、発話キュー、配信状態、ゲーム進行）</td></tr>
-<tr><td><code>lib/domain/</code></td><td>純関数ポリシー/値オブジェクト（broadcasting, comments, publication, games, console）</td></tr>
-<tr><td><code>lib/Agent/</code></td><td>配信エージェント（MakaMujo）。ゲーム・発話・コメント反応の中核</td></tr>
-<tr><td><code>lib/MarkovChainModel/</code></td><td>マルコフ連鎖モデル（学習/生成）</td></tr>
-<tr><td><code>lib/TTS/</code></td><td>音声合成（OpenJTalk）と再生（ALSA）</td></tr>
-<tr><td><code>lib/Browser/</code></td><td>Chromium 制御・ソケット・ハートビート</td></tr>
-<tr><td><code>routes/</code></td><td>HTTP ルート（配信画面 / API / console）</td></tr>
-<tr><td><code>src/</code></td><td>配信画面 UI（Hono JSX、React ではない）</td></tr>
-<tr><td><code>console/</code></td><td>管理コンソール（Hono + UI）</td></tr>
-<tr><td><code>scripts/</code></td><td>運用・生成スクリプト（OGP生成、配信チェック等）</td></tr>
-<tr><td><code>tests/</code></td><td>単体/統合/E2E/シェル/VRT テスト</td></tr>
-<tr><td><code>architecture/</code></td><td>設計・契約ドキュメント（人手管理の正本）</td></tr>
-<tr><td><code>docs/</code></td><td>GitHub Pages 静的資産（ランディング + この設計ページ）</td></tr>
+<tr><td><code>bin/cleanup-temp.ts</code></td><td>Remove the scratch directories that browser processes left in the OS temp</td><td><code>-</code></td><td>2</td></tr>
+<tr><td><code>bin/x/browser.session.ts</code></td><td>Default timeout for watchdog probes to avoid hanging on a wedged renderer.</td><td><code>-</code></td><td>11</td></tr>
+<tr><td><code>bin/x/browser.ts</code></td><td>Game browser with auto-restart on crash.</td><td><code>-</code></td><td>1</td></tr>
+<tr><td><code>bin/x/obs-single-instance.ts</code></td><td>`bin/x/obs` から呼ばれる単一インスタンスの門番。</td><td><code>-</code></td><td>1</td></tr>
+<tr><td><code>bin/x/obs-window-guard.ts</code></td><td>配信表示 :10 の OBS ウィンドウを、配信として切り出している領域の外へ保つ。</td><td><code>-</code></td><td>1</td></tr>
+<tr><td><code>bin/x/overlay.ts</code></td><td>Overlay browser for OBS &quot;Comment&quot; (XSHM left crop).</td><td><code>-</code></td><td>5</td></tr>
+<tr><td><code>bin/x/reserve.ts</code></td><td>True when the page lives in the resident comment browser. That browser owns</td><td><code>-</code></td><td>9</td></tr>
+<tr><td><code>composition/agentWiring.ts</code></td><td>Dynamic AGT agent API wiring: fallback in-memory agent, then optional createAgentApi.</td><td><code>AgentLikeHost, FallbackAgent, SpeechState, createFallbackAgent, isAgentLike, loadCreateAgentApi, persistTalkModel, tryCreateExternalAgentApi</code></td><td>4</td></tr>
+<tr><td><code>composition/broadcast.ts</code></td><td>SSE / WebSocket broadcast helpers extracted from the composition root.</td><td><code>SseController, WsLike, broadcastCurrentPayload, broadcastToWsClients, createSseStream, sseBroadcast</code></td><td>0</td></tr>
+<tr><td><code>composition/broadcastFreezeWatchdog.ts</code></td><td>「配信画面が静止し続けている」状態からの回復を配線する。</td><td><code>BroadcastFreezeWatchdog, BroadcastFreezeWatchdogOptions, CompositeFreezeStateStore, DEFAULT_FREEZE_CHECK_INTERVAL_MS, DEFAULT_MEASUREMENT_TIMEOUT_MS, DEFAULT_UNRECOVERED_ALERT_MS, RECOVERY_SERVICES, SystemdRecoveryOptions, createSystemdRecovery, measureWithTimeout, resolveBroadcastFreezeWatchdogEnv, restartServices, startBroadcastFreezeWatchdog</code></td><td>5</td></tr>
+<tr><td><code>composition/chromiumCommentPageBrowser.ts</code></td><td>`composition/commentPageBrowser.ts` の Playwright（Chromium）実装。</td><td><code>ChromiumCommentPageBrowserOptions, DEFAULT_NICONAMA_COMMENT_PROFILE_DIR, createChromiumCommentPageBrowser</code></td><td>7</td></tr>
+<tr><td><code>composition/chromiumWatchPageBrowser.ts</code></td><td>`composition/watchPageBrowser.ts` の Playwright（Chromium）実装。</td><td><code>createChromiumWatchPageBrowser</code></td><td>4</td></tr>
+<tr><td><code>composition/commentPageBrowser.ts</code></td><td>放送者としてログインした状態の配信ページから、コメントと番組情報を読む</td><td><code>CommentPageBrowser, DEFAULT_NICONAMA_COMMENT_READ_INTERVAL_MS, NICONAMA_OFFLINE_RELOAD_INTERVAL_MS, WatchPageCommentReading</code></td><td>2</td></tr>
+<tr><td><code>composition/consoleOuterWebSocket.ts</code></td><td>Outer console TLS server WebSocket bridge to the loopback console.</td><td><code>OuterConsoleWsData, createOuterConsoleWebSocketHandler</code></td><td>0</td></tr>
+<tr><td><code>composition/idleSpeechTimer.ts</code></td><td>Idle speech loop: when speechable, enqueue a default generate/speech once per tick.</td><td><code>IdleSpeechStreamer, startIdleSpeechTimer</code></td><td>0</td></tr>
+<tr><td><code>composition/niconamaCommentSource.ts</code></td><td>コメント・番組情報の供給源。`index.ts` からブラウザの配線とログ制御を追い出す。</td><td><code>NiconamaCommentSource, NiconamaCommentSourceOptions, isNiconamaCommentSourceEnabled, startNiconamaCommentSource</code></td><td>8</td></tr>
+<tr><td><code>composition/obsSingleInstanceGuard.ts</code></td><td>OBS の二重起動を防ぎ、配信画面へのダイアログ映り込みを断つ。</td><td><code>DEFAULT_OBS_RECLAIM_GRACE_MS, DEFAULT_OBS_SINGLE_INSTANCE_POLL_MS, DEFAULT_OBS_SINGLE_INSTANCE_WAIT_MS, ObsInstance, ObsInstanceSignal, ObsSingleInstanceDecision, ObsSingleInstanceGuardOptions, ObsSingleInstanceGuardPorts, parseObsInstances, readObsInstancesFromProcNetUnix, resolveObsSingleInstanceGuardEnv, waitForExclusiveObsInstance</code></td><td>1</td></tr>
+<tr><td><code>composition/signInViewer.ts</code></td><td>noVNC（表示 :11）のビューアのライフサイクル。</td><td><code>SignInViewer, SignInViewerOptions, createSignInViewer</code></td><td>1</td></tr>
+<tr><td><code>composition/streamDisplayGuard.ts</code></td><td>OBS の UI / ダイアログを配信映像の切り出し領域から追い出す。</td><td><code>RunningStreamDisplayGuard, STREAM_DISPLAY_CAPTURE_REGION, STREAM_DISPLAY_SAFE_POSITION, StreamDisplayCommandResult, StreamDisplayCommandRunner, StreamDisplayGuardOptions, StreamDisplayGuardPorts, StreamDisplayWindow, StreamDisplayWindowMove, createXdotoolStreamDisplayGuardPorts, isObsWindow, parseXdotoolGeometry, planStreamDisplayMoves, runStreamDisplayGuardOnce, startStreamDisplayGuard</code></td><td>1</td></tr>
+<tr><td><code>composition/watchPageBrowser.ts</code></td><td>配信ページを描画したブラウザ実体の契約。統計行を読む責務だけを持つ。</td><td><code>AdvertisementWaitOptions, CLOCK_ADVANCE_MIN_SECONDS, DEFAULT_NICONAMA_WATCH_PAGE_URL, PICTURE_BLACK_FRAME_RATIO, PICTURE_BLACK_LUMINANCE_THRESHOLD, PICTURE_STILL_FPS_THRESHOLD, PictureMotion, PlayableVideo, WATCH_PAGE_READ_INTERVAL_MS, WatchPageBrowser, WatchPageRawReading, WatchPageVideoState, isAnyPlayerAdvertisementPlaying, isOnAirFromClock, isPictureBlack, isPlayerAdvertisement, isUnresponsivePlaybackMotion, isWatchPageReadable, judgePictureMotion, startVideoPlayback, toDisplayedStatistics, waitForAdvertisementEnd</code></td><td>1</td></tr>
+<tr><td><code>composition/watchPageStatisticsSource.ts</code></td><td>統計の供給源。index.ts からブラウザの配線とログ制御を追い出す。</td><td><code>WatchPageStatisticsSource, WatchPageStatisticsSourceOptions, startWatchPageStatisticsSource</code></td><td>4</td></tr>
+<tr><td><code>console/index.ts</code></td><td>Start the console server.</td><td><code>ConsoleServer, StartConsoleServerOptions, startConsoleServer</code></td><td>9</td></tr>
+<tr><td><code>console/src/AgentStatus/AgentStatus.tsx</code></td><td>Publish the SSE endpoint on `window` so it can be read from the browser</td><td><code>AgentStatus</code></td><td>10</td></tr>
+<tr><td><code>console/src/AgentStatus/AgentStatusHeader.tsx</code></td><td>AgentStatusHeader</td><td><code>AgentStatusHeader</code></td><td>0</td></tr>
+<tr><td><code>console/src/AgentStatus/AgentStatusSectionCard.tsx</code></td><td>AgentStatusSectionCard</td><td><code>AgentStatusSectionCard</code></td><td>2</td></tr>
+<tr><td><code>console/src/AgentStatus/GameStatusSection.tsx</code></td><td>GameStatusSection</td><td><code>GameStatusSection</code></td><td>2</td></tr>
+<tr><td><code>console/src/AgentStatus/LiveDeliveryStatusSection.tsx</code></td><td>LIVE_DELIVERY_SECTION_TITLE, LiveDeliveryStatusSection</td><td><code>LIVE_DELIVERY_SECTION_TITLE, LiveDeliveryStatusSection</code></td><td>2</td></tr>
+<tr><td><code>console/src/AgentStatus/MarkovModelStatusSection.tsx</code></td><td>MARKOV_MODEL_SECTION_TITLE, MarkovModelStatusSection</td><td><code>MARKOV_MODEL_SECTION_TITLE, MarkovModelStatusSection</code></td><td>2</td></tr>
+<tr><td><code>console/src/AgentStatus/NewItemsButton.tsx</code></td><td>NewItemsButton</td><td><code>NewItemsButton</code></td><td>0</td></tr>
+<tr><td><code>console/src/AgentStatus/SpeechHistoryList.tsx</code></td><td>Renders the speech history list with infinite scroll support.</td><td><code>SpeechHistoryList, SpeechHistoryListItem</code></td><td>6</td></tr>
+<tr><td><code>console/src/AgentStatus/UndoLearningButton.tsx</code></td><td>UndoLearningButton</td><td><code>UndoLearningButton</code></td><td>0</td></tr>
+<tr><td><code>console/src/AgentStatus/agentStatusState.ts</code></td><td>AGENT_STATE_MOCK_NOTICE_MESSAGE, AGENT_STATE_REFRESH_INTERVAL_MS, INVALID_AGENT_STATE_RESPONSE_ERROR, createMockAgentStateResponse</td><td><code>AGENT_STATE_MOCK_NOTICE_MESSAGE, AGENT_STATE_REFRESH_INTERVAL_MS, INVALID_AGENT_STATE_RESPONSE_ERROR, createMockAgentStateResponse, isAgentStateMockQueryEnabled, parseAgentStateResponse, shouldShowAgentStatusErrorForEventSourceError, shouldUseMockAgentState, startAgentStateAutoRefresh</code></td><td>2</td></tr>
+<tr><td><code>console/src/AgentStatus/agentStatusUtils.tsx</code></td><td>emphasized with a thicker bottom border to indicate it is being spoken. Set to `false`</td><td><code>createCurrentGameInfoValueComponent, createLiveDeliveryMetricsValueComponent, createReplyTargetCommentValueComponent, createSpeechHistoryDisplayItems, createSpeechHistoryValueComponent, formatMetricValue, formatNGramValue, formatStartDate, formatStateLabel, formatStreamStartTime, getSpeechUnavailableIndicator, normalizeSpeechText</code></td><td>3</td></tr>
+<tr><td><code>console/src/AgentStatus/createAgentStatusRows.tsx</code></td><td>createAgentStatusRows</td><td><code>createAgentStatusRows</code></td><td>3</td></tr>
+<tr><td><code>console/src/AgentStatus/createAgentStatusSections.ts</code></td><td>createAgentStatusSections</td><td><code>createAgentStatusSections</code></td><td>2</td></tr>
+<tr><td><code>console/src/AgentStatus/index.tsx</code></td><td>AGENT_STATE_REFRESH_INTERVAL_MS, AgentStatus, createAgentStatusRows, createAgentStatusSections</td><td><code>AGENT_STATE_REFRESH_INTERVAL_MS, AgentStatus, createAgentStatusRows, createAgentStatusSections, createMockAgentStateResponse, isAgentStateMockQueryEnabled, parseAgentStateResponse, shouldUseMockAgentState, startAgentStateAutoRefresh</code></td><td>4</td></tr>
+<tr><td><code>console/src/AgentStatus/types.ts</code></td><td>Console view of the broadcasting published payload.</td><td><code>AgentStateResponse, AgentStatusRow, AgentStatusSection</code></td><td>1</td></tr>
+<tr><td><code>console/src/App.tsx</code></td><td>App, default</td><td><code>App, default</code></td><td>1</td></tr>
+<tr><td><code>console/src/agt-compat.tsx</code></td><td>Provides AGT (automated-gameplay-transmitter) component equivalents as</td><td><code>Container</code></td><td>2</td></tr>
+<tr><td><code>console/src/frontend.tsx</code></td><td>This file is the entry point for the app, it sets up the root</td><td><code>-</code></td><td>2</td></tr>
+<tr><td><code>index.ts</code></td><td>コメント取得は `NICONAMA_COMMENT_SOURCE_ENABLED=1` のとき有効。本番は</td><td><code>-</code></td><td>28</td></tr>
+<tr><td><code>lib/Agent/State.ts</code></td><td>集計値。ページに値が無い項目は `undefined`。</td><td><code>AgentState, ReplyTargetComment, StreamMeta, StreamState</code></td><td>1</td></tr>
+<tr><td><code>lib/Agent/games/index.ts</code></td><td>GameName, Games</td><td><code>GameName, Games</code></td><td>2</td></tr>
+<tr><td><code>lib/Agent/games/org.dashnet.orteil/cookieclicker/Action.ts</code></td><td>Action</td><td><code>Action</code></td><td>0</td></tr>
+<tr><td><code>lib/Agent/games/org.dashnet.orteil/cookieclicker/ReactComponent.tsx</code></td><td>default</td><td><code>default</code></td><td>2</td></tr>
+<tr><td><code>lib/Agent/games/org.dashnet.orteil/cookieclicker/State.ts</code></td><td>「昇天 N 回」（パースできれば）</td><td><code>State, Statistics</code></td><td>0</td></tr>
+<tr><td><code>lib/Agent/games/org.dashnet.orteil/cookieclicker/index.ts</code></td><td>Component, solver</td><td><code>Component, solver</code></td><td>2</td></tr>
+<tr><td><code>lib/Agent/games/org.dashnet.orteil/cookieclicker/server.ts</code></td><td>Collects the IDs of elements from `elements` that are eligible for click selection.</td><td><code>Component, ElementLike, SightRawData, buildSightResult, collectClickableElementIds, enrichSightState, enrichStatisticsGeneral, parseNewsLines, sight, solver</code></td><td>3</td></tr>
+<tr><td><code>lib/Agent/games/org.dashnet.orteil/cookieclicker/solver.ts</code></td><td>Clicks in idle before entering save.</td><td><code>GameState, HandlerCtx, IDLE_CLICKS_BEFORE_SAVE, SolverStart, States, hydrate, stateAfterIdleClick, stateAfterInitialize, stateAfterSaveSuccess, stateAfterSeeStatsSuccess, stepIdle, stepInitialize, stepSave, stepSeeStats</code></td><td>1</td></tr>
+<tr><td><code>lib/Agent/games/server.ts</code></td><td>GameName, ServerGames</td><td><code>GameName, ServerGames</code></td><td>2</td></tr>
+<tr><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/ReactComponent.tsx</code></td><td>GAME_PUBLIC_URL, default</td><td><code>GAME_PUBLIC_URL, default</code></td><td>1</td></tr>
+<tr><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/State.ts</code></td><td>Best score in this process / stream slot (枠内).</td><td><code>ScreenName, State</code></td><td>0</td></tr>
+<tr><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/index.ts</code></td><td>Component, DEFAULT_FREE_TALK_MS, DEFAULT_GAME_HOME_URL, GAME_HOME_URL</td><td><code>Component, DEFAULT_FREE_TALK_MS, DEFAULT_GAME_HOME_URL, GAME_HOME_URL, GAME_SCREEN_ZOOM_FACTOR, getGameHomeUrl, resolveFreeTalkMs, sight, solver</code></td><td>3</td></tr>
+<tr><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server.ts</code></td><td>Magnification applied to the game document inside the browser viewport.</td><td><code>Component, DEFAULT_GAME_HOME_URL, GAME_HOME_URL, GAME_SCREEN_ZOOM_FACTOR, SightRawData, buildSightResult, getGameHomeUrl, sight, solver</code></td><td>3</td></tr>
+<tr><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts</code></td><td>Default wait on the result screen for free talk before clicking retry.</td><td><code>DEFAULT_FREE_TALK_MS, FREE_TALK_MS, GameState, SolverContext, SolverStart, States, hydrate, resolveFreeTalkMs, resolveTitleDwellMs, stepIdle, stepInitialize</code></td><td>3</td></tr>
+<tr><td><code>lib/Agent/index.ts</code></td><td>Restored comment-tracking state (survives process restarts).</td><td><code>MakaMujo, MakaMujoOptions, SILENCE_THRESHOLD_MS, TTS, TalkModel, TalkModelGenerateResult</code></td><td>10</td></tr>
+<tr><td><code>lib/Browser/chromium.ts</code></td><td>How long an in-page `evaluate` may run before it is treated as a hang.</td><td><code>BroadcastLayoutOptions, BrowserCreateOptions, DEFAULT_EVALUATE_TIMEOUT_MS, DevToolsActivePort, EvaluateTimeoutError, GAME_BROWSER_ANTI_THROTTLE_FLAGS, GAME_SCREEN_AREA_HEIGHT, GAME_SCREEN_AREA_WIDTH, GAME_SCREEN_ZOOM, GAME_SCREEN_ZOOM_FACTOR, PLAY_SCREEN_ZOOM_FACTOR, ZoomablePage, applyGameScreenZoom, applyZoom, applyZoomToGameScreen, buildBroadcastLayoutCss, chromium, chromiumProfileOwnerPid, cleanupChromiumLockFiles, confirmedChromiumProfileOwnerPid, create, createApplyZoom, createClickByElementId, createPopupPageHandler, createRedirectToHomeHandler, isChromiumProfileInUse, isChromiumProfilePathAllowed, isProcessAlive, isVigilantFiestaGameUrl, readDevToolsActivePort, resolveEvaluateTimeoutMs, resolveExecutablePath, withTimeout, zoomGameScreen</code></td><td>10</td></tr>
+<tr><td><code>lib/Browser/commentBrowserEndpoint.ts</code></td><td>The resident comment browser owns the shared persistent profile and publishes</td><td><code>COMMENT_BROWSER_CDP_ENDPOINT_BASENAME, COMMENT_BROWSER_CDP_HOST, CommentBrowserCdpEndpoint, CommentBrowserCdpEndpointPresence, defaultCommentBrowserCdpEndpointPath, inspectCommentBrowserCdpEndpoint, isCommentBrowserEndpointForProfile, parseCommentBrowserCdpEndpoint, readCommentBrowserCdpEndpoint, removeCommentBrowserCdpEndpoint, resolveCommentBrowserCdpEndpoint, writeCommentBrowserCdpEndpoint</code></td><td>3</td></tr>
+<tr><td><code>lib/Browser/compositorHeartbeat.ts</code></td><td>Detect a compositor that stopped producing frames while the page is still</td><td><code>COMPOSITOR_HEARTBEAT_PROBE_BUDGET_MS, CompositorHeartbeatDecision, CompositorHeartbeatObservation, CompositorHeartbeatState, DEFAULT_COMPOSITOR_HEARTBEAT_CHECK_MS, DEFAULT_COMPOSITOR_HEARTBEAT_WEDGED_FRAMES, compositorHeartbeatProbe, initialCompositorHeartbeatState, isCompositorWedged, observeCompositorHeartbeat, resolveCompositorHeartbeatCheckMs, resolveCompositorHeartbeatWedgedFrames</code></td><td>0</td></tr>
+<tr><td><code>lib/Browser/gameStall.ts</code></td><td>Detect a game page that stopped painting while it is still answering</td><td><code>DEFAULT_GAME_STALL_CHECK_MS, DEFAULT_GAME_STALL_STATIC_FRAMES, GameStallDecision, GameStallObservation, GameStallState, StallEscalationState, StallProbeDecision, StallProbeObservation, areFramesIdentical, initialGameStallState, initialStallEscalationState, observeGameFrame, observeStallProbe, resolveGameStallCheckMs, resolveGameStallStaticFrames, shouldRestartGameSession</code></td><td>0</td></tr>
+<tr><td><code>lib/Browser/niconicoSession.ts</code></td><td>Niconico session support for the persistent Chromium profile used by</td><td><code>CookieLike, LOGIN_DISPLAY, LOGIN_XVFB_UNIT, MarkNoVncReserveOwnerOptions, NICONICO_SESSION_COOKIE_PREFIX, NOVNC_UNIT, NOVNC_URL, NoVncReserveOwnerDeps, StopNoVncUnlessReserveOwnedOptions, SystemctlRunner, WaitForSessionOptions, clearNoVncReserveOwner, defaultNoVncReserveOwnerPath, defaultNoVncViewerLockPath, hasNiconicoSession, isNoVncReserveOwned, markNoVncReserveOwner, resolveNiconicoLoginState, runSystemctl, setLoginDisplay, stopNoVncUnlessReserveOwned</code></td><td>4</td></tr>
+<tr><td><code>lib/Browser/noVncViewerLock.ts</code></td><td>Cross-process lock for noVNC viewer ownership changes.</td><td><code>NoVncViewerLockFileSystem, NoVncViewerLockOptions, NoVncViewerLockRelease, acquireNoVncViewerLock</code></td><td>3</td></tr>
+<tr><td><code>lib/Browser/reservationSession.ts</code></td><td>`bin/x/reserve.ts` が予約操作用に開くブラウザセッションの選択。</td><td><code>MINIMUM_CDP_ATTACH_BUN_VERSION, OpenReservationSessionOptions, ReservationBrowserLike, ReservationContextLike, ReservationPageLike, ReservationSession, isBunVersionAtLeast, openReservationSession</code></td><td>1</td></tr>
+<tr><td><code>lib/Browser/socket.ts</code></td><td>Socket file names allowed under `var/` (no separators / traversal).</td><td><code>createReceiver, createReceiverWithPath, createRetrySender, createRetrySenderWithPath, createSender, createSenderWithPath, defaultSocketPath, removeStaleUnixIpcSocket</code></td><td>6</td></tr>
+<tr><td><code>lib/MarkovChainModel/choose.ts</code></td><td>Selects a candidate string from a list of weighted candidates by scanning</td><td><code>choose</code></td><td>0</td></tr>
+<tr><td><code>lib/MarkovChainModel/index.ts</code></td><td>initial word candidates</td><td><code>DecrementPhraseOptions, MarkovChainModel, segmentLearnText</code></td><td>3</td></tr>
+<tr><td><code>lib/TTS/ALSA.ts</code></td><td>Reduce a rejected `execFile` to the one line an operator needs.</td><td><code>PlaybackOutcome, describePlayerFailure, play</code></td><td>2</td></tr>
+<tr><td><code>lib/TTS/OpenJTalk.ts</code></td><td>OpenJTalkOptions, generateWavFile</td><td><code>OpenJTalkOptions, generateWavFile</code></td><td>1</td></tr>
+<tr><td><code>lib/TTS/index.ts</code></td><td>Fold a playback outcome into the availability policy and report the edges of</td><td><code>FallbackTTS, default, implements</code></td><td>8</td></tr>
+<tr><td><code>lib/allowedIP.ts</code></td><td>Shared IP allowlist mechanism for the broadcasting screen server and the management console server.</td><td><code>AllowedIP</code></td><td>0</td></tr>
+<tr><td><code>lib/application/AgentSession.ts</code></td><td>Opaque sight state from the active game solver.</td><td><code>AgentSession, PlayingGame</code></td><td>6</td></tr>
+<tr><td><code>lib/application/CommentApplicationService.ts</code></td><td>CommentPipeline steps 1–9 (architecture/domain-model-redesign.md).</td><td><code>CommentApplicationService</code></td><td>10</td></tr>
+<tr><td><code>lib/application/GameplayApplicationService.ts</code></td><td>ブラウザ IPC の受信器。差し替え口（テスト用）。</td><td><code>GameStateReceiver, GameplayApplicationService</code></td><td>11</td></tr>
+<tr><td><code>lib/application/SpeechQueue.ts</code></td><td>Serial speech queue: listeners + optional TTS, then complete listeners.</td><td><code>SpeechEvent, SpeechOptions, SpeechQueue, SpeechQueueTts</code></td><td>1</td></tr>
+<tr><td><code>lib/application/StreamApplicationService.ts</code></td><td>Broadcasting-side use cases: onAir, program URL, silence clocks, comment prompt.</td><td><code>StreamApplicationService, StreamApplicationServiceOptions</code></td><td>7</td></tr>
+<tr><td><code>lib/application/commentCursorStore.ts</code></td><td>Read the persisted comment cursor, starting fresh when it is missing/corrupt.</td><td><code>COMMENT_CURSOR_BASENAME, loadCommentCursor, saveCommentCursor</code></td><td>3</td></tr>
+<tr><td><code>lib/application/compositeFreezeStateStore.ts</code></td><td>Coerce arbitrary (possibly corrupt) parsed JSON into a CompositeFreezeState.</td><td><code>COMPOSITE_FREEZE_STATE_BASENAME, loadCompositeFreezeState, parseCompositeFreezeState, saveCompositeFreezeState</code></td><td>3</td></tr>
+<tr><td><code>lib/application/streamBaselineStore.ts</code></td><td>Comment-tracking state that must survive process restarts so the</td><td><code>STREAM_BASELINE_BASENAME, StreamBaseline, loadStreamBaseline, loadStreamBaselineWithRecovery, parseStreamBaseline, recoverLastCommentAt, recoverPreviousStreamCommentCount, saveStreamBaseline, toDate</code></td><td>4</td></tr>
+<tr><td><code>lib/application/types.ts</code></td><td>Shared stream / comment payload shapes used by application services.</td><td><code>CommentData, SpeechPort, StreamData, TalkModelGenerateResult, TalkModelPort</code></td><td>0</td></tr>
+<tr><td><code>lib/console-proxy.ts</code></td><td>A `fetch` response body that can be streamed. `Response.body` is nullable and</td><td><code>buildBroadcastingUrl, buildProxyHeaders, computeProxyBase, computeProxyUrl, createResilientSseProxy, extractCompleteSseFrames, findSseBoundary, forwardSSEEventsToSink, setBroadcastingTarget, streamUpstreamResponse</code></td><td>2</td></tr>
+<tr><td><code>lib/consoleLogger.ts</code></td><td>Ensure the log file is writable during startup.</td><td><code>DailyRotatingJsonLogger, JsonLogRecord, createDailyRotatingJsonLogger, formatUnknownError</code></td><td>3</td></tr>
+<tr><td><code>lib/domain/broadcasting/CompositeFreezePolicy.ts</code></td><td>Reaction policy for the delivered picture that stays still for minutes.</td><td><code>COMPOSITE_FREEZE_DEFAULT_CONFIG, COMPOSITE_FREEZE_RECOVERIES, CompositeFreezeConfig, CompositeFreezeCycle, CompositeFreezeDecision, CompositeFreezeMotion, CompositeFreezeRecovery, CompositeFreezeState, createCompositeFreezeState, observeCompositeFreezeCycle</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/broadcasting/NGramPolicy.ts</code></td><td>N-gram size derivation from comment numbers (Broadcasting-owned metric).</td><td><code>INITIAL_COMMENT_NUMBER, N_GRAM_LOG_BASELINE, N_GRAM_LOG_SCALE, inferNGramSize, inferNGramSizeRaw, initialNGramSize, initialNGramSizeRaw</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/broadcasting/SilencePolicy.ts</code></td><td>Silence / speechable evaluation — ordered algorithm matching MakaMujo.speechable.</td><td><code>CommentPromptInput, SPEECHABLE_BROWSER_STATES, SilenceClockInput, evaluateSpeechable, isCommentsStale, shouldPromptCommentAfterViewerIncrease</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/broadcasting/broadcastHistory.ts</code></td><td>ユーザーページの番組タブが埋め込む**番組放送履歴**（`user-broadcast-history`）の</td><td><code>findLatestProgramEndAt</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/broadcasting/watchPageProgram.ts</code></td><td>配信ページ（放送者としてログインした状態）から読む番組情報。</td><td><code>WatchPageProgram, normalizeProgramUrl, parseWatchPageProgram, watchPageProgramKey</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/broadcasting/watchPageStatistics.ts</code></td><td>番組配信ページの**統計行が画面に表示しているテキスト**を数値へ読む純関数群。</td><td><code>DisplayedStatistics, DisplayedStatisticsTexts, parseDisplayedStatistics, retainDefinedStatistics</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/comments/AnonymousPresenceLearn.ts</code></td><td>Display name only. Never userId (onecomme).</td><td><code>ANONYMOUS_PRESENCE_MS, AnonymousPresenceLearn, UnlearnableTalkModel, anonymousPresenceKey</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/comments/CommentRecorder.ts</code></td><td>テスト用。未指定時は var/comments</td><td><code>RecordCommentOptions, RecordedComment, resolveCommentWho, sanitizeProgramKey</code></td><td>2</td></tr>
+<tr><td><code>lib/domain/comments/SupportAnnouncement.ts</code></td><td>広告 / ギフトへのお礼を、発話（字幕 + 音声）と画面表示で共有するための</td><td><code>SUPPORT_ANNOUNCEMENT_LIMIT, SUPPORT_ANNOUNCEMENT_TTL_MS, SupportAnnouncement, SupportAnnouncementInput, SupportAnnouncementSummary, SupportKind, appendSupportAnnouncement, createSupportAnnouncement, formatSupportHeadline, formatSupportSupporterLabel, isSupportAnnouncementVisible, summarizeSupportAnnouncements, supportIcon, supportKindLabel</code></td><td>1</td></tr>
+<tr><td><code>lib/domain/comments/SystemSpeechScripts.ts</code></td><td>Fixed system utterance scripts (Comment domain, pure constants + helpers).</td><td><code>COMMENT_PROMPT_TEXT, CRUISE_QUOTE_START_COMMENT, CRUISE_WELCOME_SPEECHES, STREAM_END_ONE_MINUTE_COMMENT, STREAM_END_SPEECHES, extractAdName, formatAdThanks, formatGiftThanks, isAdCompletedComment, isCruiseQuoteStart, isStreamEndOneMinute</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/comments/TopicPicker.ts</code></td><td>単語セグメントに分割（呼び出し側で候補を組み立てる用）</td><td><code>pickRandomFrom, pickTopic, segmentWords</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/comments/watchPageComments.ts</code></td><td>配信ページのコメント行から読んだ生データを、既存のコメントパイプライン</td><td><code>AdvanceCommentCursorOptions, AdvanceCommentCursorResult, COMMENT_CURSOR_RECENT_ID_LIMIT, CommentCursor, EMPTY_COMMENT_CURSOR, RawWatchPageComment, WatchPageAgentComment, WatchPageCommentKind, advanceCommentCursor, classifyWatchPageComment, extractGiftAdvertiserName, extractGiftItemName, isAnonymousCommentUserId, isKnownWatchPageCommentType, parseCommentCursor, toWatchPageAgentComments, toWatchPageCommentData</code></td><td>4</td></tr>
+<tr><td><code>lib/domain/console/access.ts</code></td><td>Console access-control and reverse-proxy header pure rules.</td><td><code>DEFAULT_CONSOLE_BASE_PATH, createAccessDeniedRedirectResponse, createLoopbackProxyHeaders, createUnauthorizedConsoleResponse, generateConsoleBasicAuthPassword, hasValidConsoleAuthorization, isConsoleIPRestrictionEnabled, parseBasicAuthCredentials, resolveConsoleBasicAuthPassword</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/console/agentStatusPlan.ts</code></td><td>Pure presentation plan for Agent Status console rows.</td><td><code>AgentStatusPlanInput, AgentStatusRowPlan, SPEECH_UNAVAILABLE_INDICATOR, SpeechPayload, formatMetricValue, formatNGramValue, formatStartDate, formatStateLabel, formatStreamStartTime, hasDisplayableSpeechHistory, normalizeSpeechText, planAgentStatusRows</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/console/sseFrames.ts</code></td><td>Pure SSE frame buffer helpers (console → broadcasting proxy).</td><td><code>SseBoundary, SseFrameExtractResult, drainSseDataPayloads, extractCompleteSseFrames, extractSseDataPayload, findSseBoundary</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/games/GameActivityPolicy.ts</code></td><td>Detect a game round that stopped progressing while the browser session is</td><td><code>DEFAULT_GAME_ACTIVITY_TIMEOUT_MS, GameActivityDecision, GameActivityObservation, GameActivityState, initialGameActivityState, observeGameActivity, resolveGameActivityTimeoutMs</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/games/VigilantFiestaRecords.ts</code></td><td>Session (枠内) vs all-time (通算) high-score bookkeeping for vigilant-fiesta.</td><td><code>MAX_STORED_SLOTS, ScoreRecords, SlotScoreEntry, StoredHighscores, buildSlotKey, emptyScoreRecords, emptyStoredHighscores, mergeRecordsIntoStored, parseStoredAllTimeBest, parseStoredHighscores, pruneSlots, recordsForSlot, serializeAllTimeBest, serializeStoredHighscores, updateScoreRecords</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/games/VigilantFiestaSpeech.ts</code></td><td>Pure speech planning for 落ち物パズルゲーム・蘇 (vigilant-fiesta).</td><td><code>SCORE_MILESTONES, VigilantFiestaSight, planVigilantFiestaSpeeches</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/publication/assemblePublishedPayload.ts</code></td><td>配信ページの統計行から今回読んだ値。数値がある項目だけ</td><td><code>AssemblePublishedPayloadInput, GENERATED_SPEECH_HISTORY_SSE_SIZE, applyDisplayedStatistics, assemblePublishedPayload, attachReplyTargetToPublished, extractMetaPostBody, mergePublishedProgramInfo, mergeWatchPageProgramInfo, watchPageProgramToPublished</code></td><td>4</td></tr>
+<tr><td><code>lib/domain/publication/types.ts</code></td><td>onAir / MakaMujo.streamState — agent-internal (offline = undefined).</td><td><code>AgentInternalStreamState, PublishedStreamPayload, StreamerPublicationSnapshot</code></td><td>2</td></tr>
+<tr><td><code>lib/domain/speech/emptySpeech.ts</code></td><td>Whether TTS should be invoked for a speech text.</td><td><code>shouldInvokeTts, trimmedSpeechText</code></td><td>0</td></tr>
+<tr><td><code>lib/domain/tts/audioAvailability.ts</code></td><td>Audio output availability policy.</td><td><code>AUDIO_FAILURE_COOLDOWN_MS, AUDIO_FAILURE_THRESHOLD, AudioAvailability, initialAudioAvailability, isAudioAvailable, isAudioSuppressed, recordAudioFailure, recordAudioSuccess</code></td><td>0</td></tr>
+<tr><td><code>lib/security/paths.ts</code></td><td>True when `candidate` resolves inside `root` (or is exactly `root`).</td><td><code>isPathInside, resolveInsideRoot</code></td><td>1</td></tr>
+<tr><td><code>lib/server.ts</code></td><td>FallbackTTS, MakaMujo, MarkovChainModel, TTS</td><td><code>FallbackTTS, MakaMujo, MarkovChainModel, TTS, TalkModel</code></td><td>4</td></tr>
+<tr><td><code>lib/streamState.ts</code></td><td>normalizePublishedStreamState</td><td><code>normalizePublishedStreamState</code></td><td>0</td></tr>
+<tr><td><code>lib/tailwind.ts</code></td><td>createCssResponse</td><td><code>createCssResponse</code></td><td>4</td></tr>
+<tr><td><code>lib/temporaryDirectory.ts</code></td><td>Scratch directory for synthesized speech WAV files. Owned by the long-running</td><td><code>BROWSER_TEMPORARY_DIRECTORY_PREFIXES, GAME_BROWSER_TEMPORARY_DIRECTORY_PREFIX, OVERLAY_TEMPORARY_DIRECTORY_PREFIX, PLAYWRIGHT_FALLBACK_TEMPORARY_DIRECTORY_PREFIX, TTS_TEMPORARY_DIRECTORY_PREFIX, createTemporaryDirectory, isOwnedTemporaryDirectoryName, removeStaleBrowserTemporaryDirectories, removeTemporaryDirectory</code></td><td>3</td></tr>
+<tr><td><code>playwright.config.ts</code></td><td>default</td><td><code>default</code></td><td>1</td></tr>
+<tr><td><code>routes/api/speech-history.ts</code></td><td>Bind the in-memory speech history array from the server.</td><td><code>GET, SpeechHistoryEntry, setSpeechHistoryRef</code></td><td>0</td></tr>
+<tr><td><code>routes/console/api/agent-state.ts</code></td><td>Base URL of the broadcasting app API that serves `/api/meta`.</td><td><code>-</code></td><td>0</td></tr>
+<tr><td><code>routes/console/api/speech-history.ts</code></td><td>Base URL of the broadcasting app API that serves `/api/speech-history`.</td><td><code>-</code></td><td>0</td></tr>
+<tr><td><code>routes/console/index.ts</code></td><td>app, setBroadcastingTarget</td><td><code>app, setBroadcastingTarget</code></td><td>11</td></tr>
+<tr><td><code>routes/console/robots.txt.ts</code></td><td>default</td><td><code>default</code></td><td>0</td></tr>
+<tr><td><code>routes/index.ts</code></td><td>POST, PUT</td><td><code>POST, PUT</code></td><td>1</td></tr>
+<tr><td><code>scripts/architectureDocSource.ts</code></td><td>Extract facts for the generated architecture page from the repository itself.</td><td><code>ArchitectureSourceFacts, HttpRouteFact, PackageFacts, SourceFileFact, SourceImportFact, WorkflowFacts, collectArchitectureSourceFacts</code></td><td>2</td></tr>
+<tr><td><code>scripts/capture-console-agent-status.ts</code></td><td>-</td><td><code>-</code></td><td>5</td></tr>
+<tr><td><code>scripts/check-stream.ts</code></td><td>The player loads asynchronously; sampling before it does yields no frames.</td><td><code>CheckResult, FpsAnnotationInput, FpsSummary, GAME_CLIP, GAME_MIN_FPS, MeasurableVideoWaitOptions, MeasurementClassification, MeasurementRetryReason, MotionSample, MotionSamples, PlaybackMeasurement, PlaybackStartOutcome, PlaybackStartWaitOptions, VIDEO_MIN_FPS, VideoState, allBlack, annotateVideoFps, checkBlackScreen, classifyMeasurement, detectBlackScreen, didAudioDecodedBytesReset, didPlaybackStall, formatAnnotation, formatFpsAnnotation, formatHealthAnnotation, formatJst, formatStreamHealthAnnotation, formatVideoFps, formatVideoFpsAnnotation, formatVideoFpsNotice, fpsAnnotation, hasBlackScreen, healthAnnotation, isAdContainer, isAdElement, isAdVideo, isAdvertisementContainer, isAdvertisementElement, isAdvertisementVideo, isAllBlack, isAudioPlaying, isBlack, isBlackScreen, isBlankScreen, isCapturableMediaSource, isCompletelyBlack, isEmergency, isEmergencyBlack, isEmergencyBlackScreen, isEntirelyBlack, isFpsAboveThreshold, isFullyBlack, isInAdContainer, isMeasurementUnusable, isNotAdContainer, isOverallOk, isProgramContainer, isProgramVideo, isScreenBlack, isScreenBlank, isStickyAd, isTotalBlack, isVideoReady, isWholeScreenBlack, measurementFailurePhenomenon, measurementRetryReason, outputVideoFpsAnnotation, screenIsBlack, shouldReMeasure, streamHealthAnnotation, summarizeFps, toAnnotation, toErrorResult, videoFpsAnnotation, videoFpsNotice, wasAdvertisementShown</code></td><td>3</td></tr>
+<tr><td><code>scripts/debug-agent-status.ts</code></td><td>-</td><td><code>-</code></td><td>1</td></tr>
+<tr><td><code>scripts/generate-architecture-doc.ts</code></td><td>Generate a static architecture design page (docs/architecture.html) from the</td><td><code>renderArchitectureHtml</code></td><td>4</td></tr>
+<tr><td><code>scripts/generate-ogp.ts</code></td><td>OGP image generator</td><td><code>-</code></td><td>3</td></tr>
+<tr><td><code>scripts/mermaidAsset.ts</code></td><td>Resolve the Mermaid browser bundle used by the generated architecture page.</td><td><code>MermaidAsset, buildMermaidCdnUrl, computeSri, resolveMermaidAsset</code></td><td>3</td></tr>
+<tr><td><code>src/App.tsx</code></td><td>App, default</td><td><code>App, default</code></td><td>4</td></tr>
+<tr><td><code>src/agt-compat.tsx</code></td><td>Provide Hono-native versions of AGT layout primitives used by the frontend.</td><td><code>Box, CharacterSprite, Container, HighlightOnChange, Layout, useInterval</code></td><td>5</td></tr>
+<tr><td><code>src/catchAll.ts</code></td><td>handleCatchAll</td><td><code>handleCatchAll</code></td><td>1</td></tr>
+<tr><td><code>src/components/CharacterSprite.tsx</code></td><td>CharacterSprite</td><td><code>CharacterSprite</code></td><td>1</td></tr>
+<tr><td><code>src/components/DeliveryVoltage.tsx</code></td><td>Bar fill ratio [0,100] of the delivery voltage gauge.</td><td><code>DeliveryVoltage, VOLTAGE_BAR_HEIGHT, VOLTAGE_BASE_HEIGHT_EM, VOLTAGE_BASE_NGRAM, VOLTAGE_COLOR, commonLog10, computeVoltageHeight, computeVoltageHeightEm, computeVoltageNGram, computeVoltageWidthPercent, getRainbowGradient, isOverVoltage, shouldRenderVoltage</code></td><td>2</td></tr>
+<tr><td><code>src/components/GamePanel.tsx</code></td><td>Renders a count with its icon, or the icon alone when the count is missing</td><td><code>GamePanel, formatCountWithIcon</code></td><td>6</td></tr>
+<tr><td><code>src/components/HighlightOnChange.tsx</code></td><td>A hono/jsx/dom-native re-implementation of AGT's HighlightOnChange.</td><td><code>HighlightOnChange</code></td><td>2</td></tr>
+<tr><td><code>src/components/ScreenReaderOnly.tsx</code></td><td>Hide visually; keep content for assistive technologies.</td><td><code>ScreenReaderOnly</code></td><td>0</td></tr>
+<tr><td><code>src/components/SilentCaption.tsx</code></td><td>SilentCaption</td><td><code>SilentCaption</code></td><td>1</td></tr>
+<tr><td><code>src/components/SpeechLine.tsx</code></td><td>SpeechLine, animationDelayMs, graphemeList, stripTrailingPeriod</td><td><code>SpeechLine, animationDelayMs, graphemeList, stripTrailingPeriod</code></td><td>2</td></tr>
+<tr><td><code>src/components/StreamerPanel.tsx</code></td><td>StreamerPanel</td><td><code>StreamerPanel</code></td><td>8</td></tr>
+<tr><td><code>src/components/SupportPanel.tsx</code></td><td>配信画面に残す直近のお礼の件数（発話の直列キューとは独立）。</td><td><code>SUPPORT_PANEL_VISIBLE_LIMIT, SupportPanel</code></td><td>1</td></tr>
+<tr><td><code>src/components/silentCaptionVisibility.ts</code></td><td>浮遊する「（コメントしてね）」を出すか。</td><td><code>shouldShowSilentCaption</code></td><td>0</td></tr>
+<tr><td><code>src/components/spriteVisibility.ts</code></td><td>サーバー SILENCE_THRESHOLD_MS と揃える（5分）</td><td><code>FADE_OUT_MS, HIDDEN_FADING, SHOW_THEN_FADE, SPRITE_HIDE_THRESHOLD_MS, SpriteVisibility, VISIBLE, isListenersStale, onListenersUpdate, spriteAwayStyle, visibilityFromSilenceClock</code></td><td>0</td></tr>
+<tr><td><code>src/contexts/AgentContext.tsx</code></td><td>Updates speech state from an `/api/speech` response.</td><td><code>AgentProvider, setStreamStateFromMetaApiResponse, updateSpeechStateFromSpeechApiResponse, useAgentContext</code></td><td>6</td></tr>
+<tr><td><code>src/contexts/speechState.ts</code></td><td>Update displayed speech lines and `silent` from a `/api/speech` response.</td><td><code>updateSpeechState</code></td><td>0</td></tr>
+<tr><td><code>src/frontend.tsx</code></td><td>This file is the entry point for the app, it sets up the root</td><td><code>-</code></td><td>2</td></tr>
+<tr><td><code>src/frontendServer.ts</code></td><td>-</td><td><code>-</code></td><td>3</td></tr>
+<tr><td><code>src/hooks/useInterval.ts</code></td><td>Repeatedly invokes an async callback at the given interval (in milliseconds).</td><td><code>useInterval</code></td><td>1</td></tr>
+<tr><td><code>src/mount.tsx</code></td><td>アプリ共通のマウントAPI。</td><td><code>mount</code></td><td>2</td></tr>
+<tr><td><code>tools/markov/cli.ts</code></td><td>markov CLI の入口。処理はここには書かない。</td><td><code>-</code></td><td>2</td></tr>
+<tr><td><code>tools/markov/command.ts</code></td><td>サブコマンドの「宣言」から、解析・usage・ヘルプ・終了まで。</td><td><code>ArgumentDeclaration, ArgumentDeclarations, Command, CommandArgs, CommandDeclaration, DefinedCommand, INVOCATION, OptionDeclaration, OptionDeclarations, UsageError, defineCommand, dispatch, errorMessage, helpText, parseCommandArgs</code></td><td>1</td></tr>
+<tr><td><code>tools/markov/commands.ts</code></td><td>markov CLI のサブコマンド表。</td><td><code>markovCommands</code></td><td>7</td></tr>
+<tr><td><code>tools/markov/commands/corpus.ts</code></td><td>`bun run markov corpus &lt;modelPath&gt; [--tail]`</td><td><code>corpus</code></td><td>3</td></tr>
+<tr><td><code>tools/markov/commands/decrementPhrase.ts</code></td><td>`bun run markov decrement-phrase &lt;modelPath&gt; &lt;phrase&gt; [--delta] [--purge] [-i] [--suffix] [-d]`</td><td><code>decrementPhrase</code></td><td>4</td></tr>
+<tr><td><code>tools/markov/commands/search.ts</code></td><td>`bun run markov search &lt;modelPath&gt; &lt;query&gt;`</td><td><code>search</code></td><td>3</td></tr>
+<tr><td><code>tools/markov/commands/tokens.ts</code></td><td>`bun run markov tokens &lt;modelPath&gt; [--sort]`</td><td><code>tokens</code></td><td>3</td></tr>
+<tr><td><code>tools/markov/commands/transitions.ts</code></td><td>`bun run markov transitions &lt;modelPath&gt; &lt;word&gt; [-d]`</td><td><code>transitions</code></td><td>3</td></tr>
+<tr><td><code>tools/markov/commands/unlearn.ts</code></td><td>`bun run markov unlearn &lt;modelPath&gt; &lt;n&gt; [-i] [--suffix]`</td><td><code>unlearn</code></td><td>3</td></tr>
+<tr><td><code>tools/markov/modelFile.ts</code></td><td>モデルファイルの出入り。読み込み・書き戻しだけを持つ。</td><td><code>ModelJson, emitModel, readModelJson</code></td><td>2</td></tr>
+<tr><td><code>tools/markov/output.ts</code></td><td>人が読む形で出すための出力。CSV と n-gram 区切りの表示だけを持つ。</td><td><code>printCsv, visibleNGram</code></td><td>0</td></tr>
+<tr><td><code>tools/markov/testLib.ts</code></td><td>コマンドの単体テストで共有する小さな道具（git の `t/test-lib.sh` と同じ位置づけ）。</td><td><code>CommandOutput, ModelFixture, captureOutput, csvRows, modelFixture</code></td><td>4</td></tr>
         </tbody>
       </table>
     </section>
 
     <section>
-      <h2>4. コメントから発話・画面反映まで</h2>
-      <p>わんコメ等から届くコメントが、エージェントの返答・音声合成・配信画面の字幕更新に反映される流れです。</p>
-      <pre class="mermaid">sequenceDiagram
-  autonumber
-  participant OC as わんコメ
-  participant API as routes/api (PUT /api/comments)
-  participant CAS as CommentApplicationService
-  participant AG as MakaMujo (Agent)
-  participant SQ as SpeechQueue / TTS
-  participant PUB as assemblePublishedPayload
-  participant SSE as SSE/WS broadcast
-  participant UI as 配信画面 (src/)
-
-  OC-&gt;&gt;API: PUT /api/comments (comments[])
-  API-&gt;&gt;CAS: コメント取り込み
-  CAS-&gt;&gt;AG: listen(comments) / canSpeak 判定
-  AG-&gt;&gt;AG: MarkovChainModel で返答生成
-  AG-&gt;&gt;SQ: speech(text)
-  SQ-&gt;&gt;SQ: OpenJTalk -&gt; 再生 (TTS)
-  SQ--&gt;&gt;AG: 発話完了
-  AG--&gt;&gt;API: speech state 更新
-  API-&gt;&gt;PUB: 現在状態を集約
-  PUB--&gt;&gt;SSE: PublishedStreamPayload
-  SSE--&gt;&gt;UI: state (speech, niconama, history...)
-  UI--&gt;&gt;UI: 字幕/状態を描画</pre>
-      <ul>
-        <li>HTTP 受信: <code>routes/index.ts</code> (POST), <code>routes/api/speech-history.ts</code> (GET) など。</li>
-        <li>状態の公開: <code>lib/domain/publication/assemblePublishedPayload.ts</code> が公開用ペイロードを組み立て、SSE/WS で配信画面へ送る。</li>
-        <li>無音時の発話: <code>composition/idleSpeechTimer.ts</code> が沈黙ポリシーに従い自発発話を促す。</li>
-      </ul>
+      <h2>4. HTTP ルート</h2>
+      <p>ソース中の HTTP メソッド呼び出しから抽出した、パス literal を持つルートです。</p>
+      <pre class="mermaid">flowchart TB
+  subgraph n0[&quot;index.ts&quot;]
+    n1[&quot;index.ts&quot;]
+    n2[&quot;POST /&quot;]
+    n3[&quot;PUT /&quot;]
+    n4[&quot;ROUTE /&quot;]
+    n5[&quot;GET /api/game&quot;]
+    n6[&quot;GET /api/meta&quot;]
+    n7[&quot;POST /api/meta&quot;]
+    n8[&quot;GET /api/speech&quot;]
+    n9[&quot;GET /api/speech-history&quot;]
+    n10[&quot;GET /api/ws&quot;]
+    n11[&quot;GET /console/api/ws&quot;]
+    n12[&quot;GET /favicon-32x32.png&quot;]
+    n13[&quot;GET /index.css&quot;]
+    n14[&quot;GET /nc433974.png&quot;]
+    n15[&quot;GET /vigilant-fiesta-qr.svg&quot;]
+  end
+  n1 --&gt; n2
+  n1 --&gt; n3
+  n1 --&gt; n4
+  n1 --&gt; n5
+  n1 --&gt; n6
+  n1 --&gt; n7
+  n1 --&gt; n8
+  n1 --&gt; n9
+  n1 --&gt; n10
+  n1 --&gt; n11
+  n1 --&gt; n12
+  n1 --&gt; n13
+  n1 --&gt; n14
+  n1 --&gt; n15
+  subgraph n16[&quot;routes/console/index.ts&quot;]
+    n17[&quot;routes/console/index.ts&quot;]
+    n18[&quot;GET /console/*&quot;]
+    n19[&quot;GET /console/api/agent-state&quot;]
+    n20[&quot;GET /console/api/speech-history&quot;]
+    n21[&quot;GET /console/api/ws&quot;]
+    n22[&quot;GET /console/frontend.css&quot;]
+    n23[&quot;GET /console/frontend.js&quot;]
+    n24[&quot;GET /console/index.css&quot;]
+    n25[&quot;GET /console/robots.txt&quot;]
+  end
+  n17 --&gt; n18
+  n17 --&gt; n19
+  n17 --&gt; n20
+  n17 --&gt; n21
+  n17 --&gt; n22
+  n17 --&gt; n23
+  n17 --&gt; n24
+  n17 --&gt; n25</pre>
+      <table>
+        <thead><tr><th>メソッド</th><th>パス</th><th>定義位置</th></tr></thead>
+        <tbody>
+<tr><td><code>POST</code></td><td><code>/</code></td><td><code>index.ts:667</code></td></tr>
+<tr><td><code>PUT</code></td><td><code>/</code></td><td><code>index.ts:668</code></td></tr>
+<tr><td><code>ROUTE</code></td><td><code>/</code></td><td><code>index.ts:712</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/api/game</code></td><td><code>index.ts:429</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/api/meta</code></td><td><code>index.ts:432</code></td></tr>
+<tr><td><code>POST</code></td><td><code>/api/meta</code></td><td><code>index.ts:435</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/api/speech</code></td><td><code>index.ts:413</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/api/speech-history</code></td><td><code>index.ts:428</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/api/ws</code></td><td><code>index.ts:702</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/api/ws</code></td><td><code>index.ts:703</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/favicon-32x32.png</code></td><td><code>index.ts:654</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/index.css</code></td><td><code>index.ts:706</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/nc433974.png</code></td><td><code>index.ts:650</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/vigilant-fiesta-qr.svg</code></td><td><code>index.ts:658</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/*</code></td><td><code>routes/console/index.ts:296</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/api/agent-state</code></td><td><code>routes/console/index.ts:278</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/api/speech-history</code></td><td><code>routes/console/index.ts:279</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/api/ws</code></td><td><code>routes/console/index.ts:145</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/frontend.css</code></td><td><code>routes/console/index.ts:290</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/frontend.js</code></td><td><code>routes/console/index.ts:284</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/index.css</code></td><td><code>routes/console/index.ts:280</code></td></tr>
+<tr><td><code>GET</code></td><td><code>/console/robots.txt</code></td><td><code>routes/console/index.ts:277</code></td></tr>
+        </tbody>
+      </table>
     </section>
 
     <section>
-      <h2>5. 配信ページ統計の読み取りと停止回復</h2>
-      <p>
-        視聴者数/コメント数/広告pt/ギフトpt は配信ページをブラウザで描画して読む（HTML には値が無く unama WebSocket で埋まるため）。
-        取得値は公開ペイロードへマージされます。また、配信映像の停止（合成出力のフリーズ）を検知した場合は
-        純粋ポリシーの判定に従い段階的に回復します。
-      </p>
+      <h2>5. 環境変数</h2>
+      <p>ソース中の <code>process.env</code> / <code>env</code> 参照から抽出した名前です。</p>
       <pre class="mermaid">flowchart LR
-  PAGE[&quot;配信ページ
-(nicolive)&quot;] --&gt;|&quot;Playwright で描画
-(30s周期, 開いたまま)&quot;| READ[&quot;composition/watchPageBrowser
-(read / measurePictureMotion)&quot;]
-  READ --&gt;|&quot;DisplayedStatistics&quot;| MERGE[&quot;assemblePublishedPayload
-(applyDisplayedStatistics)&quot;]
-  META[&quot;POST /api/meta
-(わんコメ)&quot;] --&gt;|&quot;番組情報/フォールバック&quot;| MERGE
-  MERGE --&gt; PAYLOAD[&quot;PublishedStreamPayload&quot;]
-  PAYLOAD --&gt; SSE[&quot;SSE / WS / GET /api/meta&quot;]
-  READ --&gt;|&quot;motion (still/moving/unknown)&quot;| FREEZE[&quot;CompositeFreezePolicy
-(純粋ポリシー)&quot;]
-  FREEZE --&gt;|&quot;回復ラング&quot;| WD[&quot;broadcastFreezeWatchdog
-(systemd restart)&quot;]</pre>
+  subgraph n0[&quot;bin/x/browser.session.ts&quot;]
+    n1[&quot;bin/x/browser.session.ts&quot;]
+    n2[&quot;DISPLAY&quot;]
+    n3[&quot;XAUTHORITY&quot;]
+  end
+  n1 --&gt; n2
+  n1 --&gt; n3
+  subgraph n4[&quot;bin/x/browser.ts&quot;]
+    n5[&quot;bin/x/browser.ts&quot;]
+    n6[&quot;BROWSER_FORCE_KILL_AFTER_MS&quot;]
+    n7[&quot;BROWSER_RESTART_DELAY_MS&quot;]
+    n8[&quot;BROWSER_RESTART_MAX_RAPID&quot;]
+  end
+  n5 --&gt; n6
+  n5 --&gt; n7
+  n5 --&gt; n8
+  subgraph n9[&quot;bin/x/obs-window-guard.ts&quot;]
+    n10[&quot;bin/x/obs-window-guard.ts&quot;]
+    n2[&quot;DISPLAY&quot;]
+    n11[&quot;STREAM_DISPLAY_GUARD_ERROR_LOG_INTERVAL_MS&quot;]
+    n12[&quot;STREAM_DISPLAY_GUARD_INTERVAL_MS&quot;]
+  end
+  n10 --&gt; n2
+  n10 --&gt; n11
+  n10 --&gt; n12
+  subgraph n13[&quot;bin/x/overlay.ts&quot;]
+    n14[&quot;bin/x/overlay.ts&quot;]
+    n2[&quot;DISPLAY&quot;]
+    n15[&quot;OVERLAY_URL&quot;]
+  end
+  n14 --&gt; n2
+  n14 --&gt; n15
+  subgraph n16[&quot;composition/broadcastFreezeWatchdog.ts&quot;]
+    n17[&quot;composition/broadcastFreezeWatchdog.ts&quot;]
+    n18[&quot;BROADCAST_FREEZE_CHECK_INTERVAL_MS&quot;]
+    n19[&quot;BROADCAST_FREEZE_CYCLES&quot;]
+    n20[&quot;BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS&quot;]
+    n21[&quot;BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS&quot;]
+    n22[&quot;BROADCAST_FREEZE_UNRECOVERED_ALERT_MS&quot;]
+  end
+  n17 --&gt; n18
+  n17 --&gt; n19
+  n17 --&gt; n20
+  n17 --&gt; n21
+  n17 --&gt; n22
+  subgraph n23[&quot;composition/chromiumCommentPageBrowser.ts&quot;]
+    n24[&quot;composition/chromiumCommentPageBrowser.ts&quot;]
+    n25[&quot;NICONAMA_COMMENT_PROFILE_DIR&quot;]
+  end
+  n24 --&gt; n25
+  subgraph n26[&quot;composition/niconamaCommentSource.ts&quot;]
+    n27[&quot;composition/niconamaCommentSource.ts&quot;]
+    n28[&quot;NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS&quot;]
+    n29[&quot;NICONAMA_COMMENT_READ_INTERVAL_MS&quot;]
+    n30[&quot;NICONAMA_COMMENT_SOURCE_ENABLED&quot;]
+    n31[&quot;NICONAMA_WATCH_PAGE_DISABLED&quot;]
+    n32[&quot;NICONAMA_WATCH_PAGE_URL&quot;]
+  end
+  n27 --&gt; n28
+  n27 --&gt; n29
+  n27 --&gt; n30
+  n27 --&gt; n31
+  n27 --&gt; n32
+  subgraph n33[&quot;composition/obsSingleInstanceGuard.ts&quot;]
+    n34[&quot;composition/obsSingleInstanceGuard.ts&quot;]
+    n35[&quot;OBS_RECLAIM_STALE_INSTANCE&quot;]
+    n36[&quot;OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS&quot;]
+    n37[&quot;OBS_SINGLE_INSTANCE_WAIT_MS&quot;]
+  end
+  n34 --&gt; n35
+  n34 --&gt; n36
+  n34 --&gt; n37
+  subgraph n38[&quot;composition/watchPageStatisticsSource.ts&quot;]
+    n39[&quot;composition/watchPageStatisticsSource.ts&quot;]
+    n31[&quot;NICONAMA_WATCH_PAGE_DISABLED&quot;]
+    n40[&quot;NICONAMA_WATCH_PAGE_READ_INTERVAL_MS&quot;]
+    n32[&quot;NICONAMA_WATCH_PAGE_URL&quot;]
+  end
+  n39 --&gt; n31
+  n39 --&gt; n40
+  n39 --&gt; n32
+  subgraph n41[&quot;console/index.ts&quot;]
+    n42[&quot;console/index.ts&quot;]
+    n43[&quot;BROADCASTING_HOST&quot;]
+    n44[&quot;BROADCASTING_PORT&quot;]
+    n45[&quot;CONSOLE_LOOPBACK_ONLY&quot;]
+    n46[&quot;CONSOLE_REDIRECT_URL&quot;]
+    n47[&quot;CONSOLE_TLS_CERT&quot;]
+    n48[&quot;CONSOLE_TLS_KEY&quot;]
+  end
+  n42 --&gt; n43
+  n42 --&gt; n44
+  n42 --&gt; n45
+  n42 --&gt; n46
+  n42 --&gt; n47
+  n42 --&gt; n48
+  subgraph n49[&quot;index.ts&quot;]
+    n50[&quot;index.ts&quot;]
+    n43[&quot;BROADCASTING_HOST&quot;]
+    n44[&quot;BROADCASTING_PORT&quot;]
+    n51[&quot;FORCE_DISABLE_WS_UPGRADE&quot;]
+    n52[&quot;NODE_ENV&quot;]
+  end
+  n50 --&gt; n43
+  n50 --&gt; n44
+  n50 --&gt; n51
+  n50 --&gt; n52
+  subgraph n53[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server.ts&quot;]
+    n54[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server.ts&quot;]
+    n55[&quot;VIGILANT_FIESTA_HOME_URL&quot;]
+  end
+  n54 --&gt; n55
+  subgraph n56[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts&quot;]
+    n57[&quot;lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts&quot;]
+    n58[&quot;VIGILANT_FIESTA_FREE_TALK_MS&quot;]
+    n59[&quot;VIGILANT_FIESTA_TITLE_DWELL_MS&quot;]
+    n60[&quot;VIGILANT_FIESTA_VRT_FREEZE&quot;]
+  end
+  n57 --&gt; n58
+  n57 --&gt; n59
+  n57 --&gt; n60
+  subgraph n61[&quot;lib/Browser/chromium.ts&quot;]
+    n62[&quot;lib/Browser/chromium.ts&quot;]
+    n63[&quot;BROWSER_EVALUATE_TIMEOUT_MS&quot;]
+    n64[&quot;CHROMIUM_EXECUTABLE_PATH&quot;]
+    n65[&quot;CHROMIUM_HEADLESS&quot;]
+    n66[&quot;CHROMIUM_LAUNCH_TIMEOUT&quot;]
+    n67[&quot;GAME_HOME_URL&quot;]
+  end
+  n62 --&gt; n63
+  n62 --&gt; n64
+  n62 --&gt; n65
+  n62 --&gt; n66
+  n62 --&gt; n67
+  subgraph n68[&quot;lib/Browser/compositorHeartbeat.ts&quot;]
+    n69[&quot;lib/Browser/compositorHeartbeat.ts&quot;]
+    n70[&quot;COMPOSITOR_HEARTBEAT_CHECK_MS&quot;]
+    n71[&quot;COMPOSITOR_HEARTBEAT_WEDGED_FRAMES&quot;]
+  end
+  n69 --&gt; n70
+  n69 --&gt; n71
+  subgraph n72[&quot;lib/Browser/gameStall.ts&quot;]
+    n73[&quot;lib/Browser/gameStall.ts&quot;]
+    n74[&quot;GAME_STALL_CHECK_MS&quot;]
+    n75[&quot;GAME_STALL_STATIC_FRAMES&quot;]
+  end
+  n73 --&gt; n74
+  n73 --&gt; n75
+  subgraph n76[&quot;lib/Browser/niconicoSession.ts&quot;]
+    n77[&quot;lib/Browser/niconicoSession.ts&quot;]
+    n2[&quot;DISPLAY&quot;]
+  end
+  n77 --&gt; n2
+  subgraph n78[&quot;lib/Browser/socket.ts&quot;]
+    n79[&quot;lib/Browser/socket.ts&quot;]
+    n80[&quot;MAKAMUJO_IPC_PATH&quot;]
+  end
+  n79 --&gt; n80
+  subgraph n81[&quot;lib/console-proxy.ts&quot;]
+    n82[&quot;lib/console-proxy.ts&quot;]
+    n43[&quot;BROADCASTING_HOST&quot;]
+    n44[&quot;BROADCASTING_PORT&quot;]
+  end
+  n82 --&gt; n43
+  n82 --&gt; n44
+  subgraph n83[&quot;lib/domain/console/access.ts&quot;]
+    n84[&quot;lib/domain/console/access.ts&quot;]
+    n85[&quot;CONSOLE_BASIC_AUTH_PASSWORD&quot;]
+    n52[&quot;NODE_ENV&quot;]
+  end
+  n84 --&gt; n85
+  n84 --&gt; n52
+  subgraph n86[&quot;lib/domain/games/GameActivityPolicy.ts&quot;]
+    n87[&quot;lib/domain/games/GameActivityPolicy.ts&quot;]
+    n88[&quot;GAME_ACTIVITY_TIMEOUT_MS&quot;]
+  end
+  n87 --&gt; n88
+  subgraph n89[&quot;lib/tailwind.ts&quot;]
+    n90[&quot;lib/tailwind.ts&quot;]
+    n52[&quot;NODE_ENV&quot;]
+  end
+  n90 --&gt; n52
+  subgraph n91[&quot;lib/TTS/ALSA.ts&quot;]
+    n92[&quot;lib/TTS/ALSA.ts&quot;]
+    n93[&quot;PULSE_RUNTIME_PATH&quot;]
+    n94[&quot;PULSE_SERVER&quot;]
+    n95[&quot;XDG_RUNTIME_DIR&quot;]
+  end
+  n92 --&gt; n93
+  n92 --&gt; n94
+  n92 --&gt; n95
+  subgraph n96[&quot;routes/console/api/agent-state.ts&quot;]
+    n97[&quot;routes/console/api/agent-state.ts&quot;]
+    n98[&quot;BROADCASTING_AGENT_API_BASE_URL&quot;]
+  end
+  n97 --&gt; n98
+  subgraph n99[&quot;routes/console/api/speech-history.ts&quot;]
+    n100[&quot;routes/console/api/speech-history.ts&quot;]
+    n98[&quot;BROADCASTING_AGENT_API_BASE_URL&quot;]
+  end
+  n100 --&gt; n98
+  subgraph n101[&quot;routes/console/index.ts&quot;]
+    n102[&quot;routes/console/index.ts&quot;]
+    n103[&quot;CONSOLE_BUILD_PATH&quot;]
+    n52[&quot;NODE_ENV&quot;]
+  end
+  n102 --&gt; n103
+  n102 --&gt; n52
+  subgraph n104[&quot;src/frontendServer.ts&quot;]
+    n105[&quot;src/frontendServer.ts&quot;]
+    n52[&quot;NODE_ENV&quot;]
+  end
+  n105 --&gt; n52</pre>
+      <table>
+        <thead><tr><th>名前</th><th>参照元</th></tr></thead>
+        <tbody>
+<tr><td><code>BROADCAST_FREEZE_CHECK_INTERVAL_MS</code></td><td><code>composition/broadcastFreezeWatchdog.ts</code></td></tr>
+<tr><td><code>BROADCAST_FREEZE_CYCLES</code></td><td><code>composition/broadcastFreezeWatchdog.ts</code></td></tr>
+<tr><td><code>BROADCAST_FREEZE_MEASUREMENT_TIMEOUT_MS</code></td><td><code>composition/broadcastFreezeWatchdog.ts</code></td></tr>
+<tr><td><code>BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS</code></td><td><code>composition/broadcastFreezeWatchdog.ts</code></td></tr>
+<tr><td><code>BROADCAST_FREEZE_UNRECOVERED_ALERT_MS</code></td><td><code>composition/broadcastFreezeWatchdog.ts</code></td></tr>
+<tr><td><code>BROADCASTING_AGENT_API_BASE_URL</code></td><td><code>routes/console/api/agent-state.ts</code><br /><code>routes/console/api/speech-history.ts</code></td></tr>
+<tr><td><code>BROADCASTING_HOST</code></td><td><code>console/index.ts</code><br /><code>index.ts</code><br /><code>lib/console-proxy.ts</code></td></tr>
+<tr><td><code>BROADCASTING_PORT</code></td><td><code>console/index.ts</code><br /><code>index.ts</code><br /><code>lib/console-proxy.ts</code></td></tr>
+<tr><td><code>BROWSER_EVALUATE_TIMEOUT_MS</code></td><td><code>lib/Browser/chromium.ts</code></td></tr>
+<tr><td><code>BROWSER_FORCE_KILL_AFTER_MS</code></td><td><code>bin/x/browser.ts</code></td></tr>
+<tr><td><code>BROWSER_RESTART_DELAY_MS</code></td><td><code>bin/x/browser.ts</code></td></tr>
+<tr><td><code>BROWSER_RESTART_MAX_RAPID</code></td><td><code>bin/x/browser.ts</code></td></tr>
+<tr><td><code>CHROMIUM_EXECUTABLE_PATH</code></td><td><code>lib/Browser/chromium.ts</code></td></tr>
+<tr><td><code>CHROMIUM_HEADLESS</code></td><td><code>lib/Browser/chromium.ts</code></td></tr>
+<tr><td><code>CHROMIUM_LAUNCH_TIMEOUT</code></td><td><code>lib/Browser/chromium.ts</code></td></tr>
+<tr><td><code>COMPOSITOR_HEARTBEAT_CHECK_MS</code></td><td><code>lib/Browser/compositorHeartbeat.ts</code></td></tr>
+<tr><td><code>COMPOSITOR_HEARTBEAT_WEDGED_FRAMES</code></td><td><code>lib/Browser/compositorHeartbeat.ts</code></td></tr>
+<tr><td><code>CONSOLE_BASIC_AUTH_PASSWORD</code></td><td><code>lib/domain/console/access.ts</code></td></tr>
+<tr><td><code>CONSOLE_BUILD_PATH</code></td><td><code>routes/console/index.ts</code></td></tr>
+<tr><td><code>CONSOLE_LOOPBACK_ONLY</code></td><td><code>console/index.ts</code></td></tr>
+<tr><td><code>CONSOLE_REDIRECT_URL</code></td><td><code>console/index.ts</code></td></tr>
+<tr><td><code>CONSOLE_TLS_CERT</code></td><td><code>console/index.ts</code></td></tr>
+<tr><td><code>CONSOLE_TLS_KEY</code></td><td><code>console/index.ts</code></td></tr>
+<tr><td><code>DISPLAY</code></td><td><code>bin/x/browser.session.ts</code><br /><code>bin/x/obs-window-guard.ts</code><br /><code>bin/x/overlay.ts</code><br /><code>lib/Browser/niconicoSession.ts</code></td></tr>
+<tr><td><code>FORCE_DISABLE_WS_UPGRADE</code></td><td><code>index.ts</code></td></tr>
+<tr><td><code>GAME_ACTIVITY_TIMEOUT_MS</code></td><td><code>lib/domain/games/GameActivityPolicy.ts</code></td></tr>
+<tr><td><code>GAME_HOME_URL</code></td><td><code>lib/Browser/chromium.ts</code></td></tr>
+<tr><td><code>GAME_STALL_CHECK_MS</code></td><td><code>lib/Browser/gameStall.ts</code></td></tr>
+<tr><td><code>GAME_STALL_STATIC_FRAMES</code></td><td><code>lib/Browser/gameStall.ts</code></td></tr>
+<tr><td><code>MAKAMUJO_IPC_PATH</code></td><td><code>lib/Browser/socket.ts</code></td></tr>
+<tr><td><code>NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS</code></td><td><code>composition/niconamaCommentSource.ts</code></td></tr>
+<tr><td><code>NICONAMA_COMMENT_PROFILE_DIR</code></td><td><code>composition/chromiumCommentPageBrowser.ts</code></td></tr>
+<tr><td><code>NICONAMA_COMMENT_READ_INTERVAL_MS</code></td><td><code>composition/niconamaCommentSource.ts</code></td></tr>
+<tr><td><code>NICONAMA_COMMENT_SOURCE_ENABLED</code></td><td><code>composition/niconamaCommentSource.ts</code></td></tr>
+<tr><td><code>NICONAMA_WATCH_PAGE_DISABLED</code></td><td><code>composition/niconamaCommentSource.ts</code><br /><code>composition/watchPageStatisticsSource.ts</code></td></tr>
+<tr><td><code>NICONAMA_WATCH_PAGE_READ_INTERVAL_MS</code></td><td><code>composition/watchPageStatisticsSource.ts</code></td></tr>
+<tr><td><code>NICONAMA_WATCH_PAGE_URL</code></td><td><code>composition/niconamaCommentSource.ts</code><br /><code>composition/watchPageStatisticsSource.ts</code></td></tr>
+<tr><td><code>NODE_ENV</code></td><td><code>index.ts</code><br /><code>lib/domain/console/access.ts</code><br /><code>lib/tailwind.ts</code><br /><code>routes/console/index.ts</code><br /><code>src/frontendServer.ts</code></td></tr>
+<tr><td><code>OBS_RECLAIM_STALE_INSTANCE</code></td><td><code>composition/obsSingleInstanceGuard.ts</code></td></tr>
+<tr><td><code>OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS</code></td><td><code>composition/obsSingleInstanceGuard.ts</code></td></tr>
+<tr><td><code>OBS_SINGLE_INSTANCE_WAIT_MS</code></td><td><code>composition/obsSingleInstanceGuard.ts</code></td></tr>
+<tr><td><code>OVERLAY_URL</code></td><td><code>bin/x/overlay.ts</code></td></tr>
+<tr><td><code>PULSE_RUNTIME_PATH</code></td><td><code>lib/TTS/ALSA.ts</code></td></tr>
+<tr><td><code>PULSE_SERVER</code></td><td><code>lib/TTS/ALSA.ts</code></td></tr>
+<tr><td><code>STREAM_DISPLAY_GUARD_ERROR_LOG_INTERVAL_MS</code></td><td><code>bin/x/obs-window-guard.ts</code></td></tr>
+<tr><td><code>STREAM_DISPLAY_GUARD_INTERVAL_MS</code></td><td><code>bin/x/obs-window-guard.ts</code></td></tr>
+<tr><td><code>VIGILANT_FIESTA_FREE_TALK_MS</code></td><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts</code></td></tr>
+<tr><td><code>VIGILANT_FIESTA_HOME_URL</code></td><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server.ts</code></td></tr>
+<tr><td><code>VIGILANT_FIESTA_TITLE_DWELL_MS</code></td><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts</code></td></tr>
+<tr><td><code>VIGILANT_FIESTA_VRT_FREEZE</code></td><td><code>lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver.ts</code></td></tr>
+<tr><td><code>XAUTHORITY</code></td><td><code>bin/x/browser.session.ts</code></td></tr>
+<tr><td><code>XDG_RUNTIME_DIR</code></td><td><code>lib/TTS/ALSA.ts</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>6. 更新の仕組み</h2>
+      <p>
+        <code>scripts/generate-architecture-doc.ts</code> がソースを走査して
+        <code>docs/architecture.html</code> を再生成し、<code>docs/</code> を GitHub Pages へデプロイします。
+      </p>
       <ul>
-        <li>統計の純関数: <code>lib/domain/broadcasting/watchPageStatistics.ts</code> / <code>lib/domain/publication/assemblePublishedPayload.ts</code></li>
-        <li>ブラウザ実体: <code>composition/watchPageBrowser.ts</code>（契約） / <code>composition/chromiumWatchPageBrowser.ts</code>（Playwright 実装、必要時に動的 import）</li>
-        <li>停止回復ポリシー: <code>lib/domain/broadcasting/CompositeFreezePolicy.ts</code>、実行: <code>composition/broadcastFreezeWatchdog.ts</code></li>
+        <li>ワークフロー: <code>.github/workflows/pages.yml</code></li>
+        <li>trigger: push, workflow_dispatch, workflow_run</li>
       </ul>
-    </section>
-
-    <section>
-      <h2>6. ソースコードから読み取ったモジュール一覧（生成時点）</h2>
-      <p>以下は生成スクリプトがソースツリーを走査して収集した、現時点の主要モジュールです（テストファイル除く）。</p>
-      <h3>lib/domain/*（ドメイン）</h3>
-      <ul><li><code>broadcasting</code></li>
-<li><code>comments</code></li>
-<li><code>console</code></li>
-<li><code>games</code></li>
-<li><code>publication</code></li>
-<li><code>speech</code></li>
-<li><code>tts</code></li></ul>
-      <h3>lib/*（ドメイン以外の主要モジュール）</h3>
-      <ul><li><code>Agent</code></li>
-<li><code>Browser</code></li>
-<li><code>MarkovChainModel</code></li>
-<li><code>TTS</code></li>
-<li><code>application</code></li>
-<li><code>security</code></li></ul>
-      <h3>composition/</h3>
-      <ul><li><code>agentWiring.ts</code></li>
-<li><code>broadcast.ts</code></li>
-<li><code>broadcastFreezeWatchdog.ts</code></li>
-<li><code>chromiumCommentPageBrowser.ts</code></li>
-<li><code>chromiumWatchPageBrowser.ts</code></li>
-<li><code>commentPageBrowser.ts</code></li>
-<li><code>consoleOuterWebSocket.ts</code></li>
-<li><code>idleSpeechTimer.ts</code></li>
-<li><code>niconamaCommentSource.ts</code></li>
-<li><code>signInViewer.ts</code></li>
-<li><code>watchPageBrowser.ts</code></li>
-<li><code>watchPageStatisticsSource.ts</code></li></ul>
-      <h3>routes/api/</h3>
-      <ul><li><code>speech-history.ts</code></li></ul>
-      <h3>src/components/（配信画面）</h3>
-      <ul>
-<li><code>CharacterSprite.tsx</code></li>
-<li><code>DeliveryVoltage.tsx</code></li>
-<li><code>GamePanel.tsx</code></li>
-<li><code>HighlightOnChange.tsx</code></li>
-<li><code>ScreenReaderOnly.tsx</code></li>
-<li><code>SilentCaption.tsx</code></li>
-<li><code>SpeechLine.tsx</code></li>
-<li><code>StreamerPanel.tsx</code></li>
-<li><code>silentCaptionVisibility.ts</code></li>
-<li><code>spriteVisibility.ts</code></li></ul>
-      <h3>console/src/</h3>
-      <ul><li><code>App.tsx</code></li>
-<li><code>agt-compat.tsx</code></li>
-<li><code>frontend.tsx</code></li>
-<li><code>global.d.ts</code></li>
-<li><code>index.css.d.ts</code></li></ul>
-      <h3>scripts/（10 ファイル）</h3>
-      <ul><li><code>capture-console-agent-status.ts</code></li>
-<li><code>check-stream.ts</code></li>
-<li><code>debug-agent-status.ts</code></li>
-<li><code>generate-architecture-doc.ts</code></li>
-<li><code>generate-ogp.ts</code></li>
-<li><code>install-git-hooks.sh</code></li>
-<li><code>mermaidAsset.ts</code></li>
-<li><code>run-test-suites.sh</code></li>
-<li><code>setup-dev.sh</code></li>
-<li><code>setup-e2e-tls.sh</code></li></ul>
-      <p class="note">bin/ 配下のスクリプト数: 3（詳細はソース参照）。</p>
-    </section>
-
-    <section>
-      <h2>7. 更新の仕組み</h2>
-      <p>
-        GitHub Actions の <code>pages.yml</code> が <code>main</code> への push を契機に実行され、
-        OGP 画像生成に続けてこのページを <code>scripts/generate-architecture-doc.ts</code> で再生成し、
-        <code>docs/</code> を GitHub Pages へデプロイします。つまり、main のソースコードが変わるたびに
-        この設計ページも自動で更新されます。
-      </p>
-      <p class="note">
-        <code>GITHUB_TOKEN</code> によるマージでは GitHub Actions の push イベントが発生しないため、
-        その場合でも更新されるように <code>pages.yml</code> は <code>workflow_dispatch</code> でも
-        起動できます。マージ後の <code>auto-merge.yml</code> が <code>pages.yml</code> を明示的に
-        dispatch します（<code>cd.yml</code> は makamujo 本体のデプロイ専用です）。
-      </p>
-      <p>
-        描画用 Mermaid のバージョンと SRI は、devDependency の <code>mermaid</code>（現在
-        <code>12.4.1</code>）から生成時に算出します。Dependabot が
-        <code>package.json</code> / <code>bun.lock</code> を更新すると、次回のデプロイで
-        このページの参照バージョンと integrity も自動的に追従します。
-      </p>
+      <pre><code>bun ci</code></pre>
+<pre><code>if [ -d &quot;$HOME/.cache/ms-playwright&quot; ] &amp;&amp; [ &quot;$(ls -A $HOME/.cache/ms-playwright)&quot; ]; then
+echo &quot;Playwright cache found, skipping browser download&quot;
+else
+bunx playwright install --with-deps chromium
+fi</code></pre>
+<pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y fonts-noto-cjk</code></pre>
+<pre><code>bun run generate-ogp</code></pre>
+<pre><code>bun run generate-architecture-doc</code></pre>
     </section>
   </main>
   <footer class="wrap">
-    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on 2026-12-12.</p>
+    <p>Generated from source by <code>scripts/generate-architecture-doc.ts</code> on 2026-12-15.</p>
   </footer>
 
   <!--
     Mermaid is loaded from jsDelivr pinned to an exact version with an SRI
     integrity hash and crossorigin attribute to mitigate supply-chain risk.
-    The version and hash are derived from the installed mermaid devDependency,
-    which Dependabot updates automatically. Do not edit them by hand.
+    The version and hash are derived from the installed mermaid devDependency.
   -->
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js"
     integrity="sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO"
     crossorigin="anonymous"></script>
   <script>
-    // Render only after the pinned library is available.
     if (window.mermaid) {
-      // Mermaid 12 changed the default layout to ELK and the default look to
-      // "neo". Pin the pre-12 defaults so upgrading Mermaid does not silently
-      // relayout or recolour the published diagrams.
       mermaid.initialize({
         startOnLoad: true,
         securityLevel: "strict",
