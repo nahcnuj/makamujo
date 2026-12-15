@@ -436,7 +436,6 @@ Chromium 内しか見えない）の管轄外にあたる。
   したとき（`isUnresponsivePlaybackMotion`）は `still` として扱い、通常の
   ラング昇格（obs → xorgAndObs → browserAndBroadcastStack）を起こす。
   合成出力の停止では hls.js 側のセグメント再生も止まるため、clock だけを根拠にすると
-
   本物の停止を回復対象から外してしまう。0.1 fps ほどの微かな動きがある停止
   は clock が止まっている限り放映外とし、健康とはみなさない（要件は
   `videoAvgFps >= 24`）。わんコメの
