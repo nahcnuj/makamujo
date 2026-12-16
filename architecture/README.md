@@ -694,17 +694,11 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `lib/application/buzzwordAwardHistoryStore.ts` | application  | `var/` への履歴のロード / アトミック保存                    |
 | `composition/annualBuzzwordAward.ts`           | composition  | 時刻・統計・履歴・発話・タイマーを差し替え口にしたランナー  |
 
-`index.ts` は `BUZZWORD_AWARD_ENABLED=1` のときだけ `startAnnualAward` を 1 回呼ぶ。
-本番は `etc/systemd/makamujo-screen.service` がこれを設定する。テスト / E2E は
-設定しないので、12月にテストを走らせても意図しない発話は発生しない。
+`index.ts` は環境変数による切り替えをせず、常に `startAnnualAward` を 1 回呼ぶ。
+企画ロジック側の 12月判定だけで起動するので、本番 unit に専用の設定は不要で、
+12月以外に発話や履歴の書き込みは発生しない。
 外部依存はすべてポート化しているため、CI の単体テストは時計・統計・ストア・
 発話・スケジューラのテストダブルで細分化なく検証できる（実タイマー / TTS 不要）。
-
-### 環境変数
-
-| 変数                     | 既定              | 意味                                                        |
-| ------------------------ | ----------------- | ----------------------------------------------------------- |
-| `BUZZWORD_AWARD_ENABLED` | （未設定 = 無効） | `1` のときだけ 12月の自動企画を起動する（本番 unit が設定） |
 
 ## 実装マップ
 

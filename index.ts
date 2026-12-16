@@ -845,30 +845,27 @@ try {
 startIdleSpeechTimer(streamer, 1_000);
 
 // 年末（12月）の流行語大賞を毎年の定例として自動で立ち上げる。
-// 本番の systemd unit が BUZZWORD_AWARD_ENABLED=1 を設定する。テスト / E2E では
-// 意図しない発話が入らないよう無効のままにする（企画ロジックはテストダブルで検証）。
+// 環境変数での切り替えはせず、12月判定のみで起動する（判定は企画ロジック側）。
 // 候補・大賞はモデルの全期間の統計だけで決め、投票はしない。
-if (process.env.BUZZWORD_AWARD_ENABLED === "1") {
-  startAnnualAward({
-    clock: () => new Date(),
-    readTokenStats: () => model.tokenStats(),
-    loadHistory: () => buzzwordAwardHistory,
-    saveHistory: (history) => {
-      buzzwordAwardHistory = history;
-      saveAwardHistory(buzzwordAwardHistoryPath, history);
-    },
-    announce: (announcement) => {
-      void streamer.speech(announcement.text);
-      broadcastCurrentPayloadLocal(`buzzwordAward:${announcement.kind}`);
-    },
-    onError: (err) => {
-      console.warn(
-        "[WARN] annual buzzword award failed:",
-        err instanceof Error ? err.message : String(err),
-      );
-    },
-  });
-}
+startAnnualAward({
+  clock: () => new Date(),
+  readTokenStats: () => model.tokenStats(),
+  loadHistory: () => buzzwordAwardHistory,
+  saveHistory: (history) => {
+    buzzwordAwardHistory = history;
+    saveAwardHistory(buzzwordAwardHistoryPath, history);
+  },
+  announce: (announcement) => {
+    void streamer.speech(announcement.text);
+    broadcastCurrentPayloadLocal(`buzzwordAward:${announcement.kind}`);
+  },
+  onError: (err) => {
+    console.warn(
+      "[WARN] annual buzzword award failed:",
+      err instanceof Error ? err.message : String(err),
+    );
+  },
+});
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、
