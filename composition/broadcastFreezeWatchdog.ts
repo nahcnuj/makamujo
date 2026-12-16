@@ -53,7 +53,11 @@ import {
   observeCompositeFreezeCycle,
 } from "../lib/domain/broadcasting/CompositeFreezePolicy";
 import type { PictureMotion } from "./watchPageBrowser";
-import { isOnAirFromClock, judgePictureMotion } from "./watchPageBrowser";
+import {
+  isAmbiguousStaticPicture,
+  isOnAirFromClock,
+  judgePictureMotion,
+} from "./watchPageBrowser";
 
 /**
  * 配信画面の停止を測る周期。
@@ -457,10 +461,18 @@ export const startBroadcastFreezeWatchdog = (
         return;
       }
       const judged = judgePictureMotion(measured);
+      // 正常に描画されている非黒の静止画（メニュー/タイトル/チュートリアル等の
+      // 正当な静止）と、非黒フレームで固まった本物の停止は watch ページの映像
+      // だけでは区別できない。後者に賭けて再起動すると前者で黒画面とメニュー往復の
+      // ループになる（2026-12-16）ので、曖昧な静止は回復の根拠にしない。
+      // 黒画面・フレーム未描画・再生無応答は曖昧でないので従来どおり回復する。
+      const ambiguousStill =
+        judged === "still" && isAmbiguousStaticPicture(measured);
+      const motionForPolicy = ambiguousStill ? "unknown" : (judged ?? "unknown");
       const nowMs = Date.now();
       const decision = observeCompositeFreezeCycle(
         state,
-        { motion: judged ?? "unknown", nowMs },
+        { motion: motionForPolicy, nowMs },
         config,
       );
       state = decision.state;
@@ -470,8 +482,9 @@ export const startBroadcastFreezeWatchdog = (
         consecutiveRecoveryFailures = 0;
       }
       if (judged !== undefined) {
+        const label = ambiguousStill ? "still (ambiguous, no recovery)" : judged;
         log.log(
-          `[INFO] measured the delivered picture (${judged}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
+          `[INFO] measured the delivered picture (${label}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
         );
       }
       if (decision.action !== undefined) {
@@ -495,6 +508,7 @@ export const startBroadcastFreezeWatchdog = (
       }
       if (
         judged === "still" &&
+        !ambiguousStill &&
         state.recoveryIndex === COMPOSITE_FREEZE_RECOVERIES.length - 1 &&
         state.stalledSinceMs !== undefined
       ) {

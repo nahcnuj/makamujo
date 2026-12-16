@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { isCapturableMediaSource } from "../scripts/check-stream";
 import {
   CLOCK_ADVANCE_MIN_SECONDS,
+  isAmbiguousStaticPicture,
   isAnyPlayerAdvertisementPlaying,
   isOnAirFromClock,
   isPictureBlack,
@@ -664,5 +665,69 @@ describe("waitForAdvertisementEnd", () => {
     // The deadline is checked after each probe, so it overshoots by at most
     // one poll gap rather than polling forever.
     expect(clock.sleeps).toEqual([100, 100, 100]);
+  });
+});
+
+describe("isAmbiguousStaticPicture", () => {
+  it("treats a rendered non-black still frame as ambiguous (legit menu/title hold)", () => {
+    expect(
+      isAmbiguousStaticPicture(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 0,
+          sampledFrames: 60,
+          blackFrames: 0,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("treats a tiny-motion non-black frame as ambiguous too", () => {
+    // 少しだけ動く（閾値未満）の正当な静止画も同じく曖昧。
+    expect(
+      isAmbiguousStaticPicture(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 1,
+          sampledFrames: 60,
+          blackFrames: 0,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not treat a black still window as ambiguous (real failure)", () => {
+    expect(
+      isAmbiguousStaticPicture(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 0,
+          sampledFrames: 60,
+          blackFrames: 60,
+          clockAdvancedSeconds: 0,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not treat a no-frame / unresponsive window as ambiguous", () => {
+    expect(
+      isAmbiguousStaticPicture(
+        motion({
+          comparedFrames: 0,
+          changedFrames: 0,
+          sampledFrames: 0,
+          blackFrames: 0,
+          clockAdvancedSeconds: 0,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not treat an advertisement / tainted window as ambiguous", () => {
+    expect(isAmbiguousStaticPicture(motion({ sawAdvertisement: true }))).toBe(false);
+    expect(isAmbiguousStaticPicture(motion({ tainted: true }))).toBe(false);
   });
 });
