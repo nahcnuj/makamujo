@@ -196,6 +196,31 @@ export const isUnresponsivePlaybackMotion = (motion: PictureMotion): boolean =>
   motion.clockAdvancedSeconds <= CLOCK_ADVANCE_MIN_SECONDS;
 
 /**
+ * 静止画だが「正常に描画・再生できているのに内容が動いていないだけ」か。
+ *
+ * タイトル/メニュー/チュートリアル/リザルト待機のような正当な静止画面も、
+ * 合成出力が非黒フレームで固まった本物の停止も、見た目は同じ（フレームは
+ * 描画される・非黒・clock は進む・ピクセル差分なし）で、watch ページの映像
+ * だけでは区別できない。後者を回復しようとして obs/xorg/browser/配信サーバを
+ * 再起動すると、前者（メニュー静止）で破壊的な再起動ループになり、配信は黒画面
+ * とメニュー往復を繰り返してゲームが進まなくなる（2026-12-16）。
+ *
+ * そのため、この「曖昧な静止」は自動回復の根拠にしない（ログのみ）。一方、
+ * 黒画面・フレーム未描画・再生無応答など描画/再生自体が壊れている静止は曖昧で
+ * なく、従来どおり回復対象にする。
+ */
+export const isAmbiguousStaticPicture = (motion: PictureMotion): boolean => {
+  const sampledFrames = motion.sampledFrames ?? 0;
+  return (
+    sampledFrames >= 2 &&
+    motion.comparedFrames >= 5 &&
+    !isPictureBlack(motion) &&
+    !motion.tainted &&
+    !motion.sawAdvertisement
+  );
+};
+
+/**
  * 測定を静止 / 動き / 判定不能に分ける。
  *
  * 判定不能は `undefined`: 広告が流れた窓・tainted canvas・比較対象が少なすぎる

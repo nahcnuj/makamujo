@@ -110,11 +110,22 @@ describe("resolveBroadcastFreezeWatchdogEnv", () => {
 });
 
 describe("startBroadcastFreezeWatchdog", () => {
-  it("recovers the moment a single window measures still", async () => {
+  it("recovers the moment a single window measures a genuinely broken still", async () => {
     // The measurement window (3s) is far shorter than the check cycle, and the
     // program keeps moving unless the composite stalled, so one still window
     // is a stall — not a transient that needs several cycles to confirm.
-    const options = createWatcherOptions([moving, still], {
+    // NOTE: a rendered non-black still (menu/title hold) is ambiguous and must
+    // NOT trigger recovery (see the ambiguous-still test below). This case uses
+    // a black still, which is an unambiguous failure.
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions([moving, blackStill], {
       intervalMs: 5,
       config: { cyclesRequired: 1, recoveryCooldownMs: 60_000 },
     });
@@ -127,11 +138,51 @@ describe("startBroadcastFreezeWatchdog", () => {
     expect(options.recoveries).toEqual(["obs"]);
   });
 
-  it("recovers on the first still cycle with the default config", async () => {
+  it("does not recover a rendered non-black still picture (ambiguous: menu/title hold)", async () => {
+    // 2026-12-16: the delivered picture sat on the menu for minutes (a legit
+    // static screen) while the watch-page motion looked identical to a real
+    // non-black freeze. Recovering on this restarts obs/xorg/browser/the
+    // broadcast server and loops the stream through black/menu with no game
+    // progress. A rendered, non-black, frame-producing still is ambiguous, so
+    // the watchdog must only log it and MUST NOT recover.
+    const menuStill: PictureMotion = {
+      comparedFrames: 60,
+      changedFrames: 0,
+      windowMs: 3_000,
+      tainted: false,
+      sawAdvertisement: false,
+      clockAdvancedSeconds: 3,
+      sampledFrames: 60,
+      blackFrames: 0,
+    };
+    const options = createWatcherOptions([menuStill, menuStill, menuStill], {
+      intervalMs: 5,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    await waitTick();
+    await waitTick();
+    await waitTick();
+    await waitTick();
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual([]);
+  });
+
+  it("recovers on the first genuinely broken still cycle with the default config", async () => {
     // Guards the default itself: leaving `cyclesRequired` at its old 3 held the
     // recovery back for minutes while the scheduled health check kept raising
-    // the issue (issue #989).
-    const options = createWatcherOptions([still, moving, moving], {
+    // the issue (issue #989). Uses a black still (unambiguous failure); a
+    // rendered non-black still is ambiguous and must not trigger recovery.
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions([blackStill, moving, moving], {
       intervalMs: 5,
     });
     const watchdog = startBroadcastFreezeWatchdog(options);
@@ -198,9 +249,18 @@ describe("startBroadcastFreezeWatchdog", () => {
     // The picture has already survived the first rung; the next still window
     // takes the deepest rung but the anchor shows it has been stalled for a
     // while. That is the state operators need to find in the journal: the
-    // watchdog is not quietly retrying a lost cause.
+    // watchdog is not quietly retrying a lost cause. Uses a black still
+    // (unambiguous failure) so the ladder actually climbs.
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
     const errors: string[] = [];
-    const options = createWatcherOptions([still, still, still], {
+    const options = createWatcherOptions([blackStill, blackStill, blackStill], {
       intervalMs: 5,
       unrecoveredAlertMs: 25,
       config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
@@ -229,7 +289,15 @@ describe("startBroadcastFreezeWatchdog", () => {
 
   it("does not report an unrecovered freeze once the picture moves", async () => {
     const errors: string[] = [];
-    const options = createWatcherOptions([moving, still], {
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions([moving, blackStill], {
       intervalMs: 5,
       unrecoveredAlertMs: 25,
       stateStore: {
@@ -259,7 +327,15 @@ describe("startBroadcastFreezeWatchdog", () => {
   it("counts consecutive recovery command failures in the log", async () => {
     const errors: string[] = [];
     const recoveries: CompositeFreezeRecovery[] = [];
-    const options = createWatcherOptions([still, still, still], {
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions([blackStill, blackStill, blackStill], {
       intervalMs: 5,
       config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
       recover: async (recovery) => {
@@ -299,10 +375,21 @@ describe("startBroadcastFreezeWatchdog", () => {
   });
 
   it("does not count unmeasurable cycles as still", async () => {
-    const options = createWatcherOptions([still, undefined, still, still], {
-      intervalMs: 5,
-      config: { cyclesRequired: 3, recoveryCooldownMs: 60_000 },
-    });
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions(
+      [blackStill, undefined, blackStill, blackStill],
+      {
+        intervalMs: 5,
+        config: { cyclesRequired: 3, recoveryCooldownMs: 60_000 },
+      },
+    );
     const watchdog = startBroadcastFreezeWatchdog(options);
     await waitTick();
     await waitTick();
@@ -315,8 +402,16 @@ describe("startBroadcastFreezeWatchdog", () => {
   });
 
   it("keeps climbing the ladder when a cycle could not be measured", async () => {
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
     const options = createWatcherOptions(
-      [still, undefined, still, still, still],
+      [blackStill, undefined, blackStill, blackStill, blackStill],
       {
         intervalMs: 5,
         // 前プロセスが `obs` を打ち終えた直後の状態。cron の再起動で観測が
