@@ -2,6 +2,7 @@ import type { FC } from "hono/jsx/dom";
 import { Games } from "../../lib/Agent/games";
 import { HighlightOnChange } from "../agt-compat";
 import { useAgentContext } from "../contexts/AgentContext";
+import { BuzzwordAwardPanel } from "./BuzzwordAwardPanel";
 import { DeliveryVoltage } from "./DeliveryVoltage";
 import { SupportPanel } from "./SupportPanel";
 
@@ -59,6 +60,7 @@ export function GamePanel() {
     previousStreamCommentCount,
     nGram,
     supportAnnouncements,
+    buzzwordAward,
   } = useAgentContext();
 
   // console.log(playing);
@@ -72,6 +74,7 @@ export function GamePanel() {
         {playing && <Component state={playing.state as SelectedGameState} />}
       </div>
       <div className="flex-none">
+        <BuzzwordAwardPanel award={buzzwordAward} />
         <SupportPanel announcements={supportAnnouncements} />
         <DeliveryVoltage
           commentCount={commentCount ?? 0}

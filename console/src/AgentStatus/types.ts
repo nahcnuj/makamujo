@@ -70,4 +70,9 @@ export type AgentStateResponse = {
     pickedTopic?: string;
   };
   commentCount?: number;
+  buzzwordAward?: {
+    phase?: "nomination" | "voting" | "announced";
+    candidates?: Array<{ candidateId: string; word: string; votes: number }>;
+    winner?: { candidateId: string; word: string; votes: number };
+  };
 };

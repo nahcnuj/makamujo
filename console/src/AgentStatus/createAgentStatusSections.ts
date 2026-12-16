@@ -7,6 +7,7 @@ const LIVE_DELIVERY_ROW_LABELS = [
   "配信URL",
   "開始時刻",
   "発話内容",
+  "流行語大賞",
 ] as const;
 const MARKOV_MODEL_ROW_LABELS = [
   "生成N-gram",

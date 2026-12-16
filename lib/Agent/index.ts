@@ -7,6 +7,12 @@ import { StreamApplicationService } from "../application/StreamApplicationServic
 import type { StreamBaseline } from "../application/streamBaselineStore";
 import type { TalkModelGenerateResult as AppTalkModelGenerateResult } from "../application/types";
 import { evaluateSpeechable } from "../domain/broadcasting/SilencePolicy";
+import {
+  type BuzzwordCandidate,
+  formatBuzzwordNomineesSpeech,
+  formatBuzzwordVotingOpenSpeech,
+  formatBuzzwordWinnerSpeech,
+} from "../domain/comments/BuzzwordAward";
 import { pickRandomFrom, segmentWords } from "../domain/comments/TopicPicker";
 export const SILENCE_THRESHOLD_MS = 5 * 60 * 1_000; // 5 minutes
 
@@ -307,6 +313,28 @@ export class MakaMujo {
 
   get supportAnnouncements() {
     return this.#session.supportAnnouncements;
+  }
+
+  get buzzwordAward() {
+    return this.#session.buzzwordAwardSnapshot;
+  }
+
+  announceBuzzwordNominees(candidates: BuzzwordCandidate[]) {
+    const state = this.#session.announceBuzzwordNominees(candidates);
+    void this.speech(formatBuzzwordNomineesSpeech(state));
+    return this.#session.buzzwordAwardSnapshot;
+  }
+
+  openBuzzwordVoting() {
+    const state = this.#session.openBuzzwordVoting();
+    void this.speech(formatBuzzwordVotingOpenSpeech(state));
+    return this.#session.buzzwordAwardSnapshot;
+  }
+
+  announceBuzzwordWinner() {
+    const state = this.#session.announceBuzzwordWinner();
+    void this.speech(formatBuzzwordWinnerSpeech(state));
+    return this.#session.buzzwordAwardSnapshot;
   }
 
   get lastCommentAt() {

@@ -263,6 +263,7 @@ const getCurrentStreamPayload = () => {
       commentCount: streamer.streamState?.meta?.total?.comments,
       previousStreamCommentCount: streamer.previousStreamCommentCount,
       supportAnnouncements: streamer.supportAnnouncements,
+      buzzwordAward: streamer.buzzwordAward,
     },
     speechState: agent.getSpeech(),
     history: generatedSpeechHistory,
@@ -431,6 +432,37 @@ const apiApp = new Hono()
   })
   .get("/api/meta", () => {
     return Response.json(getCurrentStreamPayload());
+  })
+  .get("/api/buzzword-award", () => {
+    return Response.json(streamer.buzzwordAward);
+  })
+  .post("/api/buzzword-award/nominate", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return Response.json({ error: "invalid json" }, { status: 400 });
+    }
+    const record =
+      body !== null && typeof body === "object"
+        ? (body as Record<string, unknown>)
+        : undefined;
+    const candidates = Array.isArray(record?.candidates)
+      ? record.candidates
+      : [];
+    const result = streamer.announceBuzzwordNominees(candidates);
+    broadcastCurrentPayloadLocal("buzzwordNominate");
+    return Response.json(result);
+  })
+  .post("/api/buzzword-award/open-voting", () => {
+    const result = streamer.openBuzzwordVoting();
+    broadcastCurrentPayloadLocal("buzzwordOpenVoting");
+    return Response.json(result);
+  })
+  .post("/api/buzzword-award/announce", () => {
+    const result = streamer.announceBuzzwordWinner();
+    broadcastCurrentPayloadLocal("buzzwordAnnounce");
+    return Response.json(result);
   })
   .post("/api/meta", async (c) => {
     try {

@@ -1,4 +1,5 @@
 import type { ReplyTargetComment, StreamMeta } from "../../Agent/State";
+import type { BuzzwordAwardSnapshot } from "../comments/BuzzwordAward";
 import type { SupportAnnouncement } from "../comments/SupportAnnouncement";
 
 /** onAir / MakaMujo.streamState — agent-internal (offline = undefined). */
@@ -21,6 +22,7 @@ export type PublishedStreamPayload = {
   speechHistory: unknown[];
   supportAnnouncements: SupportAnnouncement[];
   replyTargetComment?: ReplyTargetComment;
+  buzzwordAward?: BuzzwordAwardSnapshot;
   commentCount?: number;
   previousStreamCommentCount?: number;
 };
@@ -33,4 +35,5 @@ export type StreamerPublicationSnapshot = {
   commentCount?: number;
   previousStreamCommentCount?: number;
   supportAnnouncements?: readonly SupportAnnouncement[];
+  buzzwordAward?: BuzzwordAwardSnapshot;
 };

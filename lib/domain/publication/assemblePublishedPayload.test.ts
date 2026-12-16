@@ -17,6 +17,24 @@ const streamer = {
 };
 
 describe("assemblePublishedPayload", () => {
+  it("includes buzzwordAward snapshot", () => {
+    const payload = assemblePublishedPayload({
+      lastPublished: null,
+      agentStreamState: null,
+      streamer: {
+        ...streamer,
+        buzzwordAward: {
+          phase: "voting",
+          candidates: [{ candidateId: "a", word: "えーあい", votes: 2 }],
+        },
+      },
+      speechState: {},
+      history: [],
+    });
+    expect(payload.buzzwordAward?.phase).toBe("voting");
+    expect(payload.buzzwordAward?.candidates[0]?.votes).toBe(2);
+  });
+
   it("uses agent stream when lastPublished is null", () => {
     const payload = assemblePublishedPayload({
       lastPublished: null,
