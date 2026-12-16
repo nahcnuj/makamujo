@@ -6,6 +6,16 @@ import {
   initialNGramSizeRaw,
 } from "../domain/broadcasting/NGramPolicy";
 import {
+  announceBuzzwordNominees,
+  announceBuzzwordWinner,
+  applyBuzzwordVoteComment,
+  type BuzzwordAwardState,
+  type BuzzwordCandidate,
+  EMPTY_BUZZWORD_AWARD_STATE,
+  openBuzzwordVoting,
+  toBuzzwordAwardSnapshot,
+} from "../domain/comments/BuzzwordAward";
+import {
   appendSupportAnnouncement,
   createSupportAnnouncement,
   isSupportAnnouncementVisible,
@@ -43,6 +53,9 @@ export class AgentSession {
 
   /** 直近の広告 / ギフトのお礼（新しい順）。プロセス内だけで保持する。 */
   supportAnnouncements: SupportAnnouncement[] = [];
+
+  /** 流行語大賞（年末企画）の状態。プロセス内だけで保持する。 */
+  buzzwordAward: BuzzwordAwardState = EMPTY_BUZZWORD_AWARD_STATE;
 
   currentNGramSize = initialNGramSize();
   currentNGramSizeRaw = initialNGramSizeRaw();
@@ -122,5 +135,32 @@ export class AgentSession {
   /** 番組が切り替わったとき、前の枠のお礼を残さない。 */
   clearSupportAnnouncements(): void {
     this.supportAnnouncements = [];
+  }
+
+  get buzzwordAwardSnapshot() {
+    return toBuzzwordAwardSnapshot(this.buzzwordAward);
+  }
+
+  announceBuzzwordNominees(
+    candidates: BuzzwordCandidate[],
+  ): BuzzwordAwardState {
+    this.buzzwordAward = announceBuzzwordNominees(candidates);
+    return this.buzzwordAward;
+  }
+
+  openBuzzwordVoting(): BuzzwordAwardState {
+    this.buzzwordAward = openBuzzwordVoting(this.buzzwordAward);
+    return this.buzzwordAward;
+  }
+
+  applyBuzzwordVoteComment(comment: string) {
+    const result = applyBuzzwordVoteComment(this.buzzwordAward, comment);
+    this.buzzwordAward = result.state;
+    return result;
+  }
+
+  announceBuzzwordWinner(): BuzzwordAwardState {
+    this.buzzwordAward = announceBuzzwordWinner(this.buzzwordAward);
+    return this.buzzwordAward;
   }
 }

@@ -44,6 +44,29 @@ export const createAgentStatusRows = (
     }
   }
 
+  if (
+    stateResponse?.buzzwordAward &&
+    (stateResponse.buzzwordAward.candidates?.length ?? 0) > 0
+  ) {
+    const award = stateResponse.buzzwordAward;
+    const phase =
+      award.phase === "voting"
+        ? "投票受付中"
+        : award.phase === "announced"
+          ? "大賞発表"
+          : "ノミネート";
+    const winner = award.winner
+      ? ` / 大賞: ${award.winner.word}(${award.winner.votes}票)`
+      : "";
+    const list = (award.candidates ?? [])
+      .map((c) => `${c.word}(${c.votes}票)`)
+      .join(" ");
+    rows.push({
+      label: "流行語大賞",
+      value: `[${phase}] ${list}${winner}`,
+    });
+  }
+
   if (stateResponse?.nGram !== undefined) {
     rows.push({
       label: "生成N-gram",

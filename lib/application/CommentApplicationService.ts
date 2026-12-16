@@ -71,6 +71,12 @@ export class CommentApplicationService {
       // Step 3
       this.#session.hasPromptedCommentForViewerIncrease = false;
 
+      // 流行語大賞: 投票フェーズ中の視聴者コメントを候補語一致で集計する。
+      // system コメントは集計対象外（候補発表等の自分の文に反応しない）。
+      if (data.userId !== "onecomme.system") {
+        this.#session.applyBuzzwordVoteComment(comment);
+      }
+
       // Step 4
       if (typeof data.no === "number" && data.no > 0) {
         const commentNumber = data.no;
