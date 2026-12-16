@@ -34,6 +34,11 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
+import {
+  isProgramOperationsEnabled,
+  startProgramOperationsRuntime,
+  YEARLY_BUZZWORD_AWARD_RULE,
+} from "./composition/programOperationsRuntime";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
@@ -47,6 +52,11 @@ import {
   loadCompositeFreezeState,
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
+import type { ProgramOperationsService } from "./lib/application/ProgramOperationsService";
+import {
+  createFileProgramOperationStore,
+  PROGRAM_OPERATION_STATE_BASENAME,
+} from "./lib/application/programOperationStore";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,
@@ -65,6 +75,11 @@ import {
   retainDefinedStatistics,
 } from "./lib/domain/broadcasting/watchPageStatistics";
 import {
+  isProgramAnnouncementVisible,
+  type ProgramAnnouncement,
+} from "./lib/domain/program/announcement";
+import { formatProgramReport } from "./lib/domain/program/report";
+import {
   assemblePublishedPayload,
   attachReplyTargetToPublished,
   extractMetaPostBody,
@@ -77,10 +92,15 @@ import { normalizePublishedStreamState } from "./lib/streamState";
 import { compileTailwindCss, createCssResponse } from "./lib/tailwind";
 import type { SpeechHistoryEntry } from "./routes/api/speech-history";
 import * as speechHistoryRoute from "./routes/api/speech-history";
+import { setProgramOperationsApiService } from "./routes/console";
 import * as index from "./routes/index";
 import { handleCatchAll } from "./src/frontendServer";
 
 let runtimeCleanedUp = false;
+let programOperationsRuntime:
+  | ReturnType<typeof startProgramOperationsRuntime>
+  | undefined;
+let programOperationsService: ProgramOperationsService | undefined;
 
 process.on("exit", exitHandler.bind(null, { cleanup: true }));
 process.on("SIGINT", signalHandler.bind(null, { exit: true }));
@@ -225,6 +245,8 @@ let watchPageDisplayedStatistics: DisplayedStatistics | undefined;
 let retainedWatchPageStatistics: DisplayedStatistics | undefined =
   initialStreamBaseline.retainedStatistics;
 let currentSpeechState = { speech: "", silent: false };
+// 承認済みで表示中の番組企画の発表。TTL 経過で undefined になる。
+let currentProgramAnnouncement: ProgramAnnouncement | undefined;
 // WebSocket clients connected to the broadcasting server.
 const wsClients = new Set<WsLike>();
 
@@ -263,6 +285,11 @@ const getCurrentStreamPayload = () => {
       commentCount: streamer.streamState?.meta?.total?.comments,
       previousStreamCommentCount: streamer.previousStreamCommentCount,
       supportAnnouncements: streamer.supportAnnouncements,
+      programOperation:
+        currentProgramAnnouncement !== undefined &&
+        isProgramAnnouncementVisible(currentProgramAnnouncement, Date.now())
+          ? currentProgramAnnouncement
+          : undefined,
     },
     speechState: agent.getSpeech(),
     history: generatedSpeechHistory,
@@ -827,6 +854,37 @@ try {
 // Use a classic repeating timer (composition/idleSpeechTimer) for idle speech.
 startIdleSpeechTimer(streamer, 1_000);
 
+// 番組企画のライフサイクルはスケジュールで進める。既定は無効で、
+// 有効化は明示的な環境変数で行う（観測可能な既存挙動を変えない）。
+// 発話は既存の SpeechQueue（TTS + 字幕 + SSE）、発表は PublishedStreamPayload
+// 経由で配信画面へ流す。外部依存はすべて port として差し替えている。
+if (isProgramOperationsEnabled()) {
+  programOperationsRuntime = startProgramOperationsRuntime({
+    rules: [YEARLY_BUZZWORD_AWARD_RULE],
+    now: () => Date.now(),
+    store: createFileProgramOperationStore(
+      resolve(process.cwd(), "var", PROGRAM_OPERATION_STATE_BASENAME),
+    ),
+    speak: (text) => streamer.speech(text),
+    publish: (announcement) => {
+      currentProgramAnnouncement = announcement;
+      broadcastCurrentPayloadLocal("onProgramOperation");
+    },
+    report: (report) => {
+      console.info(
+        `[INFO] program operation report: ${formatProgramReport(report)}`,
+      );
+    },
+  });
+  programOperationsService = programOperationsRuntime.service;
+  // 承認口は認証済みコンソールにだけ公開する（配信用 API には出さない）。
+  setProgramOperationsApiService(() => programOperationsService);
+} else {
+  console.info(
+    "[INFO] program operations are disabled; set PROGRAM_OPERATIONS_ENABLED=1 to enable scheduled plans",
+  );
+}
+
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、
 // `NICONAMA_WATCH_PAGE_DISABLED=1` のときだけ `POST /api/meta` へフォールバックする。
@@ -1014,6 +1072,7 @@ function exitHandler(
     } catch {
       /* ignore */
     }
+    programOperationsRuntime?.stop();
     // The TTS engine owns a scratch directory under the OS temp dir; the server
     // never reaches the end of a stream on its own, so this is the only place
     // it gets released. `tts` is in TDZ if startup failed before it was built.

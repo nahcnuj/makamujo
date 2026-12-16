@@ -8,16 +8,17 @@
 
 ## 文書一覧
 
-| ファイル / 領域                                                  | 内容                                                                                                                                                                                                   |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [domain-model-redesign.md](./domain-model-redesign.md)           | 配信エージェント BC 再設計（#463 マージ済）。CommentPipeline / silence / Publication                                                                                                                   |
-| [console-domain-model.md](./console-domain-model.md)             | **管理コンソール BC**（Access / Status plan）。UI は `console/src`、純関数は `lib/domain/console`                                                                                                      |
-| [統計の読み取り](#統計の読み取り)                                | 配信ページを描画して統計行を読む。視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント                                                                                                        |
-| [配信画面の停止回復](#配信画面の停止回復)                        | 配信ページの描画した映像の動きを測り、複数周期静止し続けた合成出力を systemd 再起動で回復する                                                                                                          |
-| コメント・番組情報のVPS単体での取得                              | コメントと番組情報を配信ページ（放送者ログイン状態）から読む経路の契約                                                                                                                                 |
-| `legacy` vs `main`                                               | orphan main の差分整理と取り込み方針は本 README の実装マップで追跡する（個別文書は持たない）                                                                                                           |
-| [legacy-vs-main-integration.md](./legacy-vs-main-integration.md) | **`legacy` vs `main` 差分整理と取り込み方針**（orphan main、port 済み/未着手）                                                                                                                         |
-| [markov-cli.md](./markov-cli.md)                                 | **markov CLI**（`tools/markov/`）。git `parse-options` と同じ「1 コマンド 1 ファイル、そのコマンドのオプション表だけ解析する」形。表は `--help` の出力（[表の確認方法](./markov-cli.md#表の確認方法)） |
+| ファイル / 領域                                                     | 内容                                                                                                                                                                                                   |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [domain-model-redesign.md](./domain-model-redesign.md)              | 配信エージェント BC 再設計（#463 マージ済）。CommentPipeline / silence / Publication                                                                                                                   |
+| [console-domain-model.md](./console-domain-model.md)                | **管理コンソール BC**（Access / Status plan）。UI は `console/src`、純関数は `lib/domain/console`                                                                                                      |
+| [統計の読み取り](#統計の読み取り)                                   | 配信ページを描画して統計行を読む。視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント                                                                                                        |
+| [配信画面の停止回復](#配信画面の停止回復)                           | 配信ページの描画した映像の動きを測り、複数周期静止し続けた合成出力を systemd 再起動で回復する                                                                                                          |
+| コメント・番組情報のVPS単体での取得                                 | コメントと番組情報を配信ページ（放送者ログイン状態）から読む経路の契約                                                                                                                                 |
+| `legacy` vs `main`                                                  | orphan main の差分整理と取り込み方針は本 README の実装マップで追跡する（個別文書は持たない）                                                                                                           |
+| [legacy-vs-main-integration.md](./legacy-vs-main-integration.md)    | **`legacy` vs `main` 差分整理と取り込み方針**（orphan main、port 済み/未着手）                                                                                                                         |
+| [markov-cli.md](./markov-cli.md)                                    | **markov CLI**（`tools/markov/`）。git `parse-options` と同じ「1 コマンド 1 ファイル、そのコマンドのオプション表だけ解析する」形。表は `--help` の出力（[表の確認方法](./markov-cli.md#表の確認方法)） |
+| [エージェント主体の番組運営](#エージェント主体の番組運営issue-1790) | 立案・準備・告知・実施・振り返りをエージェントが進め、人間の確認は承認ゲートだけに閉じる                                                                                                               |
 
 ## 読み方（実装エージェント向け）
 
@@ -662,6 +663,87 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`       | `5000`   | reclaim で TERM から KILL へ進む猶予                |
 | `OBS_RECLAIM_STALE_INSTANCE`                 | （unit） | `1` のとき残骸を終了させて起動を奪う                |
 
+## エージェント主体の番組運営（issue #1790）
+
+エージェントが番組企画を**立案 → 準備 → 告知 → 実施 → 振り返り → 完了**まで進める。
+人間が確認するのは下の 3 つのゲートだけとし、それ以外はエージェントが自律する。
+状態遷移・スケジュール判定・発表文・報告文は純関数にし、時刻 / 永続化 / 発話 /
+画面表示 / 報告はポートとして差し替える。
+
+### ライフサイクルと承認ゲート
+
+| ゲート         | 開けるフェーズ  | 遷移先      | 人間の判断                   |
+| -------------- | --------------- | ----------- | ---------------------------- |
+| `plan`         | `planning`      | `preparing` | 企画をやるか                 |
+| `announcement` | `preparing`     | `announced` | 告知文を出すか               |
+| `report`       | `retrospective` | `completed` | 振り返りと結果で閉じてよいか |
+
+- エージェントはゲートを通過できない。`advanceProgram` がゲートへの遷移を
+  `approvalRequired` として止め、人間だけが `approvalAt` を添えて開ける。
+- 承認は別の `pending` 状態を持たず、現在のフェーズから導出する。
+  承認時刻と履歴は `ProgramRecord` に残る（`approvals` / `history`）。
+- `announcementDraft` は承認前にだけ作り、承認後も完了・中止まで残す。
+  未承認の下書きは公開ペイロードへ出さない。
+- `cancelled` / `completed` は終端状態。人間はゲートに関係なく中止できる。
+
+### 定例スケジュール
+
+年次ルールを JST（固定 UTC+9、夏時間なし）の月日・時刻で持つ。
+`findDueProgramScheduleActions` が `plan` / `announce` / `start` / `finish` の
+期限を古い順に返し、`completedScheduleActions` の key で二重実行を防ぐ。
+存在しない日（2/29 など）はその年を飛ばす。長期停止後は 7 日より前の
+開始を遡及しない。処理済み key と企画本体は `var/program-operations.json`
+へアトミック保存し、再起動や二重 tick で同じ企画を作らない。
+
+最初のルールは `YEARLY_BUZZWORD_AWARD_RULE`（12/31 21:00 JST、30 分、
+7 日前に立案、1 日前に告知下書き）。
+
+### 既存機構の再利用
+
+| 用途     | 接続先                                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| 周期駆動 | `composition/idleSpeechTimer.ts` と同じ classic `setInterval`。起動時に 1 回、以後は設定周期で `tick()` する      |
+| 発話     | `streamer.speech(text)` → 既存 `SpeechQueue`（TTS + 字幕 + SSE）。沈黙ポリシーと直列化をそのまま通る              |
+| 配信画面 | `PublishedStreamPayload.programOperation` → `AgentContext` → `ProgramPanel`。TTL は `SupportPanel` と同じ考え方   |
+| 承認 UI  | `/console/api/program-operations/*` のみ。認証済みコンソールの loopback app に直接載せ、配信用 API には公開しない |
+| 報告     | `ProgramReport` をログへ出し、直近 100 件を永続化する。異常（`needsAttention`）も同じ経路でコンソールに出る       |
+| 永続化   | `var/program-operations.json`。他 store と同じ一時ファイル + `rename` のアトミック置き換え、壊れた項目だけ捨てる  |
+
+### モジュール
+
+| モジュール                                    | 層          | 役割                                                          |
+| --------------------------------------------- | ----------- | ------------------------------------------------------------- |
+| `lib/domain/program/lifecycle.ts`             | domain      | 状態機械、ゲート、履歴、下書き                                |
+| `lib/domain/program/schedule.ts`              | domain      | JST 年次ルールと期限の算出、処理済み key の dedupe            |
+| `lib/domain/program/announcement.ts`          | domain      | 画面 / 発話で共有する発表文と TTL                             |
+| `lib/domain/program/report.ts`                | domain      | 結果 / 異常の報告文                                           |
+| `lib/application/programOperationStore.ts`    | application | ファイル永続化と `ProgramOperationStore` port、インメモリ実装 |
+| `lib/application/ProgramOperationsService.ts` | application | スケジュール → 状態遷移 → 発話 / 発表 / 報告の調停            |
+| `composition/programOperationsRuntime.ts`     | composition | タイマー、環境変数、外部依存の結びつけ                        |
+| `routes/api/program-operations.ts`            | routes      | 承認 / 中止の HTTP 口。コンソール配下にだけマウントする       |
+| `routes/console/index.ts`                     | routes      | 承認サービスの getter を差し込み、認証後のルートとして公開    |
+| `src/components/ProgramPanel.tsx`             | overlay     | 配信画面の発表パネル                                          |
+| `console/src/ProgramOperations/`              | console     | 承認待ちと直近の報告の表示、操作                              |
+
+### テストダブルと検証
+
+`ProgramOperationPorts` は `now` / `store` / `speak` / `publish` / `report` を
+受け取る。`createInMemoryProgramOperationStore` と fake な発話・発表・報告を使い、
+CI は実ファイル / TTS / ブラウザ / HTTP なしで状態遷移を検証する。
+「承認を待たずに開始しない」「開始時刻を過ぎたら異常を報告する」「発話が失敗しても
+状態と発表は保つ」「再起動後にスケジュールを再生しない」を単体テストで覆う。
+
+### 環境変数
+
+| 変数                                   | 既定     | 意味                                                  |
+| -------------------------------------- | -------- | ----------------------------------------------------- |
+| `PROGRAM_OPERATIONS_ENABLED`           | （無効） | `1` のときだけスケジュール駆動と承認 API を有効にする |
+| `PROGRAM_OPERATIONS_CHECK_INTERVAL_MS` | `60000`  | スケジュール確認周期。不正値は既定へフォールバック    |
+
+既定では無効で、既存の配信・コンソールの観測可能な挙動は変えない。
+有効時も `programOperation` は発表中だけ `PublishedStreamPayload` に載り、
+TTL 経過後は公開されない。
+
 ## 実装マップ
 
 | 領域                                      | パス                                                                                                                                                                                                                                                         | 状態                        |
@@ -679,6 +761,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
+| エージェント主体の番組運営                | `lib/domain/program/`, `lib/application/ProgramOperationsService.ts`, `composition/programOperationsRuntime.ts`, `src/components/ProgramPanel.tsx`, `console/src/ProgramOperations/`                                                                         | 済（既定は無効）            |
 
 ## 関連
 

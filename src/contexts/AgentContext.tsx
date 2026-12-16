@@ -7,6 +7,7 @@ import {
 import type { Games } from "../../lib/Agent/games";
 import type { AgentState } from "../../lib/Agent/State";
 import type { SupportAnnouncement } from "../../lib/domain/comments/SupportAnnouncement";
+import type { ProgramAnnouncement } from "../../lib/domain/program/announcement";
 import { useInterval } from "../hooks/useInterval";
 import { updateSpeechState } from "./speechState";
 
@@ -22,6 +23,7 @@ type Data = {
   previousStreamCommentCount?: number;
   nGram?: number;
   supportAnnouncements?: SupportAnnouncement[];
+  programOperation?: ProgramAnnouncement;
 };
 
 const AgentContext = createContext<Data>({
@@ -61,12 +63,14 @@ export const setStreamStateFromMetaApiResponse = (
     previousStreamCommentCount?: number;
     nGram?: number;
     supportAnnouncements?: SupportAnnouncement[];
+    programOperation?: ProgramAnnouncement;
   } | null,
   setStreamState: (state: AgentState | undefined) => void,
   setCommentCount: (count: number | undefined) => void,
   setPreviousStreamCommentCount: (count: number | undefined) => void,
   setNGram?: (nGram: number | undefined) => void,
   setSupportAnnouncements?: (announcements: SupportAnnouncement[]) => void,
+  setProgramOperation?: (announcement: ProgramAnnouncement | undefined) => void,
 ): void => {
   if (res === null) {
     return;
@@ -76,6 +80,7 @@ export const setStreamStateFromMetaApiResponse = (
   setPreviousStreamCommentCount(res.previousStreamCommentCount);
   setNGram?.(res.nGram);
   setSupportAnnouncements?.(res.supportAnnouncements ?? []);
+  setProgramOperation?.(res.programOperation);
 };
 
 export const AgentProvider = ({ children }: PropsWithChildren) => {
@@ -90,6 +95,9 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
   const [supportAnnouncements, setSupportAnnouncements] = useState<
     SupportAnnouncement[]
   >([]);
+  const [programOperation, setProgramOperation] = useState<
+    ProgramAnnouncement | undefined
+  >();
 
   useInterval(100, async () => {
     const res = await fetch("/api/speech", {
@@ -138,6 +146,7 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
       setPreviousStreamCommentCount,
       setNGram,
       setSupportAnnouncements,
+      setProgramOperation,
     );
   });
 
@@ -151,6 +160,7 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
         previousStreamCommentCount,
         nGram,
         supportAnnouncements,
+        programOperation,
         playing,
       }}
     >

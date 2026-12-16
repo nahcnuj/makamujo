@@ -377,6 +377,9 @@ export const assemblePublishedPayload = (
     speech: base.speech ?? input.speechState,
     speechHistory: speechHistorySource.slice(0, historySseSize),
     supportAnnouncements: (input.streamer.supportAnnouncements ?? []).slice(),
+    ...(input.streamer.programOperation === undefined
+      ? {}
+      : { programOperation: input.streamer.programOperation }),
     replyTargetComment:
       replyTargetComment as PublishedStreamPayload["replyTargetComment"],
     commentCount:

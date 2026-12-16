@@ -13,6 +13,10 @@ import {
 } from "../../lib/console-proxy";
 import { resolveInsideRoot } from "../../lib/security/paths";
 import { compileTailwindCss, createCssResponse } from "../../lib/tailwind";
+import {
+  createProgramOperationsApi,
+  type ProgramOperationsApiService,
+} from "../api/program-operations";
 import * as agentState from "./api/agent-state";
 import * as speechHistory from "./api/speech-history";
 import robotsTxt from "./robots.txt";
@@ -33,6 +37,19 @@ const CONSOLE_PUBLIC_PATH = "/console/";
 
 let consoleBuildPromise: Promise<void> | null = null;
 let builtConsoleHtml: string | null = null;
+let getProgramOperationsService:
+  | (() => ProgramOperationsApiService | undefined)
+  | undefined;
+
+/**
+ * 承認口は broadcasting API ではなく、認証済みのコンソールにだけ公開する。
+ * index.ts が runtime を作った後に getter を差し込む。
+ */
+export const setProgramOperationsApiService = (
+  getter: () => ProgramOperationsApiService | undefined,
+): void => {
+  getProgramOperationsService = getter;
+};
 
 function getContentType(filePath: string): string | undefined {
   if (filePath.endsWith(".js")) return "application/javascript; charset=utf-8";
@@ -277,6 +294,10 @@ export const app = new Hono()
   .get("/console/robots.txt", () => robotsTxt.clone())
   .get("/console/api/agent-state", () => agentState.GET())
   .get("/console/api/speech-history", (c) => speechHistory.GET(c.req.raw))
+  .route(
+    "/console",
+    createProgramOperationsApi(() => getProgramOperationsService?.()),
+  )
   .get("/console/index.css", async (c) => {
     const css = await compileTailwindCss("console/src/index.css");
     return createCssResponse(css, c.req.raw);

@@ -165,6 +165,35 @@ describe("assemblePublishedPayload", () => {
     expect(payload.supportAnnouncements).not.toBe(supportAnnouncements);
   });
 
+  it("publishes an active program announcement only when the host provides one", () => {
+    const programOperation = {
+      id: "program-1-running-1000",
+      programId: "program-1",
+      title: "年末流行語大賞",
+      phase: "running" as const,
+      headline: "「年末流行語大賞」開催中！",
+      speech: "ただいまから「年末流行語大賞」を始めます。",
+      at: 1_000,
+    };
+    const payload = assemblePublishedPayload({
+      lastPublished: null,
+      agentStreamState: null,
+      streamer: { ...streamer, programOperation },
+      speechState: {},
+      history: [],
+    });
+    expect(payload.programOperation).toEqual(programOperation);
+
+    const withoutAnnouncement = assemblePublishedPayload({
+      lastPublished: null,
+      agentStreamState: null,
+      streamer,
+      speechState: {},
+      history: [],
+    });
+    expect(withoutAnnouncement.programOperation).toBeUndefined();
+  });
+
   it("defaults support announcements to an empty list", () => {
     const payload = assemblePublishedPayload({
       lastPublished: null,

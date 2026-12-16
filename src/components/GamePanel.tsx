@@ -3,6 +3,7 @@ import { Games } from "../../lib/Agent/games";
 import { HighlightOnChange } from "../agt-compat";
 import { useAgentContext } from "../contexts/AgentContext";
 import { DeliveryVoltage } from "./DeliveryVoltage";
+import { ProgramPanel } from "./ProgramPanel";
 import { SupportPanel } from "./SupportPanel";
 
 const _formatDuration = (d: Date) =>
@@ -59,6 +60,7 @@ export function GamePanel() {
     previousStreamCommentCount,
     nGram,
     supportAnnouncements,
+    programOperation,
   } = useAgentContext();
 
   // console.log(playing);
@@ -72,6 +74,7 @@ export function GamePanel() {
         {playing && <Component state={playing.state as SelectedGameState} />}
       </div>
       <div className="flex-none">
+        <ProgramPanel announcement={programOperation} />
         <SupportPanel announcements={supportAnnouncements} />
         <DeliveryVoltage
           commentCount={commentCount ?? 0}
