@@ -1,0 +1,61 @@
+#!/usr/bin/env bun
+/**
+ * Turn the existing `scripts/check-stream.ts` result into a deduplicated human
+ * notification. `check-stream.ts` itself is untouched (owner contract #807);
+ * this only reports what it already measured, including silence detection.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
+import {
+  createWebhookNotifier,
+  type HealthAlert,
+  type HealthNotifier,
+} from "../lib/application/healthNotification";
+
+const env = process.env;
+const resultPath = env.STREAM_CHECK_RESULT_PATH ?? "stream-check-result.json";
+
+interface StreamCheckResult {
+  timestampJst?: string;
+  phenomena?: string[];
+  details?: Record<string, unknown>;
+}
+
+const readResult = (): StreamCheckResult => {
+  if (!existsSync(resultPath)) return {};
+  try {
+    return JSON.parse(readFileSync(resultPath, "utf8")) as StreamCheckResult;
+  } catch {
+    return {};
+  }
+};
+
+const result = readResult();
+const phenomena = (result.phenomena ?? []).filter(
+  (value): value is string => typeof value === "string",
+);
+const alert: HealthAlert = {
+  kind: "stream-unhealthy",
+  summary: `delivered stream is unhealthy: ${phenomena.join("; ") || "see check-stream result"}`,
+  detail: [
+    `Checked at: ${result.timestampJst ?? "unknown"}`,
+    `Phenomena: ${phenomena.join("; ") || "unknown"}`,
+    `Details: ${JSON.stringify(result.details ?? {}, null, 2)}`,
+  ].join("\n"),
+  detectedAtMs: Date.now(),
+};
+
+const webhook = createWebhookNotifier({ url: env.MAKAMUJO_HEALTH_WEBHOOK_URL });
+const issue = createHealthIssueNotifier({
+  repo: env.GH_REPO,
+  runUrl:
+    env.GITHUB_SERVER_URL !== undefined && env.GITHUB_RUN_ID !== undefined
+      ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
+      : undefined,
+});
+const notify: HealthNotifier = async (healthAlert: HealthAlert) => {
+  await webhook(healthAlert);
+  await issue(healthAlert);
+};
+
+await notify(alert);

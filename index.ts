@@ -38,6 +38,11 @@ import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
 import {
+  ANOMALY_ALERT_STATE_BASENAME,
+  loadAnomalyAlertState,
+  saveAnomalyAlertState,
+} from "./lib/application/anomalyAlertStateStore";
+import {
   COMMENT_CURSOR_BASENAME,
   loadCommentCursor,
   saveCommentCursor,
@@ -47,6 +52,7 @@ import {
   loadCompositeFreezeState,
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
+import { createWebhookNotifier } from "./lib/application/healthNotification";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,
@@ -913,6 +919,11 @@ const broadcastFreezeStatePath = resolve(
   "var",
   COMPOSITE_FREEZE_STATE_BASENAME,
 );
+const anomalyAlertStatePath = resolve(
+  process.cwd(),
+  "var",
+  ANOMALY_ALERT_STATE_BASENAME,
+);
 startBroadcastFreezeWatchdog({
   // 放映中かは配信ページの `<video>` の media clock の前進から導く
   // （`isOnAirFromClock`）。わんコメのセッション（streamState）を根拠にすると、
@@ -928,6 +939,15 @@ startBroadcastFreezeWatchdog({
   recover: createSystemdRecovery({
     dryRun: process.env.NODE_ENV !== "production",
   }),
+  // 曖昧な静止は再起動しない代わりに、設定されていれば webhook で人間に届ける。
+  // 未設定でも [HEALTH-ALERT] を journal に残す（既定の notifier）。
+  notify: createWebhookNotifier({
+    url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+  }),
+  anomalyAlertStateStore: {
+    load: () => loadAnomalyAlertState(anomalyAlertStatePath),
+    save: (state) => saveAnomalyAlertState(anomalyAlertStatePath, state),
+  },
 });
 
 /**
