@@ -167,3 +167,6 @@ tests/vrt-rtmps/*.png
 
 # RTMPS CA certificate baked into the Docker image during CI (generated per run)
 ca.pem
+
+# Generated architecture doc (scripts/generate-architecture-doc.ts)
+docs/architecture.html
