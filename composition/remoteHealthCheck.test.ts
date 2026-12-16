@@ -36,6 +36,19 @@ describe("createSshProbe", () => {
     expect(calls[0]?.args).toContain("deploy@vps.example");
   });
 
+  it("defaults to root when the configured user is blank", async () => {
+    calls.length = 0;
+    const probe = createSshProbe({
+      host: "vps.example",
+      user: "   ",
+      keyPath: "/home/runner/.ssh/id_deploy",
+      command,
+    });
+    await probe();
+
+    expect(calls[0]?.args).toContain("root@vps.example");
+  });
+
   it("reports an unreachable host when ssh fails", async () => {
     const probe = createSshProbe({
       host: "vps.example",

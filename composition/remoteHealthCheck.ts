@@ -73,7 +73,7 @@ export const createSshProbe = (
   options: SshProbeOptions,
 ): (() => Promise<RemoteProbeResult>) => {
   const run = options.command ?? defaultCommand;
-  const user = options.user ?? "root";
+  const user = options.user?.trim() || "root";
   const keyPath = options.keyPath ?? "";
   const serviceUnits = options.serviceUnits ?? DEFAULT_REMOTE_SERVICE_UNITS;
   const sshTimeoutMs = options.sshTimeoutMs ?? 10_000;
