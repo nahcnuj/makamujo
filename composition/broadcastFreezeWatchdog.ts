@@ -468,7 +468,9 @@ export const startBroadcastFreezeWatchdog = (
       // 黒画面・フレーム未描画・再生無応答は曖昧でないので従来どおり回復する。
       const ambiguousStill =
         judged === "still" && isAmbiguousStaticPicture(measured);
-      const motionForPolicy = ambiguousStill ? "unknown" : (judged ?? "unknown");
+      const motionForPolicy = ambiguousStill
+        ? "unknown"
+        : (judged ?? "unknown");
       const nowMs = Date.now();
       const decision = observeCompositeFreezeCycle(
         state,
@@ -482,7 +484,9 @@ export const startBroadcastFreezeWatchdog = (
         consecutiveRecoveryFailures = 0;
       }
       if (judged !== undefined) {
-        const label = ambiguousStill ? "still (ambiguous, no recovery)" : judged;
+        const label = ambiguousStill
+          ? "still (ambiguous, no recovery)"
+          : judged;
         log.log(
           `[INFO] measured the delivered picture (${label}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
         );

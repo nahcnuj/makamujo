@@ -727,7 +727,9 @@ describe("isAmbiguousStaticPicture", () => {
   });
 
   it("does not treat an advertisement / tainted window as ambiguous", () => {
-    expect(isAmbiguousStaticPicture(motion({ sawAdvertisement: true }))).toBe(false);
+    expect(isAmbiguousStaticPicture(motion({ sawAdvertisement: true }))).toBe(
+      false,
+    );
     expect(isAmbiguousStaticPicture(motion({ tainted: true }))).toBe(false);
   });
 });

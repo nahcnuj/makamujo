@@ -383,10 +383,13 @@ describe("startBroadcastFreezeWatchdog", () => {
       sampledFrames: 60,
       blackFrames: 60,
     };
-    const options = createWatcherOptions([blackStill, undefined, blackStill, blackStill], {
-      intervalMs: 5,
-      config: { cyclesRequired: 3, recoveryCooldownMs: 60_000 },
-    });
+    const options = createWatcherOptions(
+      [blackStill, undefined, blackStill, blackStill],
+      {
+        intervalMs: 5,
+        config: { cyclesRequired: 3, recoveryCooldownMs: 60_000 },
+      },
+    );
     const watchdog = startBroadcastFreezeWatchdog(options);
     await waitTick();
     await waitTick();
