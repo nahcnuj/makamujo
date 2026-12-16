@@ -4,6 +4,7 @@ import {
   formatHealthAlert,
   HEALTH_ALERT_MARKER,
   type HealthAlert,
+  resolveWebhookUrl,
 } from "./healthNotification";
 
 const alert: HealthAlert = {
@@ -46,10 +47,10 @@ describe("createWebhookNotifier", () => {
     expect(errors[0]).toContain(HEALTH_ALERT_MARKER);
   });
 
-  it("posts the alert payload to the configured webhook", async () => {
-    const requests: Array<{ url: string; init: RequestInit }> = [];
-    const post = async (url: string, init: RequestInit) => {
-      requests.push({ url, init });
+  it("ignores a webhook URL outside the supported origins", async () => {
+    const requests: Array<{ url: string }> = [];
+    const post = async (url: string) => {
+      requests.push({ url });
       return { ok: true, status: 200 };
     };
     const notifier = createWebhookNotifier({
@@ -60,8 +61,27 @@ describe("createWebhookNotifier", () => {
 
     await notifier(alert);
 
+    expect(requests).toHaveLength(0);
+  });
+
+  it("posts the alert payload to the configured webhook", async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const post = async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return { ok: true, status: 200 };
+    };
+    const notifier = createWebhookNotifier({
+      url: "https://hooks.slack.com/services/T000/B000/xxx",
+      post,
+      log: makeLog(),
+    });
+
+    await notifier(alert);
+
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.url).toBe("https://example.invalid/hook");
+    expect(requests[0]?.url).toBe(
+      "https://hooks.slack.com/services/T000/B000/xxx",
+    );
     const body = JSON.parse(String(requests[0]?.init.body)) as Record<
       string,
       unknown
@@ -79,7 +99,7 @@ describe("createWebhookNotifier", () => {
       warn: (...args: unknown[]) => warnings.push(args.join(" ")),
     };
     const rejecting = createWebhookNotifier({
-      url: "https://example.invalid/hook",
+      url: "https://hooks.slack.com/services/T000/B000/xxx",
       post: async () => ({ ok: false, status: 503 }),
       log,
     });
@@ -87,7 +107,7 @@ describe("createWebhookNotifier", () => {
     expect(warnings.join("\n")).toContain("503");
 
     const failing = createWebhookNotifier({
-      url: "https://example.invalid/hook",
+      url: "https://hooks.slack.com/services/T000/B000/xxx",
       post: async () => {
         throw new Error("ECONNRESET");
       },
@@ -95,5 +115,35 @@ describe("createWebhookNotifier", () => {
     });
     await failing(alert);
     expect(warnings.join("\n")).toContain("ECONNRESET");
+  });
+});
+
+describe("resolveWebhookUrl", () => {
+  it("accepts Discord and Slack incoming webhook URLs", () => {
+    expect(resolveWebhookUrl("https://discord.com/api/webhooks/123/abc")).toBe(
+      "https://discord.com/api/webhooks/123/abc",
+    );
+    expect(
+      resolveWebhookUrl("https://hooks.slack.com/services/T000/B000/xxx"),
+    ).toBe("https://hooks.slack.com/services/T000/B000/xxx");
+  });
+
+  it("rejects unsafe or unsupported webhook URLs", () => {
+    expect(resolveWebhookUrl(undefined)).toBeUndefined();
+    expect(resolveWebhookUrl("   ")).toBeUndefined();
+    expect(resolveWebhookUrl("not a url")).toBeUndefined();
+    expect(
+      resolveWebhookUrl("http://discord.com/api/webhooks/1/a"),
+    ).toBeUndefined();
+    expect(resolveWebhookUrl("https://example.invalid/hook")).toBeUndefined();
+    expect(
+      resolveWebhookUrl("https://user:pass@discord.com/api/webhooks/1/a"),
+    ).toBeUndefined();
+    expect(
+      resolveWebhookUrl("https://discord.com/api/webhooks/1/a?x=1"),
+    ).toBeUndefined();
+    expect(
+      resolveWebhookUrl("https://discord.com/api/webhooks/1/a#frag"),
+    ).toBeUndefined();
   });
 });

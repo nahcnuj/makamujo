@@ -37,7 +37,7 @@ export type HttpPost = (
 ) => Promise<{ ok: boolean; status: number }>;
 
 export interface WebhookNotifierOptions {
-  /** Incoming webhook URL. Empty means journal-only (still a human-facing marker). */
+  /** Incoming Discord / Slack webhook URL. Empty means journal-only (still a human-facing marker). */
   url?: string;
   /** HTTP port. Injected so tests never touch the network. */
   post?: HttpPost;
@@ -55,6 +55,50 @@ export const HEALTH_ALERT_MARKER = "[HEALTH-ALERT]";
 export const formatHealthAlert = (alert: HealthAlert): string =>
   `${HEALTH_ALERT_MARKER} ${alert.kind} ${alert.summary} ${alert.detail.replace(/\s+/g, " ").trim()}`.trim();
 
+const getWebhookBaseUrl = (host: string): string | undefined => {
+  switch (host) {
+    case "discord.com":
+      return "https://discord.com";
+    case "canary.discord.com":
+      return "https://canary.discord.com";
+    case "hooks.slack.com":
+      return "https://hooks.slack.com";
+    default:
+      return undefined;
+  }
+};
+
+/**
+ * Restrict the configured webhook URL to the Discord / Slack incoming webhook
+ * origins and rebuild the URL from the fixed origin plus encoded path
+ * segments. CodeQL treats an environment-provided URL as user input, so the
+ * host must not be taken from it.
+ */
+export const resolveWebhookUrl = (
+  raw: string | undefined,
+): string | undefined => {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:") return undefined;
+  if (parsed.username !== "" || parsed.password !== "") return undefined;
+  if (parsed.search !== "" || parsed.hash !== "") return undefined;
+  const base = getWebhookBaseUrl(parsed.hostname.toLowerCase());
+  if (base === undefined) return undefined;
+  const pathSegments = parsed.pathname
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .map((segment) => encodeURIComponent(segment));
+  if (pathSegments.length === 0) return undefined;
+  return `${base}/${pathSegments.join("/")}`;
+};
+
 /**
  * Build a notifier that posts to an incoming webhook (Discord/Slack style) and
  * always logs the alert. Notification failures are reported but never thrown:
@@ -70,11 +114,11 @@ export const createWebhookNotifier = (
       const response = await globalThis.fetch(url, init);
       return { ok: response.ok, status: response.status };
     });
-  const url = options.url?.trim() ?? "";
+  const url = resolveWebhookUrl(options.url);
   return async (alert: HealthAlert): Promise<void> => {
     const line = formatHealthAlert(alert);
     log.error(line);
-    if (url.length === 0) return;
+    if (url === undefined) return;
     try {
       const response = await post(url, {
         method: "POST",

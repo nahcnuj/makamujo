@@ -406,7 +406,8 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
 - `lib/application/healthNotification.ts` の `HealthNotifier` が通知口。
   `MAKAMUJO_HEALTH_WEBHOOK_URL` が設定されていれば Discord / Slack 形式の
   incoming webhook へ POST し、未設定でも `[HEALTH-ALERT]` マーカーを journal
-  に残す。ネットワーク失敗はログするだけで watchdog を止めない。webhook は
+  に残す。URL は Discord / Slack 以外の origin では無視される。
+  ネットワーク失敗はログするだけで watchdog を止めない。webhook は
   任意で、未設定でも下の外部監視が GitHub issue を立てて人間に届ける。
 - 外部からの監視は `.github/workflows/stream-health.yml`（15 分ごと +
   `workflow_dispatch`）。`bin/remote-health-check.ts` が Tailscale 経由で SSH と

@@ -13,7 +13,7 @@ import {
 } from "../lib/application/healthNotification";
 
 const env = process.env;
-const resultPath = env.STREAM_CHECK_RESULT_PATH ?? "stream-check-result.json";
+const resultPath = "stream-check-result.json";
 
 interface StreamCheckResult {
   timestampJst?: string;
