@@ -17,6 +17,7 @@
 | コメント・番組情報のVPS単体での取得                              | コメントと番組情報を配信ページ（放送者ログイン状態）から読む経路の契約                                                                                                                                 |
 | `legacy` vs `main`                                               | orphan main の差分整理と取り込み方針は本 README の実装マップで追跡する（個別文書は持たない）                                                                                                           |
 | [legacy-vs-main-integration.md](./legacy-vs-main-integration.md) | **`legacy` vs `main` 差分整理と取り込み方針**（orphan main、port 済み/未着手）                                                                                                                         |
+| [年末の流行語大賞](#年末の流行語大賞年次企画)                    | 12月に立ち上がる年次企画。候補抽出→ノミネート発表→大賞発表を年ごとに再実行し、過去年の結果を `var/` に記録する                                                                                         |
 | [markov-cli.md](./markov-cli.md)                                 | **markov CLI**（`tools/markov/`）。git `parse-options` と同じ「1 コマンド 1 ファイル、そのコマンドのオプション表だけ解析する」形。表は `--help` の出力（[表の確認方法](./markov-cli.md#表の確認方法)） |
 
 ## 読み方（実装エージェント向け）
@@ -662,6 +663,49 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`       | `5000`   | reclaim で TERM から KILL へ進む猶予                |
 | `OBS_RECLAIM_STALE_INSTANCE`                 | （unit） | `1` のとき残骸を終了させて起動を奪う                |
 
+## 年末の流行語大賞（年次企画）
+
+馬可無序流行語大賞を「今年限り」ではなく毎年の定例にする。投票は行わず、
+候補も大賞もデータ（マルコフモデルに蓄積された統計）だけで決める。言語モデルに
+日時のデータは無いので、抽出対象は稼働開始からの全期間で、年ごとの区切りはしない。
+
+### 契約
+
+- **起動**: 12月の最初の確認でその年の企画が立ち上がる。起動直後と 1 時間ごとの
+  `tick()` で確認し、同じ年は 2 回実行しない（履歴に `announced` があれば no-op）。
+  年が変われば同じ関数を新たな年として再実行する。
+- **流れ**: トークン統計から候補を抽出（一般語 / システム語 / 個人情報を含みうる
+  トークンを除外、出現頻度 `asToWeight` → 遷移先の広がり `asFrom` の順）→
+  ノミネート発表 → 大賞発表。大賞は候補のデータ順で決めるため決定的で、
+  同点でも票数による揺れが出ない。1 回の `tick()` で両発表を順に発話する。
+- **履歴**: `var/buzzword-award-history.json` に年ごとの
+  `{ year, phase, candidates, winner, startedAt, announcedAt }` を昇順で残す。
+  壊れたファイルは空の履歴として扱い、起動を落とさない。保存は temp → rename の
+  アトミック置換（サーバーは cron で数分ごとに再起動されるため）。
+- **参照**: `GET /api/buzzword-awards` が全履歴を返す。大賞発表の文面には直近の
+  発表済みの年（指定年より前）の大賞を入れる。
+
+### モジュール
+
+| モジュール                                     | 層           | 役割                                                        |
+| ---------------------------------------------- | ------------ | ----------------------------------------------------------- |
+| `lib/domain/buzzword/candidates.ts`            | domain（純） | 全期間のトークン統計からの候補抽出と除外基準                |
+| `lib/domain/buzzword/annualAward.ts`           | domain（純） | 12月判定、年ごとの進行（冪等）、大賞決定、文面、履歴のparse |
+| `lib/application/buzzwordAwardHistoryStore.ts` | application  | `var/` への履歴のロード / アトミック保存                    |
+| `composition/annualBuzzwordAward.ts`           | composition  | 時刻・統計・履歴・発話・タイマーを差し替え口にしたランナー  |
+
+`index.ts` は `BUZZWORD_AWARD_ENABLED=1` のときだけ `startAnnualAward` を 1 回呼ぶ。
+本番は `etc/systemd/makamujo-screen.service` がこれを設定する。テスト / E2E は
+設定しないので、12月にテストを走らせても意図しない発話は発生しない。
+外部依存はすべてポート化しているため、CI の単体テストは時計・統計・ストア・
+発話・スケジューラのテストダブルで細分化なく検証できる（実タイマー / TTS 不要）。
+
+### 環境変数
+
+| 変数                     | 既定              | 意味                                                        |
+| ------------------------ | ----------------- | ----------------------------------------------------------- |
+| `BUZZWORD_AWARD_ENABLED` | （未設定 = 無効） | `1` のときだけ 12月の自動企画を起動する（本番 unit が設定） |
+
 ## 実装マップ
 
 | 領域                                      | パス                                                                                                                                                                                                                                                         | 状態                        |
@@ -679,6 +723,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
+| 年末の流行語大賞（年次企画）              | `lib/domain/buzzword/`, `lib/application/buzzwordAwardHistoryStore.ts`, `composition/annualBuzzwordAward.ts`                                                                                                                                                 | 済                          |
 
 ## 関連
 

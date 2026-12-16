@@ -18,6 +18,7 @@ import {
   persistTalkModel,
   tryCreateExternalAgentApi,
 } from "./composition/agentWiring";
+import { startAnnualAward } from "./composition/annualBuzzwordAward";
 import {
   broadcastCurrentPayload,
   broadcastToWsClients,
@@ -37,6 +38,11 @@ import {
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
+import {
+  BUZZWORD_AWARD_HISTORY_BASENAME,
+  loadAwardHistory,
+  saveAwardHistory,
+} from "./lib/application/buzzwordAwardHistoryStore";
 import {
   COMMENT_CURSOR_BASENAME,
   loadCommentCursor,
@@ -181,6 +187,13 @@ const streamBaselinePath = resolve(
   STREAM_BASELINE_BASENAME,
 );
 const streamCommentRecordsDir = resolve(process.cwd(), "var", "comments");
+// 流行語大賞の過去年の結果（ノミネート・大賞）。cron 再起動をまたいで残す。
+const buzzwordAwardHistoryPath = resolve(
+  process.cwd(),
+  "var",
+  BUZZWORD_AWARD_HISTORY_BASENAME,
+);
+let buzzwordAwardHistory = loadAwardHistory(buzzwordAwardHistoryPath);
 
 const initialStreamBaseline = loadStreamBaselineWithRecovery(
   streamBaselinePath,
@@ -431,6 +444,10 @@ const apiApp = new Hono()
   })
   .get("/api/meta", () => {
     return Response.json(getCurrentStreamPayload());
+  })
+  // 過去年の流行語大賞（ノミネート・大賞）を参照する。
+  .get("/api/buzzword-awards", () => {
+    return Response.json(buzzwordAwardHistory);
   })
   .post("/api/meta", async (c) => {
     try {
@@ -826,6 +843,32 @@ try {
 
 // Use a classic repeating timer (composition/idleSpeechTimer) for idle speech.
 startIdleSpeechTimer(streamer, 1_000);
+
+// 年末（12月）の流行語大賞を毎年の定例として自動で立ち上げる。
+// 本番の systemd unit が BUZZWORD_AWARD_ENABLED=1 を設定する。テスト / E2E では
+// 意図しない発話が入らないよう無効のままにする（企画ロジックはテストダブルで検証）。
+// 候補・大賞はモデルの全期間の統計だけで決め、投票はしない。
+if (process.env.BUZZWORD_AWARD_ENABLED === "1") {
+  startAnnualAward({
+    clock: () => new Date(),
+    readTokenStats: () => model.tokenStats(),
+    loadHistory: () => buzzwordAwardHistory,
+    saveHistory: (history) => {
+      buzzwordAwardHistory = history;
+      saveAwardHistory(buzzwordAwardHistoryPath, history);
+    },
+    announce: (announcement) => {
+      void streamer.speech(announcement.text);
+      broadcastCurrentPayloadLocal(`buzzwordAward:${announcement.kind}`);
+    },
+    onError: (err) => {
+      console.warn(
+        "[WARN] annual buzzword award failed:",
+        err instanceof Error ? err.message : String(err),
+      );
+    },
+  });
+}
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、
