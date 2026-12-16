@@ -28,7 +28,7 @@ if (host === undefined || host.trim().length === 0) {
 
 const probe = createSshProbe({
   host,
-  user: env.VPS_SSH_USER ?? "root",
+  user: env.VPS_SSH_USER?.trim() || "root",
   keyPath: env.VPS_SSH_KEY_PATH ?? join(homedir(), ".ssh", "id_deploy"),
 });
 const webhook = createWebhookNotifier({ url: env.MAKAMUJO_HEALTH_WEBHOOK_URL });
