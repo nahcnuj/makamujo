@@ -1,0 +1,96 @@
+name: Remote Stream Health Check
+
+# Restores the external eyes that were deleted on 2026-12-16 (PR #1782).
+# In-process watchdogs only see Chromium / the composite picture; they cannot
+# tell that SSH died or that the host rebooted without bringing the app units
+# back. This workflow detects both and files one deduplicated issue per kind.
+# The delivered-picture check uses scripts/check-stream.ts unchanged (contract
+# #807), including its silence detection.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: remote-stream-health
+  cancel-in-progress: false
+
+jobs:
+  reachability:
+    name: SSH and app units
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Connect to Tailscale
+        # Pinned to v4 so CodeQL does not flag an unpinned third-party action.
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
+          tags: "tag:ci"
+
+      - name: Prepare SSH key
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+
+      - name: Probe SSH reachability and systemd units
+        # The script reports the incident itself (webhook + one deduplicated
+        # issue). Keep the job green so actions-failed-issue.yml does not open
+        # a second, run-specific issue for the same anomaly.
+        continue-on-error: true
+        env:
+          VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
+        run: bun bin/remote-health-check.ts
+
+  delivered-stream:
+    name: Delivered picture and audio
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install dependencies
+        run: bun ci
+
+      - name: Install Playwright Chromium
+        run: bunx playwright install chromium
+
+      - name: Install Japanese fonts
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+
+      - name: Check the delivered stream
+        id: stream-check
+        continue-on-error: true
+        run: bun run scripts/check-stream.ts
+
+      - name: Report an unhealthy stream to humans
+        if: steps.stream-check.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
+        run: bun bin/report-health-incident.ts

@@ -1,6 +1,11 @@
 [Unit]
 Description=makamujo browser service
 After=makamujo-screen.service makamujo-pipewire.service
+# Pull the server in at boot: all app units are independently enabled on
+# multi-user.target, so After= alone would not guarantee it is installed.
+# Wants= does not propagate an explicit restart (unlike Requires=), so the
+# freeze watchdog can still restart this unit without killing the server.
+Wants=makamujo-screen.service
 Requires=makamujo-pipewire.service
 PartOf=makamujo-pipewire.service
 

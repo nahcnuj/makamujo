@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 import { readFileSync } from "node:fs";
+import type { HealthAlert } from "../lib/application/healthNotification";
 import {
   type CompositeFreezeRecovery,
   type CompositeFreezeState,
@@ -83,6 +84,8 @@ describe("resolveBroadcastFreezeWatchdogEnv", () => {
     // ladder in about a minute instead of three.
     expect(resolved.config.recoveryCooldownMs).toBe(30_000);
     expect(resolved.unrecoveredAlertMs).toBe(120_000);
+    expect(resolved.prolongedAnomalyAlertMs).toBe(300_000);
+    expect(resolved.anomalyAlertRepeatMs).toBe(300_000);
   });
 
   it("honors the environment overrides", () => {
@@ -92,12 +95,16 @@ describe("resolveBroadcastFreezeWatchdogEnv", () => {
       BROADCAST_FREEZE_CYCLES: "5",
       BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS: "30000",
       BROADCAST_FREEZE_UNRECOVERED_ALERT_MS: "90000",
+      BROADCAST_FREEZE_PROLONGED_ALERT_MS: "60000",
+      BROADCAST_FREEZE_ALERT_REPEAT_MS: "120000",
     });
     expect(resolved.intervalMs).toBe(10_000);
     expect(resolved.measurementTimeoutMs).toBe(5_000);
     expect(resolved.config.cyclesRequired).toBe(5);
     expect(resolved.config.recoveryCooldownMs).toBe(30_000);
     expect(resolved.unrecoveredAlertMs).toBe(90_000);
+    expect(resolved.prolongedAnomalyAlertMs).toBe(60_000);
+    expect(resolved.anomalyAlertRepeatMs).toBe(120_000);
   });
 
   it("allows the measurement more time than one advertisement wait", () => {
@@ -659,6 +666,157 @@ describe("startBroadcastFreezeWatchdog", () => {
     // ただし起動時には引き続き :10 を束ねて、その順に開く。
     expect(unitSection).toMatch(/^Wants=makamujo-xvfb\.service$/m);
     expect(unitSection).toMatch(/^After=.*makamujo-xvfb\.service/m);
+  });
+});
+
+describe("prolonged anomaly notification", () => {
+  const menuStill: PictureMotion = {
+    comparedFrames: 60,
+    changedFrames: 0,
+    windowMs: 3_000,
+    tainted: false,
+    sawAdvertisement: false,
+    clockAdvancedSeconds: 3,
+    sampledFrames: 60,
+    blackFrames: 0,
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("reports a menu static only after it has lasted long enough, without recovering", async () => {
+    // 2026-12-16: an ambiguous still was silently logged and nobody was told,
+    // so the stream sat on the menu for hours. Recovery is still withheld (it
+    // loops through black / menu), but a human must be paged.
+    let nowMs = 1_000;
+    jest.spyOn(Date, "now").mockImplementation(() => nowMs);
+    const alerts: HealthAlert[] = [];
+    const options = createWatcherOptions([], {
+      intervalMs: 5,
+      measurePictureMotion: async () => menuStill,
+      prolongedAnomalyAlertMs: 300_000,
+      anomalyAlertRepeatMs: 300_000,
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+
+    await waitTick();
+    expect(alerts).toHaveLength(0);
+
+    nowMs = 301_000;
+    await waitTick();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.kind).toBe("prolonged-static");
+    expect(alerts[0]?.summary).toContain("300s");
+
+    // One uninterrupted run is reported at most once per repeat window.
+    await waitTick();
+    expect(alerts).toHaveLength(1);
+    expect(options.recoveries).toEqual([]);
+    watchdog.stop();
+  });
+
+  it("starts a fresh window after the picture moves again", async () => {
+    let nowMs = 1_000;
+    jest.spyOn(Date, "now").mockImplementation(() => nowMs);
+    let measurement: PictureMotion = menuStill;
+    const alerts: HealthAlert[] = [];
+    const options = createWatcherOptions([], {
+      intervalMs: 5,
+      measurePictureMotion: async () => measurement,
+      prolongedAnomalyAlertMs: 300_000,
+      anomalyAlertRepeatMs: 300_000,
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+
+    // Establish the anchor at the original time before jumping forward.
+    await waitTick();
+    expect(alerts).toHaveLength(0);
+
+    nowMs = 301_000;
+    await waitTick();
+    expect(alerts).toHaveLength(1);
+
+    measurement = moving;
+    await waitTick();
+
+    measurement = menuStill;
+    nowMs = 400_000;
+    await waitTick();
+    expect(alerts).toHaveLength(1);
+    nowMs = 701_000;
+    await waitTick();
+    expect(alerts).toHaveLength(2);
+    watchdog.stop();
+  });
+
+  it("alerts immediately when a persisted anomaly anchor is already old", async () => {
+    const nowMs = 601_000;
+    jest.spyOn(Date, "now").mockImplementation(() => nowMs);
+    const alerts: HealthAlert[] = [];
+    const options = createWatcherOptions([], {
+      intervalMs: 5,
+      measurePictureMotion: async () => menuStill,
+      prolongedAnomalyAlertMs: 300_000,
+      anomalyAlertRepeatMs: 300_000,
+      anomalyAlertStateStore: {
+        load: () => ({ sinceMs: 1_000, lastAlertAtMs: undefined }),
+        save: () => {},
+      },
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+
+    await waitTick();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.summary).toContain("600s");
+    watchdog.stop();
+  });
+
+  it("notifies humans when the deepest rung cannot restore the picture", async () => {
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const alerts: HealthAlert[] = [];
+    const options = createWatcherOptions([blackStill, blackStill, blackStill], {
+      intervalMs: 5,
+      unrecoveredAlertMs: 25,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
+      stateStore: {
+        load: () => ({
+          stillCycles: 0,
+          recoveryIndex: 1,
+          lastRecoveryAtMs: undefined,
+          stalledSinceMs: Date.now() - 1_000,
+        }),
+        save: () => {},
+      },
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let tick = 0; tick < 4; tick++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    expect(alerts.some((alert) => alert.kind === "unrecovered-freeze")).toBe(
+      true,
+    );
   });
 });
 
