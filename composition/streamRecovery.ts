@@ -9,9 +9,10 @@
  *
  * This module keeps the decision and the SSH command construction pure so the
  * workflow wiring can be verified without a host, a Tailnet or a real restart.
- * It restarts the display / game browser / OBS once, in that order — the same
- * units the deepest in-process rung uses, minus the app server that hosts the
- * watchdog itself.
+ * It restarts the display / game browser / OBS / screen in that order — the
+ * same units as the deepest in-process rung. Unlike the in-process watchdog,
+ * this runs over SSH so it can safely restart the app server (`makamujo-screen`)
+ * too; leaving it out would miss freezes rooted in the screen server.
  */
 
 import { execFile } from "node:child_process";
@@ -21,18 +22,14 @@ import { RECOVERY_SERVICES, restartServices } from "./broadcastFreezeWatchdog";
 import type { RemoteCommand } from "./remoteHealthCheck";
 import { CLOCK_ADVANCE_MIN_SECONDS } from "./watchPageBrowser";
 
-/** The app server is deliberately left to its own cron/systemd restart. */
-const APP_SERVER_SERVICE = "makamujo-screen.service";
-
 /**
  * Units a frozen composite needs to be redrawn from scratch: the same list as
- * the deepest in-process rung, minus the app server that hosts the watchdog.
- * Deriving it keeps the two recovery paths from drifting apart.
+ * the deepest in-process rung. Deriving it keeps the two recovery paths from
+ * drifting apart. The app server is last in that rung on purpose; restarting it
+ * is safe here because this recovery runs over SSH (not inside the server).
  */
 export const DELIVERED_STREAM_RECOVERY_SERVICES =
-  RECOVERY_SERVICES.browserAndBroadcastStack.filter(
-    (service) => service !== APP_SERVER_SERVICE,
-  );
+  RECOVERY_SERVICES.browserAndBroadcastStack;
 
 /** Gap between the unit restarts so XSHM can re-attach the new display. */
 export const RECOVERY_SETTLE_MS = 3_000;

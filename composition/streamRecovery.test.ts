@@ -8,15 +8,18 @@ import {
 } from "./streamRecovery";
 
 describe("DELIVERED_STREAM_RECOVERY_SERVICES", () => {
-  it("mirrors the deepest watchdog rung without restarting the app server", () => {
+  it("mirrors the deepest watchdog rung, including the app server", () => {
     expect(DELIVERED_STREAM_RECOVERY_SERVICES).toEqual(
-      RECOVERY_SERVICES.browserAndBroadcastStack.filter(
-        (service) => service !== "makamujo-screen.service",
-      ),
+      RECOVERY_SERVICES.browserAndBroadcastStack,
     );
-    expect(DELIVERED_STREAM_RECOVERY_SERVICES).not.toContain(
+    expect(DELIVERED_STREAM_RECOVERY_SERVICES).toContain(
       "makamujo-screen.service",
     );
+    expect(
+      DELIVERED_STREAM_RECOVERY_SERVICES[
+        DELIVERED_STREAM_RECOVERY_SERVICES.length - 1
+      ],
+    ).toBe("makamujo-screen.service");
   });
 });
 
@@ -151,7 +154,7 @@ describe("buildRemoteRestartCommand", () => {
 });
 
 describe("createRemoteStreamRecovery", () => {
-  it("restarts the display, browser and OBS in order with a settle gap", async () => {
+  it("restarts the display, browser, OBS and screen in order with a settle gap", async () => {
     const calls: string[] = [];
     const sleeps: number[] = [];
     const recover = createRemoteStreamRecovery({
@@ -172,7 +175,7 @@ describe("createRemoteStreamRecovery", () => {
         (service) => `systemctl restart ${service}`,
       ),
     );
-    expect(sleeps).toEqual([3_000, 3_000]);
+    expect(sleeps).toEqual([3_000, 3_000, 3_000]);
   });
 
   it("keeps restarting after one unit fails and reports the failure", async () => {
