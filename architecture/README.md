@@ -418,11 +418,12 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
-  issue が並び、かえって信号が埋もれる。新規 issue を作ったときだけ
-  `MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW`（既定: `auto-drive.yml`）を
-  `gh workflow run` で dispatch して auto-drive を起動する。既存 issue への
-  コメントだけのときは dispatch しない（同じ障害で重複起動しない）。dispatch
-  失敗はログするだけで通知自体は成功扱いにする。
+  issue が並び、かえって信号が埋もれる。新規 issue を作ったときだけ notifier が
+  issue 番号を返し、`bin/remote-health-check.ts` /
+  `bin/report-health-incident.ts` が `GITHUB_OUTPUT` に書き出す。
+  `.github/workflows/stream-health.yml` がその出力を見て
+  `gh workflow run auto-drive.yml` で auto-drive を起動する。既存 issue への
+  コメントだけのときは番号を出さないので dispatch しない（同じ障害で重複起動しない）。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、

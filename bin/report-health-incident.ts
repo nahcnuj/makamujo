@@ -4,12 +4,11 @@
  * notification. `check-stream.ts` itself is untouched (owner contract #807);
  * this only reports what it already measured, including silence detection.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
   type HealthAlert,
-  type HealthNotifier,
 } from "../lib/application/healthNotification";
 
 const env = process.env;
@@ -52,11 +51,11 @@ const issue = createHealthIssueNotifier({
     env.GITHUB_SERVER_URL !== undefined && env.GITHUB_RUN_ID !== undefined
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
-  autoDriveWorkflow: env.MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW,
 });
-const notify: HealthNotifier = async (healthAlert: HealthAlert) => {
-  await webhook(healthAlert);
-  await issue(healthAlert);
-};
 
-await notify(alert);
+await webhook(alert);
+const issueNumber = await issue(alert);
+const outputPath = env.GITHUB_OUTPUT;
+if (outputPath !== undefined && issueNumber !== undefined) {
+  appendFileSync(outputPath, `issue_number=${issueNumber}\n`, "utf8");
+}

@@ -51,6 +51,7 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
 
       - name: Probe SSH reachability and systemd units
+        id: probe
         # The script reports the incident itself (webhook + one deduplicated
         # issue). Keep the job green so actions-failed-issue.yml does not open
         # a second, run-specific issue for the same anomaly.
@@ -61,8 +62,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
-          MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW: auto-drive.yml
         run: bun bin/remote-health-check.ts
+
+      - name: Dispatch auto-drive for a new health issue
+        if: steps.probe.outputs.issue_number != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run auto-drive.yml --repo "$GH_REPO" -f "number=${{ steps.probe.outputs.issue_number }}"
 
   delivered-stream:
     name: Delivered picture and audio
@@ -90,10 +98,18 @@ jobs:
         run: bun run scripts/check-stream.ts
 
       - name: Report an unhealthy stream to humans
+        id: report
         if: steps.stream-check.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
-          MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW: auto-drive.yml
         run: bun bin/report-health-incident.ts
+
+      - name: Dispatch auto-drive for a new health issue
+        if: steps.report.outputs.issue_number != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run auto-drive.yml --repo "$GH_REPO" -f "number=${{ steps.report.outputs.issue_number }}"
