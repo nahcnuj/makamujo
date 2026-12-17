@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 /**
  * Entry point for the scheduled remote health workflow. External commands
  * (ssh / gh / the webhook) live behind the ports of the composition and
@@ -11,6 +11,7 @@ import {
   createSshProbe,
   runRemoteHealthCheck,
 } from "../composition/remoteHealthCheck";
+import { parseTailnetPeer } from "../composition/sshFailureDiagnosis";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
@@ -48,10 +49,25 @@ const notify = async (alert: HealthAlert): Promise<void> => {
   }
 };
 
+const readTailnetPeer = () => {
+  const path = env.TAILNET_STATUS_PATH;
+  if (path === undefined || path.trim().length === 0) return undefined;
+  try {
+    return parseTailnetPeer(readFileSync(path, "utf8"), host);
+  } catch (error) {
+    console.warn(
+      "[WARN] could not read the tailnet peer state:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return undefined;
+  }
+};
+
 const result = await runRemoteHealthCheck({
   probe,
   notify,
   host,
+  tailnetPeer: readTailnetPeer(),
   attempts: Number.parseInt(env.REMOTE_HEALTH_ATTEMPTS ?? "3", 10) || 3,
   retryDelayMs:
     Number.parseInt(env.REMOTE_HEALTH_RETRY_MS ?? "5000", 10) || 5_000,

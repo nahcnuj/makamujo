@@ -1,0 +1,149 @@
+/**
+ * Turns the raw stderr of a failed SSH probe into an actionable diagnosis.
+ *
+ * `ssh-unreachable` used to report only the error text and "check the host
+ * console / power state". That leaves the operator guessing: a TCP timeout on
+ * the tailnet address, an sshd that accepts the socket but never sends its
+ * banner, and a bad deploy user all look identical in the alert. Classifying
+ * the failure and adding the Tailscale peer state makes the incident
+ * actionable without giving the CI job any new way to reach a dead host.
+ *
+ * Everything here is pure. `tailscale status` and `ssh` stay behind the ports
+ * of `remoteHealthCheck.ts`, so the classification is testable without a host.
+ */
+
+export type SshFailureKind =
+  | "banner-timeout"
+  | "tcp-timeout"
+  | "dns-failure"
+  | "authentication"
+  | "host-key"
+  | "unknown";
+
+/** One concrete next step per failure class, for the human-facing alert. */
+export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
+  "banner-timeout":
+    "port 22 answered but sshd sent no banner: the host may be wedged or overloaded. Check the provider console; after a reboot verify sshd and tailscaled.",
+  "tcp-timeout":
+    "no answer on port 22: check the host power state and its last seen time in the Tailscale admin console.",
+  "dns-failure":
+    "the tailnet name did not resolve: check tailscaled on the host and the Tailscale admin console before retrying.",
+  authentication:
+    "the host answered SSH but rejected the deploy credentials: check VPS_SSH_USER and VPS_SSH_PRIVATE_KEY.",
+  "host-key":
+    "the host key changed: check the provider console / Tailscale device list before accepting a new key.",
+  unknown: "unclassified SSH failure; inspect the raw error below.",
+};
+
+/**
+ * Classify an SSH failure from its stderr. Banner timeouts must be checked
+ * first: they also contain "Connection timed out" and the port 22 address.
+ */
+export const classifySshFailure = (error: string): SshFailureKind => {
+  const text = error.toLowerCase();
+  if (text.includes("banner exchange")) return "banner-timeout";
+  if (
+    text.includes("could not resolve hostname") ||
+    text.includes("name or service not known") ||
+    text.includes("temporary failure in name resolution")
+  ) {
+    return "dns-failure";
+  }
+  if (
+    text.includes("permission denied") ||
+    text.includes("authentication failed") ||
+    text.includes("load key")
+  ) {
+    return "authentication";
+  }
+  if (
+    text.includes("host key verification failed") ||
+    text.includes("remote host identification has changed")
+  ) {
+    return "host-key";
+  }
+  if (
+    text.includes("connection timed out") ||
+    text.includes("connection refused") ||
+    text.includes("no route to host") ||
+    text.includes("timed out")
+  ) {
+    return "tcp-timeout";
+  }
+  return "unknown";
+};
+
+/** The Tailscale peer fields the alert needs from `tailscale status --json`. */
+export interface TailnetPeerState {
+  host: string;
+  online: boolean;
+  lastSeen?: string;
+  os?: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const peerMatchesHost = (
+  peer: Record<string, unknown>,
+  host: string,
+): boolean => {
+  const target = host.trim().toLowerCase().split(".")[0] ?? "";
+  if (target.length === 0) return false;
+  return ["HostName", "DNSName"].some((key) => {
+    const name = peer[key];
+    if (typeof name !== "string") return false;
+    return name.toLowerCase().split(".")[0] === target;
+  });
+};
+
+/**
+ * Find the streaming host in `tailscale status --json`. Malformed or partial
+ * output is not an incident of its own, so it simply yields no peer state.
+ */
+export const parseTailnetPeer = (
+  json: string,
+  host: string,
+): TailnetPeerState | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!isRecord(parsed) || !Array.isArray(parsed.Peer)) return undefined;
+    const peer = parsed.Peer.find(
+      (candidate) => isRecord(candidate) && peerMatchesHost(candidate, host),
+    );
+    if (!isRecord(peer)) return undefined;
+    const name =
+      typeof peer.DNSName === "string"
+        ? peer.DNSName
+        : typeof peer.HostName === "string"
+          ? peer.HostName
+          : host;
+    const lastSeen =
+      typeof peer.LastSeen === "string" ? peer.LastSeen : undefined;
+    const os = typeof peer.OS === "string" ? peer.OS : undefined;
+    return {
+      host: name,
+      online: peer.Online === true,
+      ...(lastSeen === undefined ? {} : { lastSeen }),
+      ...(os === undefined ? {} : { os }),
+    };
+  } catch {
+    return undefined;
+  }
+};
+
+/** Extra alert lines that tell the operator what to check first. */
+export const formatSshDiagnosis = (
+  kind: SshFailureKind,
+  peer?: TailnetPeerState,
+): string => {
+  const lines = [`Diagnosis: ${kind}: ${SSH_FAILURE_GUIDANCE[kind]}`];
+  if (peer !== undefined) {
+    const seen =
+      peer.lastSeen === undefined ? "" : ` (last seen ${peer.lastSeen})`;
+    lines.push(
+      `Tailnet peer ${peer.host}: ${peer.online ? "online" : "offline"}${seen}`,
+    );
+  }
+  return lines.join("\n");
+};
