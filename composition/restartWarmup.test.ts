@@ -85,11 +85,11 @@ describe("shouldDeferStreamCheck", () => {
 describe("parseUnitRestartStates", () => {
   it("reads active state and unix activation timestamps", () => {
     const stdout = [
-      "makamujo-xvfb.service active 1765990200",
-      "makamujo-browser.service active 1765990201",
-      "makamujo-obs.service activating 1765990202",
-      "makamujo-screen.service active 0",
-      "unrelated.service active 1765990203",
+      "makamujo-xvfb.service active @1765990200",
+      "makamujo-browser.service active @1765990201",
+      "makamujo-obs.service activating @1765990202",
+      "makamujo-screen.service active @0",
+      "unrelated.service active @1765990203",
     ].join("\n");
     expect(parseUnitRestartStates(stdout)).toEqual([
       {
@@ -136,7 +136,7 @@ describe("createRemoteUnitRestartReader", () => {
       command: async (command, args) => {
         calls.push({ command, args });
         return {
-          stdout: `${WARMUP_SERVICE_UNITS.map((unit) => `${unit} active 1765990080`).join("\n")}\n`,
+          stdout: `${WARMUP_SERVICE_UNITS.map((unit) => `${unit} active @1765990080`).join("\n")}\n`,
           stderr: "",
         };
       },

@@ -87,7 +87,10 @@ export const parseUnitRestartStates = (
     const fields = rawLine.trim().split(/\s+/);
     const unit = fields[0];
     if (unit === undefined || !serviceUnits.includes(unit)) continue;
-    const epochSeconds = Number.parseInt(fields[2] ?? "", 10);
+    const epochSeconds = Number.parseInt(
+      (fields[2] ?? "").replace(/^@/, ""),
+      10,
+    );
     parsed.set(unit, {
       unit,
       active: fields[1] === "active",
