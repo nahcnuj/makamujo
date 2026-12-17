@@ -79,9 +79,9 @@ const resolveGithubOutputPath = (
   if (raw === undefined) return undefined;
   const base = env.RUNNER_TEMP;
   if (base === undefined) return undefined;
-  const baseResolved = resolve(base);
-  const resolved = resolve(raw);
-  if (!resolved.startsWith(`${baseResolved}${sep}`)) {
+  const root = `${resolve(base)}${sep}`;
+  const resolved = resolve(root, raw);
+  if (!resolved.startsWith(root)) {
     return undefined;
   }
   return resolved;
