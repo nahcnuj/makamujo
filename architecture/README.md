@@ -688,6 +688,7 @@ issue が作られないように `continue-on-error` を使う）。
 | `lib/application/anomalyAlertStateStore.ts`        | application      | 通知アンカーの `var/` への原子的な永続化                                   |
 | `lib/application/healthNotification.ts`            | application      | webhook / journal への人間向け通知（失敗は握りつぶす）                     |
 | `lib/application/healthIssueNotifier.ts`           | application      | 同種の異常を 1 件の open issue にまとめ、新規作成時に issue 番号を報告する |
+| `lib/application/githubActionsOutput.ts`           | application      | `GITHUB_OUTPUT` への安全な出力（`RUNNER_TEMP` 配下に限定）                 |
 | `composition/remoteHealthCheck.ts`                 | composition      | SSH 到達性と systemd unit の外部プローブ（コマンドは差し替え口）           |
 
 `index.ts` が統計の採取と同じ場所で 1 回だけ配線する。回復口は
