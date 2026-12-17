@@ -36,6 +36,23 @@ describe("shouldRecoverDeliveredStream", () => {
     expect(shouldRecoverDeliveredStream(frozenProgram)).toBe(true);
   });
 
+  it("recovers a degraded non-black picture when playback is unhealthy but advancing", () => {
+    // 2026-12-17 23:36 JST incident (#1810): audio and clock advanced, but
+    // both regions delivered only ~7-12 fps (below the 24 fps floor), so the
+    // picture was unhealthy without being a total freeze.
+    expect(
+      shouldRecoverDeliveredStream({
+        audioPlaying: true,
+        videoPlaying: false,
+        gameScreenPlaying: false,
+        videoCurrentTimeStart: 20.733673,
+        videoCurrentTimeEnd: 30.756497,
+        videoMinFps: 7,
+        gameMinFps: 7,
+      }),
+    ).toBe(true);
+  });
+
   it("does not recover when the picture regions were not measured", () => {
     expect(
       shouldRecoverDeliveredStream({
@@ -76,8 +93,22 @@ describe("shouldRecoverDeliveredStream", () => {
         ...frozenProgram,
         videoPlaying: true,
         gameScreenPlaying: true,
+        videoMinFps: 30,
+        gameMinFps: 30,
       }),
     ).toBe(false);
+  });
+
+  it("recovers when one measured region is unhealthy and the other is healthy", () => {
+    expect(
+      shouldRecoverDeliveredStream({
+        ...frozenProgram,
+        videoPlaying: false,
+        gameScreenPlaying: true,
+        videoMinFps: 7,
+        gameMinFps: 30,
+      }),
+    ).toBe(true);
   });
 });
 

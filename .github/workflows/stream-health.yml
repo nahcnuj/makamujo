@@ -126,9 +126,10 @@ jobs:
       # to restart an ambiguous non-black still). The health check is external,
       # authoritative evidence that the delivered picture is really broken. Run
       # recovery on every unhealthy detection: the script itself only restarts
-      # for a measured live freeze (audio playing, clock advancing, picture
-      # still) so a healthy stream is never touched, and retrying is needed when
-      # a single restart did not bring the picture back.
+      # for a measured unhealthy picture while audio and the media clock keep
+      # advancing (a total freeze or a degraded sub-24fps picture), so a healthy
+      # stream is never touched, and retrying is needed when a single restart did
+      # not bring the picture back.
       - name: Recover a frozen delivered stream
         if: steps.stream-check.outcome == 'failure'
         continue-on-error: true

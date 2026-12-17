@@ -33,7 +33,7 @@ const readEvidence = (): DeliveredStreamEvidence | undefined => {
 const evidence = readEvidence();
 if (evidence === undefined || !shouldRecoverDeliveredStream(evidence)) {
   console.log(
-    "[INFO] the stream check did not measure a live, frozen picture; no external recovery",
+    "[INFO] the stream check did not measure a live, unhealthy picture; no external recovery",
   );
   process.exit(0);
 }
