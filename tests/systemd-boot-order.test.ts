@@ -106,6 +106,17 @@ describe("scheduled external health check", () => {
     expect(workflow).toContain("bun bin/report-health-incident.ts");
   });
 
+  it("recovers a frozen stream only after a fresh incident issue", () => {
+    expect(workflow).toContain("bun bin/remote-recover-stream.ts");
+    const recoveryStep = workflow.slice(
+      workflow.indexOf("name: Recover a frozen delivered stream once"),
+    );
+    expect(recoveryStep).toContain(
+      "if: steps.report.outputs.issue_number != ''",
+    );
+    expect(recoveryStep).toContain("continue-on-error: true");
+  });
+
   it("has permission to file the deduplicated incident issue", () => {
     expect(workflow).toContain("issues: write");
     expect(workflow).toContain("GH_REPO: ");
