@@ -90,4 +90,79 @@ describe("createHealthIssueNotifier", () => {
     await expect(notifier(alert)).resolves.toBeUndefined();
     expect(errors.join("\n")).toContain("not authenticated");
   });
+
+  it("returns the created issue number for a new alert", async () => {
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") {
+        return {
+          stdout: "https://github.com/nahcnuj/makamujo/issues/123\n",
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    const created = await notifier(alert);
+
+    expect(created).toBe(123);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.slice(0, 2)).toEqual(["issue", "create"]);
+  });
+
+  it("returns undefined when commenting on an existing issue", async () => {
+    const marker = formatHealthIssue(alert).marker;
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") {
+        return {
+          stdout: JSON.stringify([{ number: 7, body: `old\n${marker}` }]),
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    const created = await notifier(alert);
+
+    expect(created).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.slice(0, 3)).toEqual(["issue", "comment", "7"]);
+  });
+
+  it("warns and returns undefined when the created issue number cannot be parsed", async () => {
+    const warnings: string[] = [];
+    const gh: GhCommand = async (args) => {
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") return { stdout: "created\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: {
+        log: () => {},
+        warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+        error: () => {},
+      },
+    });
+
+    const created = await notifier(alert);
+
+    expect(created).toBeUndefined();
+    expect(warnings.join("\n")).toContain("could not determine its number");
+  });
 });

@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: write
 
 concurrency:
   group: remote-stream-health
@@ -50,6 +51,7 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
 
       - name: Probe SSH reachability and systemd units
+        id: probe
         # The script reports the incident itself (webhook + one deduplicated
         # issue). Keep the job green so actions-failed-issue.yml does not open
         # a second, run-specific issue for the same anomaly.
@@ -62,6 +64,14 @@ jobs:
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/remote-health-check.ts
 
+      - name: Dispatch auto-drive for a new health issue
+        if: steps.probe.outputs.issue_number != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run auto-drive.yml --repo "$GH_REPO" -f "number=${{ steps.probe.outputs.issue_number }}"
+
   delivered-stream:
     name: Delivered picture and audio
     runs-on: ubuntu-latest
@@ -72,6 +82,22 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
+          tags: "tag:ci"
+
+      - name: Prepare SSH key
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
 
       - name: Install dependencies
         run: bun ci
@@ -88,9 +114,32 @@ jobs:
         run: bun run scripts/check-stream.ts
 
       - name: Report an unhealthy stream to humans
+        id: report
         if: steps.stream-check.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/report-health-incident.ts
+
+      # The in-process watchdog can be blind to a broken composite (or refuse
+      # to restart an ambiguous non-black still). A fresh incident issue is
+      # external, authoritative evidence that the delivered picture is really
+      # broken. The deduped notifier emits it only once per outage, so this
+      # restarts the display stack at most once and cannot form a reboot loop.
+      - name: Recover a frozen delivered stream once
+        if: steps.report.outputs.issue_number != ''
+        continue-on-error: true
+        env:
+          VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+        run: bun bin/remote-recover-stream.ts
+
+      - name: Dispatch auto-drive for a new health issue
+        if: steps.report.outputs.issue_number != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run auto-drive.yml --repo "$GH_REPO" -f "number=${{ steps.report.outputs.issue_number }}"

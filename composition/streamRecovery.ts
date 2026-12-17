@@ -1,0 +1,171 @@
+/**
+ * The in-process watchdog cannot heal every bad delivered picture. It
+ * deliberately leaves a still, non-black frame alone because a legitimate menu
+ * / free-talk hold looks identical, and its own recovery ladder can fail (or
+ * the host can be wedged) while the external health check keeps seeing a black
+ * or near-static picture. The scheduled check is authoritative: when it opens a
+ * fresh incident issue, the workflow is the one place that can reach the host
+ * over SSH and actually redraw the composite.
+ *
+ * This module keeps the decision and the SSH command construction pure so the
+ * workflow wiring can be verified without a host, a Tailnet or a real restart.
+ * It restarts the display / game browser / OBS once, in that order — the same
+ * units the deepest in-process rung uses, minus the app server that hosts the
+ * watchdog itself.
+ */
+
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { RECOVERY_SERVICES, restartServices } from "./broadcastFreezeWatchdog";
+import type { RemoteCommand } from "./remoteHealthCheck";
+import { CLOCK_ADVANCE_MIN_SECONDS } from "./watchPageBrowser";
+
+/** The app server is deliberately left to its own cron/systemd restart. */
+const APP_SERVER_SERVICE = "makamujo-screen.service";
+
+/**
+ * Units a frozen composite needs to be redrawn from scratch: the same list as
+ * the deepest in-process rung, minus the app server that hosts the watchdog.
+ * Deriving it keeps the two recovery paths from drifting apart.
+ */
+export const DELIVERED_STREAM_RECOVERY_SERVICES =
+  RECOVERY_SERVICES.browserAndBroadcastStack.filter(
+    (service) => service !== APP_SERVER_SERVICE,
+  );
+
+/** Gap between the unit restarts so XSHM can re-attach the new display. */
+export const RECOVERY_SETTLE_MS = 3_000;
+/** A hung `ssh` must not keep the workflow step alive forever. */
+export const RECOVERY_COMMAND_TIMEOUT_MS = 60_000;
+
+/** Extra time a remote `systemctl` needs while Xen/KVM is busy. */
+export const EXTERNAL_RECOVERY_SSH_TIMEOUT_MS = 20_000;
+
+/** The part of `stream-check-result.json` the recovery decision needs. */
+export interface DeliveredStreamEvidence {
+  audioPlaying?: boolean;
+  videoPlaying?: boolean;
+  gameScreenPlaying?: boolean;
+  videoCurrentTimeStart?: number;
+  videoCurrentTimeEnd?: number;
+  videoMinFps?: number;
+  gameMinFps?: number;
+}
+
+/**
+ * True only for the anomaly the health check reported: the player kept
+ * decoding audio and advancing its media clock while both picture regions
+ * stayed below the healthy frame-rate floor. An aborted measurement
+ * (`videoPlaying` / FPS missing) or a silent player is not a freeze we should
+ * restart the host for.
+ */
+export const shouldRecoverDeliveredStream = (
+  evidence: DeliveredStreamEvidence,
+): boolean => {
+  const start = evidence.videoCurrentTimeStart;
+  const end = evidence.videoCurrentTimeEnd;
+  return (
+    evidence.audioPlaying === true &&
+    evidence.videoPlaying === false &&
+    evidence.gameScreenPlaying === false &&
+    typeof evidence.videoMinFps === "number" &&
+    typeof evidence.gameMinFps === "number" &&
+    typeof start === "number" &&
+    typeof end === "number" &&
+    end - start > CLOCK_ADVANCE_MIN_SECONDS
+  );
+};
+
+export interface RemoteRestartCommandOptions {
+  host: string;
+  user?: string;
+  keyPath?: string;
+  service: string;
+  sshTimeoutMs?: number;
+}
+
+/** Build the SSH command that restarts one systemd unit on the streaming host. */
+export const buildRemoteRestartCommand = (
+  options: RemoteRestartCommandOptions,
+): { command: string; args: string[] } => {
+  const user = options.user?.trim() || "root";
+  const keyPath = options.keyPath ?? "";
+  const sshTimeoutMs = options.sshTimeoutMs ?? EXTERNAL_RECOVERY_SSH_TIMEOUT_MS;
+  return {
+    command: "ssh",
+    args: [
+      ...(keyPath.length > 0 ? ["-i", keyPath] : []),
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      `ConnectTimeout=${Math.max(1, Math.round(sshTimeoutMs / 1000))}`,
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      `${user}@${options.host}`,
+      `systemctl restart ${options.service}`,
+    ],
+  };
+};
+
+const defaultCommand: RemoteCommand = (command, args) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      command,
+      [...args],
+      { timeout: RECOVERY_COMMAND_TIMEOUT_MS },
+      (error, stdout, stderr) => {
+        if (error !== null) {
+          reject(new Error(`${error.message} ${String(stderr).trim()}`.trim()));
+          return;
+        }
+        resolve({ stdout: String(stdout), stderr: String(stderr) });
+      },
+    );
+  });
+
+export interface RemoteStreamRecoveryOptions {
+  host: string;
+  user?: string;
+  keyPath?: string;
+  services?: readonly string[];
+  command?: RemoteCommand;
+  sleep?: (ms: number) => Promise<void>;
+  sshTimeoutMs?: number;
+}
+
+/**
+ * Restart the display stack over SSH. Failures of one unit do not stop the
+ * others; `restartServices` reports them together so the workflow log shows
+ * whether the picture has any chance of coming back.
+ */
+export const createRemoteStreamRecovery = (
+  options: RemoteStreamRecoveryOptions,
+): (() => Promise<void>) => {
+  const run = options.command ?? defaultCommand;
+  const services = options.services ?? DELIVERED_STREAM_RECOVERY_SERVICES;
+  const sleep = options.sleep ?? Bun.sleep;
+  return async (): Promise<void> => {
+    await restartServices(
+      services,
+      async (service) => {
+        const { command, args } = buildRemoteRestartCommand({
+          host: options.host,
+          user: options.user,
+          keyPath: options.keyPath,
+          service,
+          sshTimeoutMs: options.sshTimeoutMs,
+        });
+        await run(command, args);
+      },
+      RECOVERY_SETTLE_MS,
+      sleep,
+    );
+  };
+};
+
+/** SSH key path used when the workflow does not provide one. */
+export const defaultSshKeyPath = (): string =>
+  join(homedir(), ".ssh", "id_deploy");

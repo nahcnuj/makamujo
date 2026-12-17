@@ -4,12 +4,12 @@
  * notification. `check-stream.ts` itself is untouched (owner contract #807);
  * this only reports what it already measured, including silence detection.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
   type HealthAlert,
-  type HealthNotifier,
 } from "../lib/application/healthNotification";
 
 const env = process.env;
@@ -53,9 +53,24 @@ const issue = createHealthIssueNotifier({
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
 });
-const notify: HealthNotifier = async (healthAlert: HealthAlert) => {
-  await webhook(healthAlert);
-  await issue(healthAlert);
+
+await webhook(alert);
+const issueNumber = await issue(alert);
+const resolveGithubOutputPath = (
+  raw: string | undefined,
+): string | undefined => {
+  if (raw === undefined) return undefined;
+  const base = env.RUNNER_TEMP;
+  if (base === undefined) return undefined;
+  const baseResolved = resolve(base);
+  const resolved = resolve(raw);
+  if (!resolved.startsWith(`${baseResolved}${sep}`)) {
+    return undefined;
+  }
+  return resolved;
 };
 
-await notify(alert);
+const outputPath = resolveGithubOutputPath(env.GITHUB_OUTPUT);
+if (outputPath !== undefined && issueNumber !== undefined) {
+  appendFileSync(outputPath, `issue_number=${issueNumber}\n`, "utf8");
+}

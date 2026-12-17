@@ -419,7 +419,19 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
-  issue が並び、かえって信号が埋もれる。
+  issue が並び、かえって信号が埋もれる。新規 issue を作ったときだけ notifier が
+  issue 番号を返し、`bin/remote-health-check.ts` /
+  `bin/report-health-incident.ts` が `GITHUB_OUTPUT` に書き出す。
+  `.github/workflows/stream-health.yml` がその出力を見て
+  `gh workflow run auto-drive.yml` で auto-drive を起動する。既存 issue への
+  コメントだけのときは番号を出さないので dispatch しない（同じ障害で重複起動しない）。
+  同じ新規 issue を合図に、`bin/remote-recover-stream.ts` が一度だけ SSH で
+  表示 (`makamujo-xvfb`) → ゲームブラウザ (`makamujo-browser`) → OBS
+  (`makamujo-obs`) を再起動する。プロセス内の watchdog は曖昧な静止を回復しない
+  方針を維持したまま、外から測った本物の異常だけを即時の回復に使う。unit 列は
+  watchdog の deepest rung から配信サーバ (`makamujo-screen`) を除いたもので、
+  `composition/streamRecovery.ts` が判定と SSH コマンドの組み立てを純関数にする。
+  新規 issue が出たときだけ走るので、同じ障害で再起動が繰り返されない。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
