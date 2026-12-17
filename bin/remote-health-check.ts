@@ -4,6 +4,7 @@
  * (ssh / gh / the webhook) live behind the ports of the composition and
  * application modules; this file is only the production wiring.
  */
+import { appendFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -60,7 +61,7 @@ const result = await runRemoteHealthCheck({
 if (createdIssueNumber !== undefined) {
   const output = env.GITHUB_OUTPUT;
   if (output !== undefined && output.length > 0) {
-    await Bun.write(output, `issue_number=${createdIssueNumber}\n`);
+    await appendFile(output, `issue_number=${createdIssueNumber}\n`);
   }
   console.log(`[INFO] health issue created: #${createdIssueNumber}`);
 }

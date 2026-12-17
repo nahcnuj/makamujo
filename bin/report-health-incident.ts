@@ -5,6 +5,7 @@
  * this only reports what it already measured, including silence detection.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
@@ -59,7 +60,7 @@ const createdIssueNumber = await issue(alert);
 if (createdIssueNumber !== undefined) {
   const output = env.GITHUB_OUTPUT;
   if (output !== undefined && output.length > 0) {
-    await Bun.write(output, `issue_number=${createdIssueNumber}\n`);
+    await appendFile(output, `issue_number=${createdIssueNumber}\n`);
   }
   console.log(`[INFO] health issue created: #${createdIssueNumber}`);
 }
