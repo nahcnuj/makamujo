@@ -4,12 +4,13 @@
  * notification. `check-stream.ts` itself is untouched (owner contract #807);
  * this only reports what it already measured, including silence detection.
  */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
   type HealthAlert,
-  type HealthNotifier,
 } from "../lib/application/healthNotification";
 
 const env = process.env;
@@ -52,16 +53,28 @@ const issue = createHealthIssueNotifier({
     env.GITHUB_SERVER_URL !== undefined && env.GITHUB_RUN_ID !== undefined
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
-  onIssueCreated: (issueNumber) => {
-    const outputPath = env.GITHUB_OUTPUT;
-    if (outputPath !== undefined && outputPath.length > 0) {
-      appendFileSync(outputPath, `created_issue_number=${issueNumber}\n`);
-    }
-  },
 });
-const notify: HealthNotifier = async (healthAlert: HealthAlert) => {
-  await webhook(healthAlert);
-  await issue(healthAlert);
-};
 
-await notify(alert);
+await webhook(alert);
+const createdIssueNumber = await issue(alert);
+
+if (createdIssueNumber !== undefined) {
+  const output = env.GITHUB_OUTPUT;
+  const runnerTemp = env.RUNNER_TEMP;
+  if (output !== undefined && output.length > 0) {
+    const resolvedOutput = resolve(output);
+    const resolvedTemp = runnerTemp ? resolve(runnerTemp) : undefined;
+    if (
+      resolvedTemp !== undefined &&
+      (resolvedOutput === resolvedTemp ||
+        resolvedOutput.startsWith(`${resolvedTemp}${sep}`))
+    ) {
+      await appendFile(resolvedOutput, `issue_number=${createdIssueNumber}\n`);
+    } else {
+      console.warn(
+        "[WARN] refusing to write GITHUB_OUTPUT outside RUNNER_TEMP",
+      );
+    }
+  }
+  console.log(`[INFO] health issue created: #${createdIssueNumber}`);
+}
