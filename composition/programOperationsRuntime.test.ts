@@ -5,7 +5,6 @@ import {
   isProgramOperationsEnabled,
   resolveProgramOperationsIntervalMs,
   startProgramOperationsRuntime,
-  YEARLY_BUZZWORD_AWARD_RULE,
 } from "./programOperationsRuntime";
 
 describe("programOperationsRuntime", () => {
@@ -27,17 +26,6 @@ describe("programOperationsRuntime", () => {
         PROGRAM_OPERATIONS_CHECK_INTERVAL_MS: "0",
       }),
     ).toBe(DEFAULT_PROGRAM_OPERATIONS_CHECK_INTERVAL_MS);
-  });
-
-  it("defines the year-end recurring plan in JST", () => {
-    expect(YEARLY_BUZZWORD_AWARD_RULE).toMatchObject({
-      id: "yearly-buzzword-award",
-      month: 12,
-      day: 31,
-      hour: 21,
-      minute: 0,
-      durationMinutes: 30,
-    });
   });
 
   it("ticks immediately and stops cleanly without a real browser or filesystem", () => {

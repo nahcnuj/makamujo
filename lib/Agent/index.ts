@@ -2,6 +2,7 @@ import type { AgentComment } from "automated-gameplay-transmitter";
 import { AgentSession } from "../application/AgentSession";
 import { CommentApplicationService } from "../application/CommentApplicationService";
 import { GameplayApplicationService } from "../application/GameplayApplicationService";
+import type { ProgramOperationsService } from "../application/ProgramOperationsService";
 import { type SpeechEvent, SpeechQueue } from "../application/SpeechQueue";
 import { StreamApplicationService } from "../application/StreamApplicationService";
 import type { StreamBaseline } from "../application/streamBaselineStore";
@@ -38,6 +39,8 @@ export class MakaMujo {
   #learnedNewsLines = new Set<string>();
   /** Latest news lines from sight (for spontaneous topic). */
   #currentNewsLines: string[] = [];
+  /** Agent-driven program operations (lifecycle, approvals, announcements). */
+  #programOperations?: ProgramOperationsService;
 
   /** Construct an empty agent with no restored baseline. */
   static empty(
@@ -233,6 +236,16 @@ export class MakaMujo {
   onGameStateChange(cb: () => void): MakaMujo {
     this.#gameStateChangeListeners.push(cb);
     return this;
+  }
+
+  /** Register the program-operations service owned by this agent. */
+  setProgramOperations(service: ProgramOperationsService | undefined): this {
+    this.#programOperations = service;
+    return this;
+  }
+
+  get programOperations(): ProgramOperationsService | undefined {
+    return this.#programOperations;
   }
 
   #notifyGameStateChangeAsync(): void {

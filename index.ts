@@ -37,11 +37,15 @@ import {
 import {
   isProgramOperationsEnabled,
   startProgramOperationsRuntime,
-  YEARLY_BUZZWORD_AWARD_RULE,
 } from "./composition/programOperationsRuntime";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
+import {
+  ANOMALY_ALERT_STATE_BASENAME,
+  loadAnomalyAlertState,
+  saveAnomalyAlertState,
+} from "./lib/application/anomalyAlertStateStore";
 import {
   COMMENT_CURSOR_BASENAME,
   loadCommentCursor,
@@ -52,7 +56,9 @@ import {
   loadCompositeFreezeState,
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
+import { createWebhookNotifier } from "./lib/application/healthNotification";
 import type { ProgramOperationsService } from "./lib/application/ProgramOperationsService";
+import { createProgramOperationNotifier } from "./lib/application/programOperationNotifier";
 import {
   createFileProgramOperationStore,
   PROGRAM_OPERATION_STATE_BASENAME,
@@ -858,9 +864,14 @@ startIdleSpeechTimer(streamer, 1_000);
 // 有効化は明示的な環境変数で行う（観測可能な既存挙動を変えない）。
 // 発話は既存の SpeechQueue（TTS + 字幕 + SSE）、発表は PublishedStreamPayload
 // 経由で配信画面へ流す。外部依存はすべて port として差し替えている。
+// 定例企画のルールは各機能が供給する（年末の流行語大賞は別機能が持つ）。
+// 報告は journal と人間に届ける（MAKAMUJO_HEALTH_WEBHOOK_URL があれば webhook）。
+const programOperationsNotifier = createProgramOperationNotifier({
+  url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+});
 if (isProgramOperationsEnabled()) {
   programOperationsRuntime = startProgramOperationsRuntime({
-    rules: [YEARLY_BUZZWORD_AWARD_RULE],
+    rules: [],
     now: () => Date.now(),
     store: createFileProgramOperationStore(
       resolve(process.cwd(), "var", PROGRAM_OPERATION_STATE_BASENAME),
@@ -870,15 +881,17 @@ if (isProgramOperationsEnabled()) {
       currentProgramAnnouncement = announcement;
       broadcastCurrentPayloadLocal("onProgramOperation");
     },
-    report: (report) => {
+    report: async (report) => {
       console.info(
         `[INFO] program operation report: ${formatProgramReport(report)}`,
       );
+      await programOperationsNotifier(report);
     },
   });
   programOperationsService = programOperationsRuntime.service;
+  streamer.setProgramOperations(programOperationsService);
   // 承認口は認証済みコンソールにだけ公開する（配信用 API には出さない）。
-  setProgramOperationsApiService(() => programOperationsService);
+  setProgramOperationsApiService(() => streamer.programOperations);
 } else {
   console.info(
     "[INFO] program operations are disabled; set PROGRAM_OPERATIONS_ENABLED=1 to enable scheduled plans",
@@ -971,6 +984,11 @@ const broadcastFreezeStatePath = resolve(
   "var",
   COMPOSITE_FREEZE_STATE_BASENAME,
 );
+const anomalyAlertStatePath = resolve(
+  process.cwd(),
+  "var",
+  ANOMALY_ALERT_STATE_BASENAME,
+);
 startBroadcastFreezeWatchdog({
   // 放映中かは配信ページの `<video>` の media clock の前進から導く
   // （`isOnAirFromClock`）。わんコメのセッション（streamState）を根拠にすると、
@@ -986,6 +1004,15 @@ startBroadcastFreezeWatchdog({
   recover: createSystemdRecovery({
     dryRun: process.env.NODE_ENV !== "production",
   }),
+  // 曖昧な静止は再起動しない代わりに、設定されていれば webhook で人間に届ける。
+  // 未設定でも [HEALTH-ALERT] を journal に残す（既定の notifier）。
+  notify: createWebhookNotifier({
+    url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+  }),
+  anomalyAlertStateStore: {
+    load: () => loadAnomalyAlertState(anomalyAlertStatePath),
+    save: (state) => saveAnomalyAlertState(anomalyAlertStatePath, state),
+  },
 });
 
 /**

@@ -7,23 +7,8 @@ import {
   type ProgramOperationPorts,
   ProgramOperationsService,
 } from "../lib/application/ProgramOperationsService";
-import type { ProgramScheduleRule } from "../lib/domain/program/schedule";
 
 export const DEFAULT_PROGRAM_OPERATIONS_CHECK_INTERVAL_MS = 60_000;
-
-/** 年末の流行語大賞（12/31 21:00 JST、30 分）。最初の定例企画の例。 */
-export const YEARLY_BUZZWORD_AWARD_RULE: ProgramScheduleRule = {
-  id: "yearly-buzzword-award",
-  title: "年末流行語大賞",
-  description: "今年の流行語を振り返り、視聴者と一緒に表彰する企画",
-  month: 12,
-  day: 31,
-  hour: 21,
-  minute: 0,
-  durationMinutes: 30,
-  planLeadMs: 7 * 24 * 60 * 60_000,
-  announcementLeadMs: 24 * 60 * 60_000,
-};
 
 export const isProgramOperationsEnabled = (
   env: NodeJS.ProcessEnv = process.env,

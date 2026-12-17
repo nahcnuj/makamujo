@@ -385,10 +385,49 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 配信画面の**合成出力**（XSHM キャプチャ → x264 エンコード → RTMP の
 配信側機構）が固まり続けると、配信ページ経由で見える配信画面だけが
-静止する。検知は既存の配信異常検知がする（`scripts/check-stream.ts` は
-改変しない: owner 契約 #807）。ここで扱うのは**回復する**経路で、
-セッション内監視（gameStall / compositorHeartbeat / Aw, Snap! watchdog は
-Chromium 内しか見えない）の管轄外にあたる。
+静止する。配信映像・音声の外部検知は `scripts/check-stream.ts` が担う
+（改変しない: owner 契約 #807）。ここで扱うのはプロセス内の**回復**と、
+どちらも届かなかったときに**人間に通知する**経路で、セッション内監視
+（gameStall / compositorHeartbeat / Aw, Snap! watchdog は Chromium 内しか
+見えない）の管轄外にあたる。
+
+### 長時間異常の通知と外部からの監視
+
+回復しない判断（曖昧な静止）も、回復が失敗した判断（最深ラング後も静止）も、
+journal だけでなく人間へ届けなければ意味がない。2026-12-16 は両方の通知が
+欠けていた。契約は次のとおり:
+
+- 純関数 `lib/domain/broadcasting/AnomalyAlertPolicy.ts` が「同じ異常がいつから
+  続いているか」を折りたたむ。`prolonged-static`（非黒のメニュー静止）は
+  `BROADCAST_FREEZE_PROLONGED_ALERT_MS`（既定 300000 = 5 分）で最初の通知、
+  以降は `BROADCAST_FREEZE_ALERT_REPEAT_MS`（既定 300000）ごとに再通知する。
+  絵が動けばアンカーは消え、次の異常はゼロから数える。回復ラングの状態とは
+  別に `var/anomaly-alert-state.json` に原子的に永続化するので、11 分ごとの
+  サーバー再起動をまたいでも成立時間を失わない。
+- `lib/application/healthNotification.ts` の `HealthNotifier` が通知口。
+  `MAKAMUJO_HEALTH_WEBHOOK_URL` が設定されていれば Discord / Slack 形式の
+  incoming webhook へ POST し、未設定でも `[HEALTH-ALERT]` マーカーを journal
+  に残す。URL は Discord / Slack 以外の origin では無視される。
+  ネットワーク失敗はログするだけで watchdog を止めない。webhook は
+  任意で、未設定でも下の外部監視が GitHub issue を立てて人間に届ける。
+- 外部からの監視は `.github/workflows/stream-health.yml`（15 分ごと +
+  `workflow_dispatch`）。`bin/remote-health-check.ts` が Tailscale 経由で SSH と
+  アプリ unit（`screen` / `browser` / `obs`）の `is-active` を調べ、
+  `ssh-unreachable` / `service-down` を通知する。`scripts/check-stream.ts` の
+  結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
+  として通知する。`check-stream.ts` 自身は変更しない（#807）。
+- `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
+  open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
+  監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
+  issue が並び、かえって信号が埋もれる。
+- SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
+  `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
+  実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
+  ローカルで実放送や VPS に触れる必要はない。
+
+`actions-failed-issue.yml` の `!Stream Health Check` 除外は、監視を復活させた
+今は不要なので削除した（workflow 自身が通知を行い、失敗した job から重複
+issue が作られないように `continue-on-error` を使う）。
 
 外からの検知は「配信映像が 1 秒間まったく変わらない」ことを停止とみなす
 （`videoMinFps` / `gameMinFps`）。ゲームが結果画面やフリートークで止まって
@@ -436,6 +475,23 @@ Chromium 内しか見えない）の管轄外にあたる。
   以前に一度でも計測できていたブラウザがこの「描画も再生も進まない」窓を観測
   したとき（`isUnresponsivePlaybackMotion`）は `still` として扱い、通常の
   ラング昇格（obs → xorgAndObs → browserAndBroadcastStack）を起こす。
+  いっぽう「フレームは描画され・非黒で clock も進むが内容が動かない」静止画は
+  曖昧で、正当なメニュー/タイトル/チュートリアル/リザルト待機と、非黒のまま
+  固まった本物の停止を watch ページの映像だけでは区別できない。後者に賭けて
+  再起動すると前者で黒画面とメニュー往復のループになりゲームが進まなくなる
+  （2026-12-16）ため、`isAmbiguousStaticPicture` に当たる静止は回復の根拠にせず
+  ログだけ残す。黒画面・フレーム未描画・再生無応答など描画/再生自体が壊れている
+  静止は曖昧でないので従来どおり回復する。
+
+  **なぜ 2026-12-16 は回復しなかったか（再発防止の結論）**: 12:45 回以降見えて
+  いたのは非黒のメニュー静止だったので、上の判定は「曖昧」として回復を止めた。
+  誤った再起動（黒画面とメニュー往復のループ）を避ける判断自体は正しかったが、
+  **通知が無かった**ため数時間気づかれなかった。同じ日 09:03 に
+  `.github/workflows/stream-health-check.yml` と `ssh-connectivity-check.yml` が
+  削除され（PR #1782）、外からの静止・無音検知と SSH 到達性チェックも消えて
+  いた。SSH がタイムアウトしたため CD からの復旧も届かず、手動再起動になった。
+  よって「曖昧な静止では回復しない」は維持し、そこに (1) 長時間静止の通知、
+  (2) 外からの検知と到達性監視の復活、(3) 再起動後の自動起動順序の保証、を足す。
   合成出力の停止では hls.js 側のセグメント再生も止まるため、clock だけを根拠にすると
   本物の停止を回復対象から外してしまう。0.1 fps ほどの微かな動きがある停止
   は clock が止まっている限り放映外とし、健康とはみなさない（要件は
@@ -627,6 +683,11 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `composition/obsSingleInstanceGuard.ts`            | composition      | OBS 起動前の単一インスタンス判定と残骸の reclaim                      |
 | `composition/streamDisplayGuard.ts`                | composition      | 切り出し領域に重なる OBS ウィンドウを領域外へ移す                     |
 | `lib/application/compositeFreezeStateStore.ts`     | application      | ポリシー状態の `var/` への永続化（壊れたファイルは新規扱い）          |
+| `lib/domain/broadcasting/AnomalyAlertPolicy.ts`    | domain（純関数） | 長時間異常の継続時間と通知間隔の決定                                  |
+| `lib/application/anomalyAlertStateStore.ts`        | application      | 通知アンカーの `var/` への原子的な永続化                              |
+| `lib/application/healthNotification.ts`            | application      | webhook / journal への人間向け通知（失敗は握りつぶす）                |
+| `lib/application/healthIssueNotifier.ts`           | application      | 同種の異常を 1 件の open issue にまとめる                             |
+| `composition/remoteHealthCheck.ts`                 | composition      | SSH 到達性と systemd unit の外部プローブ（コマンドは差し替え口）      |
 
 `index.ts` が統計の採取と同じ場所で 1 回だけ配線する。回復口は
 `NODE_ENV=production` のときだけ systemd に触り、それ以外は dry run
@@ -634,6 +695,9 @@ Chromium 内しか見えない）の管轄外にあたる。
 `NICONAMA_WATCH_PAGE_DISABLED=1` で無効化しているため、そもそも観測が流れない。
 起動時に前プロセスの状態を引き継いだら journal に
 `resumed the composite freeze state` を残す（どのラングまで進んでいたかの根拠）。
+同じ場所で `MAKAMUJO_HEALTH_WEBHOOK_URL` 付きの `HealthNotifier` と、
+`var/anomaly-alert-state.json` を読むアンカーも配線する。外部監視はリポジトリの
+`bin/` から別ジョブとして起動するが、こちらも同じ通知口を共用する。
 
 - 観測周期は 20 秒（`BROADCAST_FREEZE_CHECK_INTERVAL_MS`）。以前は 60 秒で、
   停止してから次の観測まで最大 1 分待つ間に黒い配信が届き続けた。測定の窓は
@@ -646,7 +710,8 @@ Chromium 内しか見えない）の管轄外にあたる。
   経っても `still` なら `the delivered picture has stayed black / still for ...`
   を出す。`moving` と放映外（clock が進まない一枚絵）ではアンカーを消すので、
   前夜の停滞を翌朝の番組へ持ち越さない。回復コマンド自体の失敗も
-  `N consecutive failure(s)` として数える。
+  `N consecutive failure(s)` として数える。ここでも journal に留めず
+  `HealthNotifier` で `unrecovered-freeze` を人間へ届ける（webhook と issue）。
 
 ### 環境変数
 
@@ -657,6 +722,9 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `BROADCAST_FREEZE_CYCLES`                    | `1`      | 回復を打つまでに必要な `still` の連続周期           |
 | `BROADCAST_FREEZE_RECOVERY_COOLDOWN_MS`      | `30000`  | 二つの回復の最短間隔                                |
 | `BROADCAST_FREEZE_UNRECOVERED_ALERT_MS`      | `120000` | 最深ラング後も静止が続くときに `[ERROR]` を出す閾値 |
+| `BROADCAST_FREEZE_PROLONGED_ALERT_MS`        | `300000` | 曖昧な静止を人間へ通知するまでの継続時間            |
+| `BROADCAST_FREEZE_ALERT_REPEAT_MS`           | `300000` | 同じ異常を再通知する最短間隔                        |
+| `MAKAMUJO_HEALTH_WEBHOOK_URL`                | （無し） | 設定時に健康異常を webhook へも通知する             |
 | `STREAM_DISPLAY_GUARD_INTERVAL_MS`           | `1000`   | OBS ウィンドウの列挙周期                            |
 | `STREAM_DISPLAY_GUARD_ERROR_LOG_INTERVAL_MS` | `60000`  | 同じ失敗をログに出し直す最短間隔                    |
 | `OBS_SINGLE_INSTANCE_WAIT_MS`                | `10000`  | 既存 OBS の終了を待つ上限                           |
@@ -665,8 +733,8 @@ Chromium 内しか見えない）の管轄外にあたる。
 
 ## エージェント主体の番組運営（issue #1790）
 
-エージェントが番組企画を**立案 → 準備 → 告知 → 実施 → 振り返り → 完了**まで進める。
-人間が確認するのは下の 3 つのゲートだけとし、それ以外はエージェントが自律する。
+MakaMujo が番組企画を**立案 → 準備 → 告知 → 実施 → 振り返り → 完了**まで進める。
+人間が確認するのは下の 3 つのゲートだけとし、それ以外は MakaMujo が自律する。
 状態遷移・スケジュール判定・発表文・報告文は純関数にし、時刻 / 永続化 / 発話 /
 画面表示 / 報告はポートとして差し替える。
 
@@ -678,7 +746,7 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `announcement` | `preparing`     | `announced` | 告知文を出すか               |
 | `report`       | `retrospective` | `completed` | 振り返りと結果で閉じてよいか |
 
-- エージェントはゲートを通過できない。`advanceProgram` がゲートへの遷移を
+- MakaMujo はゲートを通過できない。`advanceProgram` がゲートへの遷移を
   `approvalRequired` として止め、人間だけが `approvalAt` を添えて開ける。
 - 承認は別の `pending` 状態を持たず、現在のフェーズから導出する。
   承認時刻と履歴は `ProgramRecord` に残る（`approvals` / `history`）。
@@ -695,19 +763,20 @@ Chromium 内しか見えない）の管轄外にあたる。
 開始を遡及しない。処理済み key と企画本体は `var/program-operations.json`
 へアトミック保存し、再起動や二重 tick で同じ企画を作らない。
 
-最初のルールは `YEARLY_BUZZWORD_AWARD_RULE`（12/31 21:00 JST、30 分、
-7 日前に立案、1 日前に告知下書き）。
+ルールは呼び出し側から供給する。年末の流行語大賞の年次ルールは #1792
+（`annualBuzzwordAward`）が持つため、本機構には年次ルールの例は持たない
+（二重に企画が立たないようにしている）。
 
 ### 既存機構の再利用
 
-| 用途     | 接続先                                                                                                            |
-| -------- | ----------------------------------------------------------------------------------------------------------------- |
-| 周期駆動 | `composition/idleSpeechTimer.ts` と同じ classic `setInterval`。起動時に 1 回、以後は設定周期で `tick()` する      |
-| 発話     | `streamer.speech(text)` → 既存 `SpeechQueue`（TTS + 字幕 + SSE）。沈黙ポリシーと直列化をそのまま通る              |
-| 配信画面 | `PublishedStreamPayload.programOperation` → `AgentContext` → `ProgramPanel`。TTL は `SupportPanel` と同じ考え方   |
-| 承認 UI  | `/console/api/program-operations/*` のみ。認証済みコンソールの loopback app に直接載せ、配信用 API には公開しない |
-| 報告     | `ProgramReport` をログへ出し、直近 100 件を永続化する。異常（`needsAttention`）も同じ経路でコンソールに出る       |
-| 永続化   | `var/program-operations.json`。他 store と同じ一時ファイル + `rename` のアトミック置き換え、壊れた項目だけ捨てる  |
+| 用途     | 接続先                                                                                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 周期駆動 | `composition/idleSpeechTimer.ts` と同じ classic `setInterval`。起動時に 1 回、以後は設定周期で `tick()` する                                                                  |
+| 発話     | `streamer.speech(text)` → 既存 `SpeechQueue`（TTS + 字幕 + SSE）。沈黙ポリシーと直列化をそのまま通る                                                                          |
+| 配信画面 | `PublishedStreamPayload.programOperation` → `AgentContext` → `ProgramPanel`。TTL は `SupportPanel` と同じ考え方                                                               |
+| 承認 UI  | `/console/api/program-operations/*` のみ。認証済みコンソールの loopback app に直接載せ、配信用 API には公開しない                                                             |
+| 報告     | `ProgramReport` とゲート待ち（`createPendingApprovalReport`）を journal と人間に届ける（`MAKAMUJO_HEALTH_WEBHOOK_URL` の webhook）。直近 100 件を永続化し、コンソールにも出す |
+| 永続化   | `var/program-operations.json`。他 store と同じ一時ファイル + `rename` のアトミック置き換え、壊れた項目だけ捨てる                                                              |
 
 ### モジュール
 
@@ -716,9 +785,10 @@ Chromium 内しか見えない）の管轄外にあたる。
 | `lib/domain/program/lifecycle.ts`             | domain      | 状態機械、ゲート、履歴、下書き                                |
 | `lib/domain/program/schedule.ts`              | domain      | JST 年次ルールと期限の算出、処理済み key の dedupe            |
 | `lib/domain/program/announcement.ts`          | domain      | 画面 / 発話で共有する発表文と TTL                             |
-| `lib/domain/program/report.ts`                | domain      | 結果 / 異常の報告文                                           |
+| `lib/domain/program/report.ts`                | domain      | 結果 / 異常 / ゲート待ちの報告文                              |
 | `lib/application/programOperationStore.ts`    | application | ファイル永続化と `ProgramOperationStore` port、インメモリ実装 |
 | `lib/application/ProgramOperationsService.ts` | application | スケジュール → 状態遷移 → 発話 / 発表 / 報告の調停            |
+| `lib/application/programOperationNotifier.ts` | application | `ProgramReport` を health alert の webhook 経路に変える       |
 | `composition/programOperationsRuntime.ts`     | composition | タイマー、環境変数、外部依存の結びつけ                        |
 | `routes/api/program-operations.ts`            | routes      | 承認 / 中止の HTTP 口。コンソール配下にだけマウントする       |
 | `routes/console/index.ts`                     | routes      | 承認サービスの getter を差し込み、認証後のルートとして公開    |
@@ -732,6 +802,9 @@ Chromium 内しか見えない）の管轄外にあたる。
 CI は実ファイル / TTS / ブラウザ / HTTP なしで状態遷移を検証する。
 「承認を待たずに開始しない」「開始時刻を過ぎたら異常を報告する」「発話が失敗しても
 状態と発表は保つ」「再起動後にスケジュールを再生しない」を単体テストで覆う。
+ゲート待ちの企画は `createPendingApprovalReport` で `needsAttention` の報告に
+なり、同じ id は一度だけ報告される。報告は人間に届ける経路
+（`lib/application/programOperationNotifier.ts`）も使う。
 
 ### 環境変数
 

@@ -1,8 +1,11 @@
 [Unit]
 Description=Makamujo OBS Studio (Flatpak)
-After=makamujo-xvfb.service makamujo-pipewire.service
+After=makamujo-xvfb.service makamujo-screen.service makamujo-browser.service makamujo-pipewire.service
 Requires=makamujo-pipewire.service
-Wants=makamujo-xvfb.service
+# At boot OBS must be the last app unit: it captures :10 and needs both the
+# display and the game browser already mapping windows. Wants= pulls them in
+# without propagating explicit restarts back up the recovery ladder.
+Wants=makamujo-xvfb.service makamujo-browser.service
 PartOf=makamujo-xvfb.service
 PartOf=makamujo-pipewire.service
 

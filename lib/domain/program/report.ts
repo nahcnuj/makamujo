@@ -1,6 +1,11 @@
 /** 実施結果と異常を、人間が確認できる形にまとめる純関数。 */
 
-import type { ProgramRecord } from "./lifecycle";
+import {
+  APPROVAL_GATE_TARGET,
+  type ApprovalGate,
+  PROGRAM_PHASE_LABEL,
+  type ProgramRecord,
+} from "./lifecycle";
 
 export type ProgramReportOutcome = "completed" | "needsAttention";
 
@@ -52,4 +57,26 @@ export const formatProgramReport = (report: ProgramReport): string => {
     lines.push(`- ${anomaly}`);
   }
   return lines.join("\n");
+};
+
+/**
+ * ゲートで止まっている企画を、人間への通知（報告）としてまとめる。
+ * `id` は呼び出しごとに変えないので、同じ企画の待機は一度だけ報告される。
+ */
+export const createPendingApprovalReport = (
+  program: ProgramRecord,
+  gate: ApprovalGate,
+  at: number,
+): ProgramReport => {
+  const targetPhase = APPROVAL_GATE_TARGET[gate];
+  return {
+    id: `${program.id}-pending-${gate}`,
+    programId: program.id,
+    title: program.title,
+    outcome: "needsAttention",
+    headline: `「${program.title}」の${PROGRAM_PHASE_LABEL[targetPhase]}の承認待ち`,
+    details: `ゲート ${gate}（対象: ${targetPhase}）。承認をお願いします。`,
+    anomalies: [`承認待ち: ${gate}`],
+    at,
+  };
 };

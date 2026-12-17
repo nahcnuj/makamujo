@@ -41,6 +41,16 @@
  */
 
 import { execFile } from "node:child_process";
+import {
+  createWebhookNotifier,
+  type HealthNotifier,
+} from "../lib/application/healthNotification";
+import type { AnomalyAlertState } from "../lib/domain/broadcasting/AnomalyAlertPolicy";
+import {
+  ANOMALY_ALERT_DEFAULT_CONFIG,
+  createAnomalyAlertState,
+  observeAnomaly,
+} from "../lib/domain/broadcasting/AnomalyAlertPolicy";
 import type {
   CompositeFreezeConfig,
   CompositeFreezeRecovery,
@@ -53,7 +63,11 @@ import {
   observeCompositeFreezeCycle,
 } from "../lib/domain/broadcasting/CompositeFreezePolicy";
 import type { PictureMotion } from "./watchPageBrowser";
-import { isOnAirFromClock, judgePictureMotion } from "./watchPageBrowser";
+import {
+  isAmbiguousStaticPicture,
+  isOnAirFromClock,
+  judgePictureMotion,
+} from "./watchPageBrowser";
 
 /**
  * 配信画面の停止を測る周期。
@@ -83,6 +97,20 @@ export const DEFAULT_UNRECOVERED_ALERT_MS = 120_000;
  * 周期は測定不能として捨て、次の周期へ進む。
  */
 export const DEFAULT_MEASUREMENT_TIMEOUT_MS = 180_000;
+
+/**
+ * 曖昧な静止（メニュー等）がどれだけ続いたら人間に知らせるか。
+ *
+ * 回復はしない（再起動ループになる）が、何時間も黙って見殺しにしない:
+ * 2026-12-16 は正当なメニュー静止と停止の区別がつかないことを理由に
+ * 通知もせず、数時間気づかれなかった。5 分は正当な静止より十分長い。
+ */
+export const DEFAULT_PROLONGED_ANOMALY_ALERT_MS =
+  ANOMALY_ALERT_DEFAULT_CONFIG.alertAfterMs;
+
+/** 同じ異常の通知を繰り返す最短間隔。 */
+export const DEFAULT_ANOMALY_ALERT_REPEAT_MS =
+  ANOMALY_ALERT_DEFAULT_CONFIG.alertRepeatMs;
 
 /**
  * 回復ラングが触る systemd unit。unit 名は VPS の実構成のもの。
@@ -255,6 +283,20 @@ export interface BroadcastFreezeWatchdogOptions {
    * `BROADCAST_FREEZE_UNRECOVERED_ALERT_MS` か既定値。
    */
   unrecoveredAlertMs?: number;
+  /** 長時間続く異常を人間へ知らせる口。既定は journal への `[HEALTH-ALERT]`。 */
+  notify?: HealthNotifier;
+  /** 長時間静止のアンカーを cron 再起動をまたいで残す口。 */
+  anomalyAlertStateStore?: {
+    load: () => AnomalyAlertState;
+    save: (state: AnomalyAlertState) => void;
+  };
+  /**
+   * 曖昧な静止が続いたときに通知するまでの時間（ミリ秒）。
+   * 省略時は `BROADCAST_FREEZE_PROLONGED_ALERT_MS` か既定値。
+   */
+  prolongedAnomalyAlertMs?: number;
+  /** 同じ異常を再通知する最短間隔（ミリ秒）。 */
+  anomalyAlertRepeatMs?: number;
   env?: Record<string, string | undefined>;
   log?: Pick<Console, "log" | "warn" | "error">;
 }
@@ -280,6 +322,8 @@ export const resolveBroadcastFreezeWatchdogEnv = (
   intervalMs: number;
   measurementTimeoutMs: number;
   unrecoveredAlertMs: number;
+  prolongedAnomalyAlertMs: number;
+  anomalyAlertRepeatMs: number;
   config: CompositeFreezeConfig;
 } => ({
   intervalMs: parsePositive(
@@ -293,6 +337,14 @@ export const resolveBroadcastFreezeWatchdogEnv = (
   unrecoveredAlertMs: parsePositive(
     env.BROADCAST_FREEZE_UNRECOVERED_ALERT_MS,
     DEFAULT_UNRECOVERED_ALERT_MS,
+  ),
+  prolongedAnomalyAlertMs: parsePositive(
+    env.BROADCAST_FREEZE_PROLONGED_ALERT_MS,
+    DEFAULT_PROLONGED_ANOMALY_ALERT_MS,
+  ),
+  anomalyAlertRepeatMs: parsePositive(
+    env.BROADCAST_FREEZE_ALERT_REPEAT_MS,
+    DEFAULT_ANOMALY_ALERT_REPEAT_MS,
   ),
   config: {
     cyclesRequired: parsePositive(
@@ -350,7 +402,20 @@ export const startBroadcastFreezeWatchdog = (
     options.measurementTimeoutMs ?? resolved.measurementTimeoutMs;
   const unrecoveredAlertMs =
     options.unrecoveredAlertMs ?? resolved.unrecoveredAlertMs;
+  const prolongedAnomalyAlertMs =
+    options.prolongedAnomalyAlertMs ?? resolved.prolongedAnomalyAlertMs;
+  const anomalyAlertRepeatMs =
+    options.anomalyAlertRepeatMs ?? resolved.anomalyAlertRepeatMs;
   const config = options.config ?? resolved.config;
+  const anomalyAlertConfig = {
+    alertAfterMs: prolongedAnomalyAlertMs,
+    alertRepeatMs: anomalyAlertRepeatMs,
+  };
+  // 既定は webhook 未設定の journal 通知。`[HEALTH-ALERT]` マーカーで
+  // 外部の監視 / 人間が grep できるようにする（テストは口を差し替える）。
+  const notify: HealthNotifier =
+    options.notify ??
+    createWebhookNotifier({ url: env.MAKAMUJO_HEALTH_WEBHOOK_URL, log });
 
   let stopped = false;
   let ticking = false;
@@ -396,6 +461,49 @@ export const startBroadcastFreezeWatchdog = (
     }
   };
 
+  // 曖昧な静止のアンカーはCompositeFreezePolicyとは別に持つ。policy の
+  // ラングは「どの再起動を打ったか」で、通知のアンカーは「同じ絵がいつから
+  // 動いていないか」で、リセットの条件が違うから。
+  let anomalyState: AnomalyAlertState =
+    options.anomalyAlertStateStore?.load() ?? createAnomalyAlertState();
+  const persistAnomalyState = (): void => {
+    try {
+      options.anomalyAlertStateStore?.save(anomalyState);
+    } catch (error) {
+      log.warn(
+        "[WARN] failed to persist the anomaly alert state:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+  const observeAnomalyCycle = async (
+    active: boolean,
+    nowMs: number,
+  ): Promise<void> => {
+    const decision = observeAnomaly(
+      anomalyState,
+      { active, nowMs },
+      anomalyAlertConfig,
+    );
+    anomalyState = decision.state;
+    persistAnomalyState();
+    if (decision.alertAfterMs === undefined) return;
+    try {
+      await notify({
+        kind: "prolonged-static",
+        summary: `the delivered picture has stayed on a static picture for ${Math.round(decision.alertAfterMs / 1000)}s`,
+        detail:
+          "recovery is deliberately withheld for an ambiguous still picture (menu / tutorial / result); a human must check whether the game progressed. See var/broadcast-freeze-state.json",
+        detectedAtMs: nowMs,
+      });
+    } catch (error) {
+      log.error(
+        "[ERROR] failed to send the prolonged-static health alert:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+
   const tick = async (): Promise<void> => {
     if (ticking) {
       return;
@@ -436,6 +544,11 @@ export const startBroadcastFreezeWatchdog = (
         // 永続化された状態が消え、issue #889 で引き継ぐようにしたはずのラングが
         // `obs` のまま深まらない（issue #927）。
         const offAir = measured !== undefined && onAir === false;
+        if (offAir) {
+          // 番組終了の一枚絵は「回復に失敗し続けている静止」ではない。
+          // 前夜の停滞アンカーを翌朝の番組へ持ち越さない。
+          await observeAnomalyCycle(false, Date.now());
+        }
         if (
           state.stillCycles !== 0 ||
           (offAir && state.stalledSinceMs !== undefined)
@@ -446,8 +559,6 @@ export const startBroadcastFreezeWatchdog = (
             config,
           ).state;
           if (offAir) {
-            // 番組終了の一枚絵は「回復に失敗し続けている静止」ではない。
-            // 前夜の停滞アンカーを翌朝の番組へ持ち越さない。
             state = { ...state, stalledSinceMs: undefined };
             lastUnrecoveredAlertAtMs = undefined;
             consecutiveRecoveryFailures = 0;
@@ -457,21 +568,37 @@ export const startBroadcastFreezeWatchdog = (
         return;
       }
       const judged = judgePictureMotion(measured);
+      // 正常に描画されている非黒の静止画（メニュー/タイトル/チュートリアル等の
+      // 正当な静止）と、非黒フレームで固まった本物の停止は watch ページの映像
+      // だけでは区別できない。後者に賭けて再起動すると前者で黒画面とメニュー往復の
+      // ループになる（2026-12-16）ので、曖昧な静止は回復の根拠にしない。
+      // 黒画面・フレーム未描画・再生無応答は曖昧でないので従来どおり回復する。
+      const ambiguousStill =
+        judged === "still" && isAmbiguousStaticPicture(measured);
+      const motionForPolicy = ambiguousStill
+        ? "unknown"
+        : (judged ?? "unknown");
       const nowMs = Date.now();
       const decision = observeCompositeFreezeCycle(
         state,
-        { motion: judged ?? "unknown", nowMs },
+        { motion: motionForPolicy, nowMs },
         config,
       );
       state = decision.state;
       persistState();
+      // 曖昧な静止だけを長時間監視する。黒画面 / フレーム未描画は回復ラングと
+      // unrecovered 通知の管轄なので、ここではアンカーを消す。
+      await observeAnomalyCycle(ambiguousStill, nowMs);
       if (judged === "moving") {
         lastUnrecoveredAlertAtMs = undefined;
         consecutiveRecoveryFailures = 0;
       }
       if (judged !== undefined) {
+        const label = ambiguousStill
+          ? "still (ambiguous, no recovery)"
+          : judged;
         log.log(
-          `[INFO] measured the delivered picture (${judged}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
+          `[INFO] measured the delivered picture (${label}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
         );
       }
       if (decision.action !== undefined) {
@@ -495,6 +622,7 @@ export const startBroadcastFreezeWatchdog = (
       }
       if (
         judged === "still" &&
+        !ambiguousStill &&
         state.recoveryIndex === COMPOSITE_FREEZE_RECOVERIES.length - 1 &&
         state.stalledSinceMs !== undefined
       ) {
@@ -505,9 +633,21 @@ export const startBroadcastFreezeWatchdog = (
             nowMs - lastUnrecoveredAlertAtMs >= unrecoveredAlertMs)
         ) {
           lastUnrecoveredAlertAtMs = nowMs;
-          log.error(
-            `[ERROR] the delivered picture has stayed black / still for ${Math.round(stalledForMs / 1000)}s and the broadcast has not recovered after the deepest recovery rung ("${DEEPEST_RECOVERY_RUNG}")`,
-          );
+          const summary = `the delivered picture has stayed black / still for ${Math.round(stalledForMs / 1000)}s after the deepest recovery rung ("${DEEPEST_RECOVERY_RUNG}")`;
+          log.error(`[ERROR] ${summary}`);
+          try {
+            await notify({
+              kind: "unrecovered-freeze",
+              summary,
+              detail: `SSH into the host and check ${RECOVERY_SERVICES[DEEPEST_RECOVERY_RUNG].join(", ")}; a manual restart or reboot may be required`,
+              detectedAtMs: nowMs,
+            });
+          } catch (error) {
+            log.error(
+              "[ERROR] failed to send the unrecovered-freeze health alert:",
+              error instanceof Error ? error.message : String(error),
+            );
+          }
         }
       }
     } catch (error) {

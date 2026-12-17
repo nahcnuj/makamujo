@@ -111,8 +111,15 @@ describe("ProgramOperationsService", () => {
     await harness.service.tick();
     expect(harness.service.getState().programs[0]?.phase).toBe("retrospective");
     expect(harness.published.at(-1)?.phase).toBe("retrospective");
-    expect(harness.reported).toHaveLength(1);
-    expect(harness.reported[0]?.outcome).toBe("completed");
+    // ゲート待ちの報告（plan / announcement / report）と完了報告の 4 件。
+    expect(harness.reported).toHaveLength(4);
+    expect(harness.reported.map((report) => report.outcome)).toEqual([
+      "needsAttention",
+      "needsAttention",
+      "completed",
+      "needsAttention",
+    ]);
+    expect(harness.reported[2]?.headline).toContain("完了しました");
     expect(harness.service.getSnapshot().pendingApprovals[0]?.gate).toBe(
       "report",
     );
@@ -146,11 +153,15 @@ describe("ProgramOperationsService", () => {
     await harness.service.tick();
     expect(harness.service.getState().programs[0]?.phase).toBe("preparing");
     expect(harness.published).toEqual([]);
-    expect(harness.reported).toHaveLength(1);
-    expect(harness.reported[0]?.outcome).toBe("needsAttention");
-    expect(harness.reported[0]?.anomalies[0]).toContain(
-      "告知の承認が間に合わず",
+    // ゲート待ちの報告 2 件と、開始に失敗した anomaly 報告の 3 件。
+    expect(harness.reported).toHaveLength(3);
+    const anomalyReport = harness.reported.find((report) =>
+      report.anomalies.some((anomaly) =>
+        anomaly.includes("告知の承認が間に合わず"),
+      ),
     );
+    expect(anomalyReport).toBeDefined();
+    expect(anomalyReport?.outcome).toBe("needsAttention");
     expect(harness.service.getSnapshot().reports[0]?.outcome).toBe(
       "needsAttention",
     );
@@ -169,7 +180,10 @@ describe("ProgramOperationsService", () => {
     await harness.service.tick();
 
     expect(harness.service.getState().programs[0]?.phase).toBe("running");
-    expect(harness.reported).toEqual([]);
+    // 計画作成直後の plan 承認待ちのみ。異常は出ない。
+    expect(harness.reported).toHaveLength(1);
+    expect(harness.reported[0]?.outcome).toBe("needsAttention");
+    expect(harness.reported[0]?.anomalies).toContain("承認待ち: plan");
   });
 
   it("reports a speech failure but keeps the state and the overlay", async () => {
@@ -188,7 +202,12 @@ describe("ProgramOperationsService", () => {
     await harness.service.tick();
     expect(harness.service.getState().programs[0]?.phase).toBe("running");
     expect(harness.published.at(-1)?.phase).toBe("running");
-    expect(harness.reported[0]?.anomalies).toContain("発話に失敗しました");
+    // ゲート待ちの報告と発話失敗の報告が混ざる。
+    expect(harness.reported.length).toBeGreaterThan(0);
+    const speechFailureReport = harness.reported.find((report) =>
+      report.anomalies.includes("発話に失敗しました"),
+    );
+    expect(speechFailureReport).toBeDefined();
   });
 
   it("cancels a plan without a gate and clears the announcement", async () => {
@@ -206,6 +225,9 @@ describe("ProgramOperationsService", () => {
     await harness.service.tick();
     harness.setNow(START_AT + 30 * 60_000);
     await harness.service.tick();
-    expect(harness.reported).toEqual([]);
+    // 計画作成直後の plan 承認待ちのみ。異常は出ない。
+    expect(harness.reported).toHaveLength(1);
+    expect(harness.reported[0]?.outcome).toBe("needsAttention");
+    expect(harness.reported[0]?.anomalies).toContain("承認待ち: plan");
   });
 });

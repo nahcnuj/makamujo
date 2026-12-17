@@ -22,6 +22,7 @@ import {
   withAnnouncementDraft,
 } from "../domain/program/lifecycle";
 import {
+  createPendingApprovalReport,
   createProgramReport,
   type ProgramReport,
 } from "../domain/program/report";
@@ -150,6 +151,8 @@ export class ProgramOperationsService {
           this.#ports.store.save(this.#state);
         }
       }
+      // ゲートで止まっている企画は、次の周期でも同じ報告を出さないようにする。
+      this.#notifyPendingApprovals();
     } finally {
       this.#ticking = false;
     }
@@ -369,6 +372,27 @@ export class ProgramOperationsService {
     );
     if (index >= 0) {
       this.#state.programs[index] = next;
+    }
+  }
+
+  /**
+   * ゲートで止まっている企画は、人間への通知として報告する。
+   * `id` が呼び出しごとに変わらないので、同じ企画の待機は一度だけ出る。
+   */
+  #notifyPendingApprovals(): void {
+    for (const program of this.#state.programs) {
+      const gate = pendingApprovalGate(program);
+      if (gate === undefined) continue;
+      const report = createPendingApprovalReport(
+        program,
+        gate,
+        this.#ports.now(),
+      );
+      // 同じ id の報告は一度しか出さない。
+      if (this.#state.reports.some((entry) => entry.id === report.id)) {
+        continue;
+      }
+      void this.#sendReport(report);
     }
   }
 

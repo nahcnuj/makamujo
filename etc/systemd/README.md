@@ -26,6 +26,14 @@
   コメントブラウザが headed で動く表示を所有する。noVNC の停止に巻き込まれ
   ないよう `PartOf=makamujo-novnc.service` を付けない。CD デプロイ
   （`ansible/playbooks/2_makamujo.yml`）でも配備される。
+- サーバー再起動後の自動起動順序: `makamujo-xvfb.service`（ansible 導入）→
+  `makamujo-screen.service` → `makamujo-browser.service` → `makamujo-obs.service`。
+  screen は xvfb を、browser は screen を、obs は xvfb と browser を
+  `Wants=` + `After=` で引く（いずれも `Requires=` にしない）。`Requires=` は
+  明示的な restart を伝播し、回復ラングの途中で watchdog 自身が落ちるため。
+  各 unit は `multi-user.target` で個別に有効化されているので、親 unit
+  `makamujo.service` が無くてもブート時に起動する。順序と有効化は
+  `tests/systemd-boot-order.test.ts` と ansible の配備順で固定する。
 - `makamujo-obs.service` は `OBS_RECLAIM_STALE_INSTANCE=1` を持つ。Flatpak の
   OBS が control group を抜けて単一インスタンス socket を握ったまま残っても、
   `bin/x/obs` の門番（`composition/obsSingleInstanceGuard.ts`）が TERM/KILL で
@@ -52,6 +60,8 @@ sudo systemctl status makamujo.service makamujo-screen.service makamujo-browser.
 sudo journalctl -u makamujo-screen.service -u makamujo-browser.service -u makamujo-obs.service -f
 # または
 sudo /opt/makamujo/bin/journal-makamujo
+# 人間向けの長時間異常通知（webhook 未設定でも journal に残る）
+sudo journalctl -u makamujo-screen.service | grep HEALTH-ALERT
 ```
 
 管理コンソール Basic auth パスワード（自動生成時）:
