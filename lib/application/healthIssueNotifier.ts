@@ -6,6 +6,9 @@
  * marker in the issue body keeps at most one open issue per alert kind: the
  * first incident creates it, later checks append a comment, and a human closes
  * it once the broadcast is healthy again.
+ *
+ * When a new issue is created, the notifier reports its number via
+ * `onIssueCreated` so the calling workflow can dispatch auto-drive.
  */
 
 import { execFile } from "node:child_process";
@@ -22,6 +25,7 @@ export interface HealthIssueNotifierOptions {
   runUrl?: string;
   gh?: GhCommand;
   log?: Pick<Console, "log" | "warn" | "error">;
+  onIssueCreated?: (issueNumber: number) => void | Promise<void>;
 }
 
 export interface FormattedHealthIssue {
@@ -85,6 +89,13 @@ const resolveRunUrl = (
   return `${server}/${options.repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
 };
 
+export const parseIssueNumberFromUrl = (value: string): number | undefined => {
+  const match = value.trim().match(/\/issues\/(\d+)(?:\s|$)/);
+  if (match?.[1] === undefined) return undefined;
+  const number = Number.parseInt(match[1], 10);
+  return Number.isInteger(number) && number > 0 ? number : undefined;
+};
+
 /**
  * Build a notifier that reuses an open issue for the same alert kind. Failures
  * are logged, not thrown: the probe result is the source of truth and a broken
@@ -131,7 +142,7 @@ export const createHealthIssueNotifier = (
         );
         return;
       }
-      await gh([
+      const created = await gh([
         "issue",
         "create",
         "--repo",
@@ -144,6 +155,22 @@ export const createHealthIssueNotifier = (
         "bug",
       ]);
       log.log?.("[INFO] opened a health alert issue");
+
+      const issueNumber = parseIssueNumberFromUrl(created.stdout);
+      if (issueNumber === undefined) {
+        log.warn?.(
+          "[WARN] could not determine created health issue number; skipping auto-drive dispatch",
+        );
+        return;
+      }
+      try {
+        await options.onIssueCreated?.(issueNumber);
+      } catch (error) {
+        log.error?.(
+          "[ERROR] failed to handle newly created health issue:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     } catch (error) {
       log.error?.(
         "[ERROR] failed to report the health incident as a GitHub issue:",
