@@ -8,7 +8,8 @@
  * it once the broadcast is healthy again.
  *
  * When a new issue is created, the notifier reports its number via
- * `onIssueCreated` so the calling workflow can dispatch auto-drive.
+ * `onIssueCreated`; the entry script prints it as `created_issue_number=N`
+ * and the stream-health workflow dispatches the auto-drive for that issue.
  */
 
 import { execFile } from "node:child_process";
@@ -25,6 +26,7 @@ export interface HealthIssueNotifierOptions {
   runUrl?: string;
   gh?: GhCommand;
   log?: Pick<Console, "log" | "warn" | "error">;
+  /** Called with the issue number when a new issue is created. */
   onIssueCreated?: (issueNumber: number) => void | Promise<void>;
 }
 

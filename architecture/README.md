@@ -419,8 +419,9 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
   issue が並び、かえって信号が埋もれる。新規 issue を作成した場合は、入口スクリプトが
-  issue 番号を `GITHUB_OUTPUT` に出し、workflow が `auto-drive.yml` を
-  `workflow_dispatch` してその issue の自動対応を起動する。
+  `created_issue_number=N` を stdout に出し、workflow がその行を拾って step 出力に
+  入れる。workflow が `auto-drive.yml` を `workflow_dispatch` してその issue の
+  自動対応を起動する。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
@@ -688,7 +689,6 @@ issue が作られないように `continue-on-error` を使う）。
 | `lib/application/anomalyAlertStateStore.ts`        | application      | 通知アンカーの `var/` への原子的な永続化                                   |
 | `lib/application/healthNotification.ts`            | application      | webhook / journal への人間向け通知（失敗は握りつぶす）                     |
 | `lib/application/healthIssueNotifier.ts`           | application      | 同種の異常を 1 件の open issue にまとめ、新規作成時に issue 番号を報告する |
-| `lib/application/githubActionsOutput.ts`           | application      | `GITHUB_OUTPUT` への安全な出力（`RUNNER_TEMP` 配下に限定）                 |
 | `composition/remoteHealthCheck.ts`                 | composition      | SSH 到達性と systemd unit の外部プローブ（コマンドは差し替え口）           |
 
 `index.ts` が統計の採取と同じ場所で 1 回だけ配線する。回復口は

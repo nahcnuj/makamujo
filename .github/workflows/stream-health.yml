@@ -55,6 +55,9 @@ jobs:
         # The script reports the incident itself (webhook + one deduplicated
         # issue). Keep the job green so actions-failed-issue.yml does not open
         # a second, run-specific issue for the same anomaly.
+        # When the script creates a new health issue it prints
+        # `created_issue_number=N`; this step turns that line into the step
+        # output consumed by the dispatch step below.
         continue-on-error: true
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
@@ -62,7 +65,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
-        run: bun bin/remote-health-check.ts
+        run: |
+          set -euo pipefail
+          output="$(bun bin/remote-health-check.ts 2>&1 || true)"
+          printf '%s\n' "$output"
+          issue_number="$(printf '%s\n' "$output" | sed -n 's/^created_issue_number=\([0-9][0-9]*\)$/\1/p')"
+          if [ -n "$issue_number" ]; then
+            echo "created_issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Dispatch auto-drive for a new health issue
         if: ${{ steps.probe.outputs.created_issue_number != '' }}
@@ -105,7 +115,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
-        run: bun bin/report-health-incident.ts
+        run: |
+          set -euo pipefail
+          output="$(bun bin/report-health-incident.ts 2>&1 || true)"
+          printf '%s\n' "$output"
+          issue_number="$(printf '%s\n' "$output" | sed -n 's/^created_issue_number=\([0-9][0-9]*\)$/\1/p')"
+          if [ -n "$issue_number" ]; then
+            echo "created_issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Dispatch auto-drive for a new health issue
         if: ${{ steps.report.outputs.created_issue_number != '' }}

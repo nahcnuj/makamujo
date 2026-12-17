@@ -5,12 +5,10 @@
  * this only reports what it already measured, including silence detection.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { appendGithubOutput } from "../lib/application/githubActionsOutput";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
   type HealthAlert,
-  type HealthNotifier,
 } from "../lib/application/healthNotification";
 
 const env = process.env;
@@ -47,6 +45,7 @@ const alert: HealthAlert = {
 };
 
 const webhook = createWebhookNotifier({ url: env.MAKAMUJO_HEALTH_WEBHOOK_URL });
+let createdIssueNumber: number | undefined;
 const issue = createHealthIssueNotifier({
   repo: env.GH_REPO,
   runUrl:
@@ -54,12 +53,14 @@ const issue = createHealthIssueNotifier({
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
   onIssueCreated: (issueNumber) => {
-    appendGithubOutput(env, "created_issue_number", String(issueNumber));
+    createdIssueNumber = issueNumber;
   },
 });
-const notify: HealthNotifier = async (healthAlert: HealthAlert) => {
-  await webhook(healthAlert);
-  await issue(healthAlert);
-};
 
-await notify(alert);
+await webhook(alert);
+await issue(alert);
+
+if (createdIssueNumber !== undefined) {
+  console.log(`[INFO] health issue created: #${createdIssueNumber}`);
+  console.log(`created_issue_number=${createdIssueNumber}`);
+}
