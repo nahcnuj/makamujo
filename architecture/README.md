@@ -431,10 +431,12 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   「測定済みの異常」だけを再起動対象にするため、健康な配信や未測定の異常には
   触らない。実行は SSH で
   表示 (`makamujo-xvfb`) → ゲームブラウザ (`makamujo-browser`) → OBS
-  (`makamujo-obs`) を再起動する。プロセス内の watchdog は曖昧な静止を回復しない
-  方針を維持したまま、外から測った本物の異常だけを即時の回復に使う。unit 列は
-  watchdog の deepest rung から配信サーバ (`makamujo-screen`) を除いたもので、
+  (`makamujo-obs`) → 配信サーバ (`makamujo-screen`) を再起動する。プロセス内の
+  watchdog は曖昧な静止を回復しない方針を維持したまま、外から測った本物の異常
+  だけを即時の回復に使う。unit 列は watchdog の deepest rung と同じで、
   `composition/streamRecovery.ts` が判定と SSH コマンドの組み立てを純関数にする。
+  配信サーバは末尾（watchdog は自プロセス内なので最後にしか触れないが、SSH 経路
+  では安全に再起動できる）。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
