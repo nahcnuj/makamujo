@@ -7,12 +7,12 @@
  * first incident creates it, later checks append a comment, and a human closes
  * it once the broadcast is healthy again.
  *
- * When a new issue is created, the notifier returns its issue number so the
- * caller (the workflow) can dispatch auto-drive for it.
+ * When a new issue is created, the notifier reports its number via
+ * `onIssueCreated` so the calling workflow can dispatch auto-drive.
  */
 
 import { execFile } from "node:child_process";
-import type { HealthAlert } from "./healthNotification";
+import type { HealthAlert, HealthNotifier } from "./healthNotification";
 
 export const HEALTH_ISSUE_MARKER_PREFIX = "<!-- makamujo-health-alert:";
 
@@ -25,6 +25,7 @@ export interface HealthIssueNotifierOptions {
   runUrl?: string;
   gh?: GhCommand;
   log?: Pick<Console, "log" | "warn" | "error">;
+  onIssueCreated?: (issueNumber: number) => void | Promise<void>;
 }
 
 export interface FormattedHealthIssue {
@@ -95,25 +96,19 @@ export const parseIssueNumberFromUrl = (value: string): number | undefined => {
   return Number.isInteger(number) && number > 0 ? number : undefined;
 };
 
-export type HealthIssueNotifier = (
-  alert: HealthAlert,
-) => Promise<number | undefined>;
-
 /**
  * Build a notifier that reuses an open issue for the same alert kind. Failures
  * are logged, not thrown: the probe result is the source of truth and a broken
- * notification path must not hide it. Returns the issue number only when a new
- * issue was created, so the caller can trigger follow-up automation (e.g.
- * dispatch auto-drive from the workflow).
+ * notification path must not hide it.
  */
 export const createHealthIssueNotifier = (
   options: HealthIssueNotifierOptions = {},
-): HealthIssueNotifier => {
+): HealthNotifier => {
   const repo = options.repo ?? process.env.GH_REPO ?? "";
   const runUrl = resolveRunUrl(options);
   const gh = options.gh ?? defaultGh;
   const log = options.log ?? console;
-  return async (alert: HealthAlert): Promise<number | undefined> => {
+  return async (alert: HealthAlert): Promise<void> => {
     const { marker, title, body } = formatHealthIssue(alert, { runUrl });
     try {
       const listed = await gh([
@@ -145,7 +140,7 @@ export const createHealthIssueNotifier = (
         log.log?.(
           `[INFO] commented on the existing health issue #${existing.number}`,
         );
-        return undefined;
+        return;
       }
       const created = await gh([
         "issue",
@@ -163,16 +158,24 @@ export const createHealthIssueNotifier = (
 
       const issueNumber = parseIssueNumberFromUrl(created.stdout);
       if (issueNumber === undefined) {
-        log.warn?.("[WARN] could not determine created health issue number");
-        return undefined;
+        log.warn?.(
+          "[WARN] could not determine created health issue number; skipping auto-drive dispatch",
+        );
+        return;
       }
-      return issueNumber;
+      try {
+        await options.onIssueCreated?.(issueNumber);
+      } catch (error) {
+        log.error?.(
+          "[ERROR] failed to handle newly created health issue:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     } catch (error) {
       log.error?.(
         "[ERROR] failed to report the health incident as a GitHub issue:",
         error instanceof Error ? error.message : String(error),
       );
-      return undefined;
     }
   };
 };

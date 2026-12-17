@@ -4,7 +4,7 @@
  * (ssh / gh / the webhook) live behind the ports of the composition and
  * application modules; this file is only the production wiring.
  */
-import { appendFile } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -39,14 +39,16 @@ const issue = createHealthIssueNotifier({
     env.GITHUB_SERVER_URL !== undefined && env.GITHUB_RUN_ID !== undefined
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
+  onIssueCreated: (issueNumber) => {
+    const outputPath = env.GITHUB_OUTPUT;
+    if (outputPath !== undefined && outputPath.length > 0) {
+      appendFileSync(outputPath, `created_issue_number=${issueNumber}\n`);
+    }
+  },
 });
-let createdIssueNumber: number | undefined;
 const notify: HealthNotifier = async (alert: HealthAlert): Promise<void> => {
   await webhook(alert);
-  const number = await issue(alert);
-  if (number !== undefined) {
-    createdIssueNumber = number;
-  }
+  await issue(alert);
 };
 
 const result = await runRemoteHealthCheck({
@@ -57,13 +59,4 @@ const result = await runRemoteHealthCheck({
   retryDelayMs:
     Number.parseInt(env.REMOTE_HEALTH_RETRY_MS ?? "5000", 10) || 5_000,
 });
-
-if (createdIssueNumber !== undefined) {
-  const output = env.GITHUB_OUTPUT;
-  if (output !== undefined && output.length > 0) {
-    await appendFile(output, `issue_number=${createdIssueNumber}\n`);
-  }
-  console.log(`[INFO] health issue created: #${createdIssueNumber}`);
-}
-
 process.exitCode = result.ok ? 0 : 1;

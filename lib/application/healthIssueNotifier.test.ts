@@ -47,8 +47,9 @@ describe("parseIssueNumberFromUrl", () => {
 });
 
 describe("createHealthIssueNotifier", () => {
-  it("opens one issue for a new alert kind and returns the issue number", async () => {
+  it("opens one issue for a new alert kind and reports its number", async () => {
     const calls: string[][] = [];
+    const created: number[] = [];
     const gh: GhCommand = async (args) => {
       calls.push([...args]);
       if (args[1] === "list") return { stdout: "[]", stderr: "" };
@@ -65,20 +66,24 @@ describe("createHealthIssueNotifier", () => {
       runUrl: "https://example/run/1",
       gh,
       log: { log: () => {}, warn: () => {}, error: () => {} },
+      onIssueCreated: (n) => {
+        created.push(n);
+      },
     });
 
-    const created = await notifier(alert);
+    await notifier(alert);
 
-    expect(created).toBe(42);
     expect(calls).toHaveLength(2);
     expect(calls[0]?.slice(0, 3)).toEqual(["issue", "list", "--repo"]);
     expect(calls[1]?.slice(0, 2)).toEqual(["issue", "create"]);
     expect(calls[1]).toContain("bug");
+    expect(created).toEqual([42]);
   });
 
   it("comments on the existing open issue instead of filing a duplicate", async () => {
     const marker = formatHealthIssue(alert).marker;
     const calls: string[][] = [];
+    const created: number[] = [];
     const gh: GhCommand = async (args) => {
       calls.push([...args]);
       if (args[1] === "list") {
@@ -93,18 +98,22 @@ describe("createHealthIssueNotifier", () => {
       repo: "nahcnuj/makamujo",
       gh,
       log: { log: () => {}, warn: () => {}, error: () => {} },
+      onIssueCreated: (n) => {
+        created.push(n);
+      },
     });
 
-    const created = await notifier(alert);
+    await notifier(alert);
 
-    expect(created).toBeUndefined();
     expect(calls).toHaveLength(2);
     expect(calls[1]?.slice(0, 3)).toEqual(["issue", "comment", "7"]);
+    expect(created).toEqual([]);
   });
 
-  it("returns undefined when the created issue number cannot be parsed", async () => {
+  it("does not report a created issue when the number cannot be parsed", async () => {
     const calls: string[][] = [];
     const warnings: string[] = [];
+    const created: number[] = [];
     const gh: GhCommand = async (args) => {
       calls.push([...args]);
       if (args[1] === "list") return { stdout: "[]", stderr: "" };
@@ -118,15 +127,50 @@ describe("createHealthIssueNotifier", () => {
         warn: (...args: unknown[]) => warnings.push(args.join(" ")),
         error: () => {},
       },
+      onIssueCreated: (n) => {
+        created.push(n);
+      },
     });
 
-    const created = await notifier(alert);
+    await notifier(alert);
 
-    expect(created).toBeUndefined();
     expect(calls).toHaveLength(2);
     expect(calls[1]?.slice(0, 2)).toEqual(["issue", "create"]);
-    expect(warnings.join("\n")).toContain(
-      "could not determine created health issue number",
+    expect(created).toEqual([]);
+    expect(warnings.join("\n")).toContain("skipping auto-drive dispatch");
+  });
+
+  it("logs an onIssueCreated failure without throwing", async () => {
+    const calls: string[][] = [];
+    const errors: string[] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") {
+        return {
+          stdout: "https://github.com/nahcnuj/makamujo/issues/42\n",
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: {
+        log: () => {},
+        warn: () => {},
+        error: (...args: unknown[]) => errors.push(args.join(" ")),
+      },
+      onIssueCreated: () => {
+        throw new Error("handler failed");
+      },
+    });
+
+    await expect(notifier(alert)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(errors.join("\n")).toContain(
+      "failed to handle newly created health issue",
     );
   });
 

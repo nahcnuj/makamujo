@@ -64,16 +64,14 @@ jobs:
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/remote-health-check.ts
 
-      - name: Dispatch auto-drive for a newly created health issue
-        if: steps.probe.outputs.issue_number != ''
+      - name: Dispatch auto-drive for a new health issue
+        if: ${{ steps.probe.outputs.created_issue_number != '' }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ steps.probe.outputs.issue_number }}
-        run: |
-          set -euo pipefail
-          echo "dispatching auto-drive for $GH_REPO#$ISSUE_NUMBER"
-          gh workflow run auto-drive.yml --repo "$GH_REPO" -f "number=$ISSUE_NUMBER"
+          ISSUE_NUMBER: ${{ steps.probe.outputs.created_issue_number }}
+        run: gh workflow run auto-drive.yml --repo "$GH_REPO" -f number="$ISSUE_NUMBER"
 
   delivered-stream:
     name: Delivered picture and audio
@@ -109,13 +107,11 @@ jobs:
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/report-health-incident.ts
 
-      - name: Dispatch auto-drive for a newly created health issue
-        if: steps.report.outputs.issue_number != ''
+      - name: Dispatch auto-drive for a new health issue
+        if: ${{ steps.report.outputs.created_issue_number != '' }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ steps.report.outputs.issue_number }}
-        run: |
-          set -euo pipefail
-          echo "dispatching auto-drive for $GH_REPO#$ISSUE_NUMBER"
-          gh workflow run auto-drive.yml --repo "$GH_REPO" -f "number=$ISSUE_NUMBER"
+          ISSUE_NUMBER: ${{ steps.report.outputs.created_issue_number }}
+        run: gh workflow run auto-drive.yml --repo "$GH_REPO" -f number="$ISSUE_NUMBER"
