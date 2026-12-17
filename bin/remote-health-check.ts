@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
 /**
  * Entry point for the scheduled remote health workflow. External commands
  * (ssh / gh / the webhook) live behind the ports of the composition and
  * application modules; this file is only the production wiring.
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   createSshProbe,
   runRemoteHealthCheck,
@@ -14,7 +15,6 @@ import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifie
 import {
   createWebhookNotifier,
   type HealthAlert,
-  type HealthNotifier,
 } from "../lib/application/healthNotification";
 
 const env = process.env;
@@ -39,9 +39,13 @@ const issue = createHealthIssueNotifier({
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
 });
-const notify: HealthNotifier = async (alert: HealthAlert): Promise<void> => {
+let createdIssueNumber: number | undefined;
+const notify = async (alert: HealthAlert): Promise<void> => {
   await webhook(alert);
-  await issue(alert);
+  const number = await issue(alert);
+  if (number !== undefined) {
+    createdIssueNumber = number;
+  }
 };
 
 const result = await runRemoteHealthCheck({
@@ -52,4 +56,24 @@ const result = await runRemoteHealthCheck({
   retryDelayMs:
     Number.parseInt(env.REMOTE_HEALTH_RETRY_MS ?? "5000", 10) || 5_000,
 });
+
+const resolveGithubOutputPath = (
+  raw: string | undefined,
+): string | undefined => {
+  if (raw === undefined) return undefined;
+  const base = env.RUNNER_TEMP;
+  if (base === undefined) return undefined;
+  const baseResolved = resolve(base);
+  const resolved = resolve(raw);
+  if (!resolved.startsWith(`${baseResolved}${sep}`)) {
+    return undefined;
+  }
+  return resolved;
+};
+
+const outputPath = resolveGithubOutputPath(env.GITHUB_OUTPUT);
+if (outputPath !== undefined && createdIssueNumber !== undefined) {
+  appendFileSync(outputPath, `issue_number=${createdIssueNumber}\n`, "utf8");
+}
+
 process.exitCode = result.ok ? 0 : 1;
