@@ -14,6 +14,7 @@ const TABLE = [
   "tokens <modelPath> [--sort]",
   "search <modelPath> <query>",
   "transitions <modelPath> <word> [-d]",
+  "buzzwords <modelPath> [--limit] [--format] [--show-criteria]",
 ];
 
 /** 表のどこかで宣言されているオプションの名前。 */

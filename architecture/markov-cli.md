@@ -57,6 +57,8 @@ Commands:
   tokens <modelPath> [--sort]                              per-token statistics as CSV
   search <modelPath> <query>                               tokens containing the query, as CSV
   transitions <modelPath> <word> [-d]                      transitions around a word as CSV
+  buzzwords <modelPath> [--limit] [--format] [--show-criteria]
+                                                           extract buzzword-award nominees from model stats
 ```
 
 コマンドごとの表は `bun run markov <command> --help` に出る。`search` はオプションを

@@ -8,6 +8,7 @@
  * `bun run markov <command> --help` に出る表は各コマンドの `options` から作られる。
  */
 import type { Command } from "./command";
+import { buzzwords } from "./commands/buzzwords";
 import { corpus } from "./commands/corpus";
 import { decrementPhrase } from "./commands/decrementPhrase";
 import { search } from "./commands/search";
@@ -22,4 +23,5 @@ export const markovCommands: readonly Command[] = [
   tokens,
   search,
   transitions,
+  buzzwords,
 ];
