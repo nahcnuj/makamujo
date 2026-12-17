@@ -6,7 +6,7 @@ import { appendFileSync, readFileSync } from "node:fs";
  * application modules; this file is only the production wiring.
  */
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   createSshProbe,
   runRemoteHealthCheck,
@@ -54,10 +54,11 @@ const resolvePathUnderRunnerTemp = (
 ): string | undefined => {
   if (raw === undefined || raw.trim().length === 0) return undefined;
   const base = env.RUNNER_TEMP;
-  if (base === undefined) return undefined;
-  const root = `${resolve(base)}${sep}`;
+  if (base === undefined || base.trim().length === 0) return undefined;
+  const root = resolve(base);
   const resolved = resolve(root, raw);
-  if (!resolved.startsWith(root)) {
+  const rel = relative(root, resolved);
+  if (rel.length === 0 || rel.startsWith("..") || isAbsolute(rel)) {
     return undefined;
   }
   return resolved;
