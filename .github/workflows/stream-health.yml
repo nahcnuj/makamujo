@@ -64,6 +64,20 @@ jobs:
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/remote-health-check.ts
 
+      # When the host is reachable but app units are down, restart only those
+      # units over SSH. The health check is the authoritative external signal,
+      # and restarting is safe/idempotent; retrying on the next run is handled
+      # by the schedule the same way as delivered-stream recovery.
+      - name: Restart inactive app units
+        if: steps.probe.outcome == 'failure' && steps.probe.outputs.kind == 'service-down'
+        continue-on-error: true
+        env:
+          VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+          REMOTE_RECOVERY_SERVICES: ${{ steps.probe.outputs.inactive_services }}
+        run: bun bin/remote-restart-units.ts
+
       - name: Dispatch auto-drive for a new health issue
         if: steps.probe.outputs.issue_number != ''
         continue-on-error: true
