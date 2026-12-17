@@ -117,8 +117,7 @@ export const isCommentBrowserEndpointForProfile = (
  * resident browser recreates itself.
  */
 export type CommentBrowserCdpEndpointPresence =
-  | { live: false }
-  | { live: true; endpoint: CommentBrowserCdpEndpoint };
+  { live: false } | { live: true; endpoint: CommentBrowserCdpEndpoint };
 
 export const inspectCommentBrowserCdpEndpoint = (
   endpointPath: string,

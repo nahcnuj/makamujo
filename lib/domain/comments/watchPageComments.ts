@@ -36,13 +36,7 @@ export type RawWatchPageComment = {
 };
 
 export type WatchPageCommentKind =
-  | "chat"
-  | "operator"
-  | "nicoad"
-  | "gift"
-  | "cruise"
-  | "streamEnd"
-  | "system";
+  "chat" | "operator" | "nicoad" | "gift" | "cruise" | "streamEnd" | "system";
 
 const OPERATOR_TYPES = new Set(["operator", "operatorComment"]);
 const CHAT_TYPES = new Set(["normal", "transparent", "chat", ""]);

@@ -11,8 +11,7 @@ const pulseEnv: NodeJS.ProcessEnv = {
 };
 
 export type PlaybackOutcome =
-  | { played: true }
-  | { played: false; reason: string };
+  { played: true } | { played: false; reason: string };
 
 type PlayerFailure = {
   code?: unknown;
