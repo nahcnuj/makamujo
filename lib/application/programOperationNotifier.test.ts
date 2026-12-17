@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { createProgramOperationNotifier } from "./programOperationNotifier";
 import type { ProgramReport } from "../domain/program/report";
+import { createProgramOperationNotifier } from "./programOperationNotifier";
 
 const report: ProgramReport = {
   id: "program-1-report-1",
