@@ -8,24 +8,24 @@ import {
 } from "./schedule";
 
 const yearlyRule: ProgramScheduleRule = {
-  id: "yearly-buzzword",
-  title: "年末流行語大賞",
-  description: "今年の流行語を振り返る定例企画",
-  month: 12,
-  day: 31,
-  hour: 21,
+  id: "yearly-example",
+  title: "定例企画の例",
+  description: "スケジュール機構を確認するための架空の定例企画",
+  month: 11,
+  day: 15,
+  hour: 20,
   minute: 0,
-  durationMinutes: 30,
+  durationMinutes: 60,
   planLeadMs: 7 * 24 * 60 * 60_000,
   announcementLeadMs: 24 * 60 * 60_000,
 };
 
-const START_2026 = Date.UTC(2026, 11, 31, 21) - JST_OFFSET_MS;
+const START_2026 = Date.UTC(2026, 10, 15, 20) - JST_OFFSET_MS;
 
 describe("program schedule", () => {
   it("converts a JST yearly rule into an epoch millisecond start", () => {
     expect(occurrenceStartUtcMs(yearlyRule, 2026)).toBe(START_2026);
-    expect(new Date(START_2026).toISOString()).toBe("2026-12-31T12:00:00.000Z");
+    expect(new Date(START_2026).toISOString()).toBe("2026-11-15T11:00:00.000Z");
   });
 
   it("skips years where the given date does not exist", () => {
@@ -35,7 +35,7 @@ describe("program schedule", () => {
   });
 
   it("returns plan, announce, start and finish in chronological order", () => {
-    const now = START_2026 + 35 * 60_000;
+    const now = START_2026 + 65 * 60_000;
     const due = findDueProgramScheduleActions([yearlyRule], now, []);
     expect(due.map((action) => action.action)).toEqual([
       "plan",
@@ -46,11 +46,11 @@ describe("program schedule", () => {
     expect(due[0]?.dueAt).toBe(START_2026 - yearlyRule.planLeadMs);
     expect(due[1]?.dueAt).toBe(START_2026 - yearlyRule.announcementLeadMs);
     expect(due[2]?.dueAt).toBe(START_2026);
-    expect(due[3]?.dueAt).toBe(START_2026 + 30 * 60_000);
+    expect(due[3]?.dueAt).toBe(START_2026 + 60 * 60_000);
   });
 
   it("does not return actions already marked as completed", () => {
-    const now = START_2026 + 35 * 60_000;
+    const now = START_2026 + 65 * 60_000;
     const completed = [
       scheduleActionKey(yearlyRule.id, "plan", START_2026),
       scheduleActionKey(yearlyRule.id, "announce", START_2026),

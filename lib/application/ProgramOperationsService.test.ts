@@ -13,8 +13,8 @@ import {
 
 const START_AT = Date.UTC(2026, 11, 31, 21) - JST_OFFSET_MS;
 const RULE: ProgramScheduleRule = {
-  id: "yearly-buzzword",
-  title: "年末流行語大賞",
+  id: "yearly-example",
+  title: "定例企画の例",
   description: "今年の言葉を振り返る",
   month: 12,
   day: 31,
@@ -91,7 +91,7 @@ describe("ProgramOperationsService", () => {
     await harness.service.tick();
     expect(
       harness.service.getState().programs[0]?.announcementDraft?.headline,
-    ).toBe("まもなく「年末流行語大賞」が始まります");
+    ).toBe("まもなく「定例企画の例」が始まります");
     expect(harness.service.getSnapshot().pendingApprovals[0]?.gate).toBe(
       "announcement",
     );
@@ -100,11 +100,9 @@ describe("ProgramOperationsService", () => {
     harness.setNow(START_AT);
     await harness.service.tick();
     expect(harness.service.getState().programs[0]?.phase).toBe("running");
-    expect(harness.published.at(-1)?.headline).toBe(
-      "「年末流行語大賞」開催中！",
-    );
+    expect(harness.published.at(-1)?.headline).toBe("「定例企画の例」開催中！");
     expect(harness.spoken).toEqual([
-      "ただいまから「年末流行語大賞」を始めます。",
+      "ただいまから「定例企画の例」を始めます。",
     ]);
 
     harness.setNow(START_AT + 30 * 60_000);

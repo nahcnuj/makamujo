@@ -5,7 +5,7 @@ import { createProgramReport, formatProgramReport } from "./report";
 const record = {
   ...createProgramRecord({
     id: "program-1",
-    title: "年末流行語大賞",
+    title: "定例企画の例",
     description: "定例企画",
     at: 1_000,
   }),
@@ -25,7 +25,7 @@ describe("program report", () => {
     expect(report).toMatchObject({
       programId: "program-1",
       outcome: "completed",
-      headline: "「年末流行語大賞」が完了しました",
+      headline: "「定例企画の例」が完了しました",
       anomalies: [],
     });
     expect(report.details).toContain(

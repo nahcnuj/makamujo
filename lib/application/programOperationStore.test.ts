@@ -43,14 +43,14 @@ describe("programOperationStore", () => {
     const path = join(dir, "nested", PROGRAM_OPERATION_STATE_BASENAME);
     const program = createProgramRecord({
       id: "program-1",
-      title: "年末流行語大賞",
+      title: "定例企画の例",
       description: "定例",
       at: 1_000,
       scheduleKey: "yearly:1",
     });
     const state = {
       programs: [program],
-      completedScheduleActions: ["plan:yearly-buzzword:1"],
+      completedScheduleActions: ["plan:yearly-example:1"],
       reports: [
         {
           id: "report-1",

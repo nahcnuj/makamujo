@@ -12,7 +12,7 @@ const snapshot: ProgramOperationSnapshot = {
   pendingApprovals: [
     {
       programId: "program-1",
-      title: "年末流行語大賞",
+      title: "定例企画の例",
       gate: "plan",
       targetPhase: "preparing",
       headline: "承認してください",

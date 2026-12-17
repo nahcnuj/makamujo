@@ -10,9 +10,9 @@ const snapshot: ProgramOperationSnapshot = {
     {
       id: "program-1-report-9000",
       programId: "program-1",
-      title: "年末流行語大賞",
+      title: "定例企画の例",
       outcome: "needsAttention",
-      headline: "「年末流行語大賞」に確認が必要です",
+      headline: "「定例企画の例」に確認が必要です",
       details: "経過: preparing → announced",
       anomalies: ["告知の承認が間に合わず開始できませんでした"],
       at: 9_000,
@@ -21,12 +21,12 @@ const snapshot: ProgramOperationSnapshot = {
   pendingApprovals: [
     {
       programId: "program-1",
-      title: "年末流行語大賞",
+      title: "定例企画の例",
       gate: "announcement",
       targetPhase: "announced",
       headline: "告知の承認をお願いします",
       announcementDraft: {
-        headline: "まもなく「年末流行語大賞」が始まります",
+        headline: "まもなく「定例企画の例」が始まります",
         speech: "まもなく始まります",
       },
     },
@@ -37,11 +37,11 @@ describe("ProgramOperationsPanel", () => {
   it("renders pending approvals with the draft and an anomaly report", () => {
     const html = renderToString(<ProgramOperationsPanel snapshot={snapshot} />);
     expect(html).toContain("data-program-operations");
-    expect(html).toContain("年末流行語大賞 / 告知の承認");
-    expect(html).toContain("まもなく「年末流行語大賞」が始まります");
+    expect(html).toContain("定例企画の例 / 告知の承認");
+    expect(html).toContain("まもなく「定例企画の例」が始まります");
     expect(html).toContain('data-approve="program-1:announcement"');
     expect(html).toContain("⚠️");
-    expect(html).toContain("「年末流行語大賞」に確認が必要です");
+    expect(html).toContain("「定例企画の例」に確認が必要です");
   });
 
   it("renders an empty state without an approval", () => {

@@ -8,7 +8,7 @@ import { createProgramRecord } from "./lifecycle";
 
 const record = createProgramRecord({
   id: "program-1",
-  title: "年末流行語大賞",
+  title: "定例企画の例",
   description: "定例企画",
   at: 1_000,
 });
@@ -22,8 +22,8 @@ describe("program announcement", () => {
     expect(announcement).toMatchObject({
       programId: "program-1",
       phase: "running",
-      headline: "「年末流行語大賞」開催中！",
-      speech: "ただいまから「年末流行語大賞」を始めます。",
+      headline: "「定例企画の例」開催中！",
+      speech: "ただいまから「定例企画の例」を始めます。",
       at: 10_000,
     });
   });
@@ -35,11 +35,9 @@ describe("program announcement", () => {
       10_000,
       "コメント198件",
     );
-    expect(announcement?.headline).toBe(
-      "「年末流行語大賞」終了：コメント198件",
-    );
+    expect(announcement?.headline).toBe("「定例企画の例」終了：コメント198件");
     expect(announcement?.speech).toBe(
-      "「年末流行語大賞」が終わりました。コメント198件",
+      "「定例企画の例」が終わりました。コメント198件",
     );
     expect(announcement?.summary).toBe("コメント198件");
   });

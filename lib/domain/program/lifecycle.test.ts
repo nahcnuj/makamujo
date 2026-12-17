@@ -12,23 +12,23 @@ import {
 
 const planning = createProgramRecord({
   id: "program-1",
-  title: "  年末流行語大賞  ",
+  title: "  定例企画の例  ",
   description: " 今年の言葉を振り返る ",
   at: 1_000,
-  scheduleKey: "yearly:2026-12-31T12:00:00.000Z",
+  scheduleKey: "yearly:2026-11-15T11:00:00.000Z",
   scheduledStartAt: 1_800_000,
   scheduledEndAt: 1_830_000,
 });
 
 describe("program lifecycle", () => {
   it("creates a planning record with normalized text and history", () => {
-    expect(planning.title).toBe("年末流行語大賞");
+    expect(planning.title).toBe("定例企画の例");
     expect(planning.description).toBe("今年の言葉を振り返る");
     expect(planning.phase).toBe("planning");
     expect(planning.history).toEqual([
       { at: 1_000, to: "planning", actor: "agent" },
     ]);
-    expect(planning.scheduleKey).toBe("yearly:2026-12-31T12:00:00.000Z");
+    expect(planning.scheduleKey).toBe("yearly:2026-11-15T11:00:00.000Z");
   });
 
   it("requires a human gate for planning to preparation", () => {
