@@ -15,6 +15,7 @@
 export type SshFailureKind =
   | "banner-timeout"
   | "tcp-timeout"
+  | "connection-refused"
   | "dns-failure"
   | "authentication"
   | "host-key"
@@ -26,6 +27,8 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
     "port 22 answered but sshd sent no banner: the host may be wedged or overloaded. Check the provider console; after a reboot verify sshd and tailscaled.",
   "tcp-timeout":
     "no answer on port 22: check the host power state and its last seen time in the Tailscale admin console.",
+  "connection-refused":
+    "the host answered on the network but refused port 22: check that sshd is running, that it listens on port 22, and that no firewall is rejecting the connection.",
   "dns-failure":
     "the tailnet name did not resolve: check tailscaled on the host and the Tailscale admin console before retrying.",
   authentication:
@@ -62,9 +65,9 @@ export const classifySshFailure = (error: string): SshFailureKind => {
   ) {
     return "host-key";
   }
+  if (text.includes("connection refused")) return "connection-refused";
   if (
     text.includes("connection timed out") ||
-    text.includes("connection refused") ||
     text.includes("no route to host") ||
     text.includes("timed out")
   ) {
@@ -97,6 +100,12 @@ const peerMatchesHost = (
   });
 };
 
+const peerEntries = (peers: unknown): unknown[] => {
+  if (Array.isArray(peers)) return peers;
+  if (isRecord(peers)) return Object.values(peers);
+  return [];
+};
+
 /**
  * Find the streaming host in `tailscale status --json`. Malformed or partial
  * output is not an incident of its own, so it simply yields no peer state.
@@ -107,8 +116,8 @@ export const parseTailnetPeer = (
 ): TailnetPeerState | undefined => {
   try {
     const parsed: unknown = JSON.parse(json);
-    if (!isRecord(parsed) || !Array.isArray(parsed.Peer)) return undefined;
-    const peer = parsed.Peer.find(
+    if (!isRecord(parsed)) return undefined;
+    const peer = peerEntries(parsed.Peer).find(
       (candidate) => isRecord(candidate) && peerMatchesHost(candidate, host),
     );
     if (!isRecord(peer)) return undefined;

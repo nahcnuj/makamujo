@@ -89,8 +89,22 @@ const result = await runRemoteHealthCheck({
 });
 
 const outputPath = resolvePathUnderRunnerTemp(env.GITHUB_OUTPUT);
-if (outputPath !== undefined && createdIssueNumber !== undefined) {
-  appendFileSync(outputPath, `issue_number=${createdIssueNumber}\n`, "utf8");
+if (outputPath !== undefined) {
+  const lines: string[] = [];
+  if (createdIssueNumber !== undefined) {
+    lines.push(`issue_number=${createdIssueNumber}`);
+  }
+  if (result.kind !== undefined) {
+    lines.push(`kind=${result.kind}`);
+  }
+  if ((result.lastResult?.inactiveServices.length ?? 0) > 0) {
+    lines.push(
+      `inactive_services=${(result.lastResult?.inactiveServices ?? []).join(",")}`,
+    );
+  }
+  if (lines.length > 0) {
+    appendFileSync(outputPath, `${lines.join("\n")}\n`, "utf8");
+  }
 }
 
 process.exitCode = result.ok ? 0 : 1;

@@ -18,6 +18,14 @@ describe("classifySshFailure", () => {
     ).toBe("tcp-timeout");
   });
 
+  it("classifies a connection refused separately from a timeout", () => {
+    expect(
+      classifySshFailure(
+        "ssh: connect to host 100.115.123.122 port 22: Connection refused",
+      ),
+    ).toBe("connection-refused");
+  });
+
   it("classifies DNS, credential and host-key failures", () => {
     expect(
       classifySshFailure(
@@ -39,20 +47,20 @@ describe("classifySshFailure", () => {
 
 describe("parseTailnetPeer", () => {
   const status = JSON.stringify({
-    Peer: [
-      {
+    Peer: {
+      "nodekey:other": {
         HostName: "other-box",
         DNSName: "other-box.tailc6ec6a.ts.net.",
         Online: true,
       },
-      {
+      "nodekey:target": {
         HostName: "x162-43-32-60",
         DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
         Online: false,
         LastSeen: "2026-12-17T18:20:00Z",
         OS: "linux",
       },
-    ],
+    },
   });
 
   it("finds the host by its tailnet name and keeps the useful fields", () => {
