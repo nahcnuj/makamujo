@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { HealthAlert } from "../lib/application/healthNotification";
 import {
+  buildSshArgs,
   createSshProbe,
   DEFAULT_REMOTE_SERVICE_UNITS,
   type RemoteCommand,
@@ -194,5 +195,43 @@ describe("runRemoteHealthCheck", () => {
 
     expect(result.ok).toBe(false);
     expect(alerts[0]?.detail).toContain("runner exploded");
+  });
+});
+
+describe("buildSshArgs", () => {
+  it("uses the trimmed user, deploy key and a bounded connect timeout", () => {
+    const args = buildSshArgs({
+      host: "vps.example",
+      user: " deploy ",
+      keyPath: "/home/runner/.ssh/id_deploy",
+      sshTimeoutMs: 25_000,
+    });
+    expect(args).toEqual([
+      "-i",
+      "/home/runner/.ssh/id_deploy",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=25",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "deploy@vps.example",
+    ]);
+  });
+
+  it("defaults to root without a key", () => {
+    expect(buildSshArgs({ host: "vps.example" })).toEqual([
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=10",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "root@vps.example",
+    ]);
   });
 });

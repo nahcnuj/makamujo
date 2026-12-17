@@ -436,7 +436,16 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   だけを即時の回復に使う。unit 列は watchdog の deepest rung と同じで、
   `composition/streamRecovery.ts` が判定と SSH コマンドの組み立てを純関数にする。
   配信サーバは末尾（watchdog は自プロセス内なので最後にしか触れないが、SSH 経路
-  では安全に再起動できる）。
+  では安全に再起動できる）。ただし CD や回復でアプリ unit を起動し直した直後は
+  新しい OBS / ブラウザが立ち上がる途中で 24 fps に届かず、音声と media clock だけ
+  が進む「暖機中の低 fps」になる（2026-12-18 01:50 の #1815 は CD が unit を
+  起動して 25 秒後に測った 9〜14 fps を異常と誤検知し、そのまま再起動を重ねた）。
+  `composition/restartWarmup.ts` が unit の `ActiveEnterTimestamp` を SSH で読み、
+  全 unit が active かつ直近 3 分以内に起動していれば健診の検知を報告も回復も
+  せず次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
+  `.github/workflows/stream-health.yml` が report / recover を抑止する）。
+  読み取りに失敗したときは `defer` を書かず従来どおり報告する（本当の異常を
+  隠さない）。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、

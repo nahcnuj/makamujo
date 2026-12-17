@@ -28,6 +28,35 @@ export type RemoteCommand = (
   args: readonly string[],
 ) => Promise<{ stdout: string; stderr: string }>;
 
+export interface SshArgsOptions {
+  host: string;
+  user?: string;
+  keyPath?: string;
+  sshTimeoutMs?: number;
+}
+
+/**
+ * SSH connection arguments shared by every remote probe / recovery command:
+ * deploy key, batch mode, bounded connect timeout and no host-key bookkeeping.
+ */
+export const buildSshArgs = (options: SshArgsOptions): string[] => {
+  const user = options.user?.trim() || "root";
+  const keyPath = options.keyPath ?? "";
+  const sshTimeoutMs = options.sshTimeoutMs ?? 10_000;
+  return [
+    ...(keyPath.length > 0 ? ["-i", keyPath] : []),
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    `ConnectTimeout=${Math.max(1, Math.round(sshTimeoutMs / 1000))}`,
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    `${user}@${options.host}`,
+  ];
+};
+
 export interface SshProbeOptions {
   host: string;
   user?: string;
@@ -73,22 +102,13 @@ export const createSshProbe = (
   options: SshProbeOptions,
 ): (() => Promise<RemoteProbeResult>) => {
   const run = options.command ?? defaultCommand;
-  const user = options.user?.trim() || "root";
-  const keyPath = options.keyPath ?? "";
   const serviceUnits = options.serviceUnits ?? DEFAULT_REMOTE_SERVICE_UNITS;
-  const sshTimeoutMs = options.sshTimeoutMs ?? 10_000;
-  const args = [
-    ...(keyPath.length > 0 ? ["-i", keyPath] : []),
-    "-o",
-    "BatchMode=yes",
-    "-o",
-    `ConnectTimeout=${Math.max(1, Math.round(sshTimeoutMs / 1000))}`,
-    "-o",
-    "StrictHostKeyChecking=no",
-    "-o",
-    "UserKnownHostsFile=/dev/null",
-    `${user}@${options.host}`,
-  ];
+  const args = buildSshArgs({
+    host: options.host,
+    user: options.user,
+    keyPath: options.keyPath,
+    sshTimeoutMs: options.sshTimeoutMs,
+  });
 
   return async (): Promise<RemoteProbeResult> => {
     try {
