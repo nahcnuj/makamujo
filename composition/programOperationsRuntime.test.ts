@@ -1,9 +1,13 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInMemoryProgramOperationStore } from "../lib/application/programOperationStore";
 import {
   DEFAULT_PROGRAM_OPERATIONS_CHECK_INTERVAL_MS,
   isProgramOperationsEnabled,
   resolveProgramOperationsIntervalMs,
+  startProgramOperationsFromEnvironment,
   startProgramOperationsRuntime,
 } from "./programOperationsRuntime";
 
@@ -43,5 +47,47 @@ describe("programOperationsRuntime", () => {
     );
     expect(runtime.service.getState().programs).toEqual([]);
     expect(() => runtime.stop()).not.toThrow();
+  });
+
+  it("stays off without starting a timer when disabled", () => {
+    const infos: string[] = [];
+    const runtime = startProgramOperationsFromEnvironment({
+      env: {},
+      speak: async () => {},
+      publish: () => {},
+      log: {
+        info: (...args) => infos.push(args.join(" ")),
+        log: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+    });
+    expect(runtime).toBeUndefined();
+    expect(infos.join("\n")).toContain("PROGRAM_OPERATIONS_ENABLED=1");
+  });
+
+  it("wires the file store when enabled and stops cleanly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "program-operations-wiring-"));
+    try {
+      const runtime = startProgramOperationsFromEnvironment({
+        env: { PROGRAM_OPERATIONS_ENABLED: "1" },
+        cwd: dir,
+        now: () => 1000,
+        speak: async () => {},
+        publish: () => {},
+        intervalMs: 60_000,
+        log: {
+          info: () => {},
+          log: () => {},
+          warn: () => {},
+          error: () => {},
+        },
+      });
+      expect(runtime).toBeDefined();
+      expect(runtime?.service.getState().programs).toEqual([]);
+      expect(() => runtime?.stop()).not.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

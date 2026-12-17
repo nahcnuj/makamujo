@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import type { ProgramReport } from "../domain/program/report";
-import { createProgramOperationNotifier } from "./programOperationNotifier";
+import { formatProgramReport } from "../domain/program/report";
+import {
+  createProgramOperationHealthAlert,
+  createProgramOperationNotifier,
+  formatProgramOperationAlert,
+  PROGRAM_OPERATION_ALERT_KIND,
+} from "./programOperationNotifier";
 
 const report: ProgramReport = {
   id: "program-1-report-1",
@@ -48,5 +54,24 @@ describe("createProgramOperationNotifier", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("[HEALTH-ALERT]");
     expect(errors[0]).toContain("program-operation");
+  });
+});
+
+describe("program operation alert mapping", () => {
+  it("maps a report to a program-operation alert", () => {
+    const alert = createProgramOperationHealthAlert(report);
+    expect(PROGRAM_OPERATION_ALERT_KIND).toBe("program-operation");
+    expect(alert.kind).toBe("program-operation");
+    expect(alert.summary).toBe(report.headline);
+    expect(alert.detail).toBe(formatProgramReport(report));
+    expect(alert.detectedAtMs).toBe(report.at);
+  });
+
+  it("formats the alert as a health alert line", () => {
+    const alert = createProgramOperationHealthAlert(report);
+    const line = formatProgramOperationAlert(alert);
+    expect(line).toContain("[HEALTH-ALERT]");
+    expect(line).toContain("program-operation");
+    expect(line).toContain(report.headline);
   });
 });

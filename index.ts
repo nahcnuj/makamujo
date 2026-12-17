@@ -34,10 +34,7 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
-import {
-  isProgramOperationsEnabled,
-  startProgramOperationsRuntime,
-} from "./composition/programOperationsRuntime";
+import { startProgramOperationsFromEnvironment } from "./composition/programOperationsRuntime";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
@@ -57,12 +54,6 @@ import {
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
-import type { ProgramOperationsService } from "./lib/application/ProgramOperationsService";
-import { createProgramOperationNotifier } from "./lib/application/programOperationNotifier";
-import {
-  createFileProgramOperationStore,
-  PROGRAM_OPERATION_STATE_BASENAME,
-} from "./lib/application/programOperationStore";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,
@@ -84,7 +75,6 @@ import {
   isProgramAnnouncementVisible,
   type ProgramAnnouncement,
 } from "./lib/domain/program/announcement";
-import { formatProgramReport } from "./lib/domain/program/report";
 import {
   assemblePublishedPayload,
   attachReplyTargetToPublished,
@@ -104,9 +94,8 @@ import { handleCatchAll } from "./src/frontendServer";
 
 let runtimeCleanedUp = false;
 let programOperationsRuntime:
-  | ReturnType<typeof startProgramOperationsRuntime>
+  | ReturnType<typeof startProgramOperationsFromEnvironment>
   | undefined;
-let programOperationsService: ProgramOperationsService | undefined;
 
 process.on("exit", exitHandler.bind(null, { cleanup: true }));
 process.on("SIGINT", signalHandler.bind(null, { exit: true }));
@@ -866,36 +855,17 @@ startIdleSpeechTimer(streamer, 1_000);
 // 経由で配信画面へ流す。外部依存はすべて port として差し替えている。
 // 定例企画のルールは各機能が供給する（年末の流行語大賞は別機能が持つ）。
 // 報告は journal と人間に届ける（MAKAMUJO_HEALTH_WEBHOOK_URL があれば webhook）。
-const programOperationsNotifier = createProgramOperationNotifier({
-  url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+programOperationsRuntime = startProgramOperationsFromEnvironment({
+  speak: (text) => streamer.speech(text),
+  publish: (announcement) => {
+    currentProgramAnnouncement = announcement;
+    broadcastCurrentPayloadLocal("onProgramOperation");
+  },
 });
-if (isProgramOperationsEnabled()) {
-  programOperationsRuntime = startProgramOperationsRuntime({
-    rules: [],
-    now: () => Date.now(),
-    store: createFileProgramOperationStore(
-      resolve(process.cwd(), "var", PROGRAM_OPERATION_STATE_BASENAME),
-    ),
-    speak: (text) => streamer.speech(text),
-    publish: (announcement) => {
-      currentProgramAnnouncement = announcement;
-      broadcastCurrentPayloadLocal("onProgramOperation");
-    },
-    report: async (report) => {
-      console.info(
-        `[INFO] program operation report: ${formatProgramReport(report)}`,
-      );
-      await programOperationsNotifier(report);
-    },
-  });
-  programOperationsService = programOperationsRuntime.service;
-  streamer.setProgramOperations(programOperationsService);
+if (programOperationsRuntime !== undefined) {
+  streamer.setProgramOperations(programOperationsRuntime.service);
   // 承認口は認証済みコンソールにだけ公開する（配信用 API には出さない）。
   setProgramOperationsApiService(() => streamer.programOperations);
-} else {
-  console.info(
-    "[INFO] program operations are disabled; set PROGRAM_OPERATIONS_ENABLED=1 to enable scheduled plans",
-  );
 }
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
