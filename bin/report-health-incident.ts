@@ -5,6 +5,7 @@
  * this only reports what it already measured, including silence detection.
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifier";
 import {
   createWebhookNotifier,
@@ -55,7 +56,21 @@ const issue = createHealthIssueNotifier({
 
 await webhook(alert);
 const issueNumber = await issue(alert);
-const outputPath = env.GITHUB_OUTPUT;
+const resolveGithubOutputPath = (
+  raw: string | undefined,
+): string | undefined => {
+  if (raw === undefined) return undefined;
+  const base = env.RUNNER_TEMP;
+  if (base === undefined) return undefined;
+  const baseResolved = resolve(base);
+  const resolved = resolve(raw);
+  if (!resolved.startsWith(`${baseResolved}${sep}`)) {
+    return undefined;
+  }
+  return resolved;
+};
+
+const outputPath = resolveGithubOutputPath(env.GITHUB_OUTPUT);
 if (outputPath !== undefined && issueNumber !== undefined) {
   appendFileSync(outputPath, `issue_number=${issueNumber}\n`, "utf8");
 }

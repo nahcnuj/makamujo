@@ -1,0 +1,2 @@
+{"task":"- [comment 4959139343 by github-advanced-security] ## CodeQL / Uncontrolled data used in path expression\\n\\nThis path depends on a [user-provided value](1).\\n\\n[Show more details](https://github.com/nahcnuj/makamujo/security/code-scanning/151)"}
+{"task":"- [comment 4959139353 by github-advanced-security] ## CodeQL / Uncontrolled data used in path expression\\n\\nThis path depends on a [user-provided value](1).\\n\\n[Show more details](https://github.com/nahcnuj/makamujo/security/code-scanning/152)"}
