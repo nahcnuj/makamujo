@@ -55,25 +55,39 @@ export interface DeliveredStreamEvidence {
 
 /**
  * True only for the anomaly the health check reported: the player kept
- * decoding audio and advancing its media clock while both picture regions
- * stayed below the healthy frame-rate floor. An aborted measurement
- * (`videoPlaying` / FPS missing) or a silent player is not a freeze we should
- * restart the host for.
+ * decoding audio and advancing its media clock while the delivered picture was
+ * unhealthy. The recovery script only runs after the external health check has
+ * already declared the stream unhealthy, so a genuinely healthy (>= 24 fps)
+ * picture never reaches this gate. We therefore restart when a measured
+ * frame-rate floor is below the healthy threshold, covering both a total freeze
+ * (0 fps) and a degraded/non-black picture (e.g. 7 fps) that reports
+ * `videoPlaying=false` / `gameScreenPlaying=false`. An aborted measurement
+ * (playing/FPS/clock missing) or a silent/stalled player is not something we
+ * should restart the host for.
  */
 export const shouldRecoverDeliveredStream = (
   evidence: DeliveredStreamEvidence,
 ): boolean => {
   const start = evidence.videoCurrentTimeStart;
   const end = evidence.videoCurrentTimeEnd;
-  return (
-    evidence.audioPlaying === true &&
-    evidence.videoPlaying === false &&
-    evidence.gameScreenPlaying === false &&
-    typeof evidence.videoMinFps === "number" &&
-    typeof evidence.gameMinFps === "number" &&
+  const videoFps = evidence.videoMinFps;
+  const gameFps = evidence.gameMinFps;
+  const clockAdvanced =
     typeof start === "number" &&
     typeof end === "number" &&
-    end - start > CLOCK_ADVANCE_MIN_SECONDS
+    end - start > CLOCK_ADVANCE_MIN_SECONDS;
+  const videoMeasured =
+    typeof evidence.videoPlaying === "boolean" && typeof videoFps === "number";
+  const gameMeasured =
+    typeof evidence.gameScreenPlaying === "boolean" &&
+    typeof gameFps === "number";
+  if (!videoMeasured || !gameMeasured) return false;
+  const videoUnhealthy = evidence.videoPlaying === false && videoFps < 24;
+  const gameUnhealthy = evidence.gameScreenPlaying === false && gameFps < 24;
+  return (
+    evidence.audioPlaying === true &&
+    clockAdvanced &&
+    (videoUnhealthy || gameUnhealthy)
   );
 };
 
