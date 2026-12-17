@@ -123,12 +123,14 @@ jobs:
         run: bun bin/report-health-incident.ts
 
       # The in-process watchdog can be blind to a broken composite (or refuse
-      # to restart an ambiguous non-black still). A fresh incident issue is
-      # external, authoritative evidence that the delivered picture is really
-      # broken. The deduped notifier emits it only once per outage, so this
-      # restarts the display stack at most once and cannot form a reboot loop.
-      - name: Recover a frozen delivered stream once
-        if: steps.report.outputs.issue_number != ''
+      # to restart an ambiguous non-black still). The health check is external,
+      # authoritative evidence that the delivered picture is really broken. Run
+      # recovery on every unhealthy detection: the script itself only restarts
+      # for a measured live freeze (audio playing, clock advancing, picture
+      # still) so a healthy stream is never touched, and retrying is needed when
+      # a single restart did not bring the picture back.
+      - name: Recover a frozen delivered stream
+        if: steps.stream-check.outcome == 'failure'
         continue-on-error: true
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
