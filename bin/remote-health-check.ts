@@ -38,6 +38,7 @@ const issue = createHealthIssueNotifier({
     env.GITHUB_SERVER_URL !== undefined && env.GITHUB_RUN_ID !== undefined
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
+  autoDriveWorkflow: env.MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW,
 });
 const notify: HealthNotifier = async (alert: HealthAlert): Promise<void> => {
   await webhook(alert);

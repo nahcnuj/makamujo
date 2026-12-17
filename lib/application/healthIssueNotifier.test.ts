@@ -90,4 +90,115 @@ describe("createHealthIssueNotifier", () => {
     await expect(notifier(alert)).resolves.toBeUndefined();
     expect(errors.join("\n")).toContain("not authenticated");
   });
+
+  it("dispatches auto-drive for a newly created issue", async () => {
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") {
+        return {
+          stdout: "https://github.com/nahcnuj/makamujo/issues/123\n",
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      autoDriveWorkflow: "auto-drive.yml",
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    await notifier(alert);
+
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toEqual([
+      "workflow",
+      "run",
+      "auto-drive.yml",
+      "--repo",
+      "nahcnuj/makamujo",
+      "-f",
+      "number=123",
+    ]);
+  });
+
+  it("does not dispatch auto-drive when commenting on an existing issue", async () => {
+    const marker = formatHealthIssue(alert).marker;
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") {
+        return {
+          stdout: JSON.stringify([{ number: 7, body: `old\n${marker}` }]),
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      autoDriveWorkflow: "auto-drive.yml",
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    await notifier(alert);
+
+    expect(calls).toHaveLength(2);
+    expect(calls.some((call) => call[0] === "workflow")).toBe(false);
+  });
+
+  it("warns and skips dispatch when the created issue number cannot be parsed", async () => {
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") return { stdout: "created\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      autoDriveWorkflow: "auto-drive.yml",
+      gh,
+      log: {
+        log: () => {},
+        warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+        error: () => {},
+      },
+    });
+
+    await notifier(alert);
+
+    expect(calls.some((call) => call[0] === "workflow")).toBe(false);
+    expect(warnings.join("\n")).toContain("could not determine its number");
+  });
+
+  it("logs a dispatch failure without throwing", async () => {
+    const errors: string[] = [];
+    const gh: GhCommand = async (args) => {
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") {
+        return { stdout: "https://github.com/x/y/issues/9\n", stderr: "" };
+      }
+      if (args[0] === "workflow") throw new Error("dispatch denied");
+      return { stdout: "", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      autoDriveWorkflow: "auto-drive.yml",
+      gh,
+      log: {
+        log: () => {},
+        warn: () => {},
+        error: (...args: unknown[]) => errors.push(args.join(" ")),
+      },
+    });
+
+    await expect(notifier(alert)).resolves.toBeUndefined();
+    expect(errors.join("\n")).toContain("dispatch denied");
+  });
 });

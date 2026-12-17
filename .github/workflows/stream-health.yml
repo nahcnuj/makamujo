@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: write
 
 concurrency:
   group: remote-stream-health
@@ -60,6 +61,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
+          MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW: auto-drive.yml
         run: bun bin/remote-health-check.ts
 
   delivered-stream:
@@ -93,4 +95,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
+          MAKAMUJO_HEALTH_AUTODRIVE_WORKFLOW: auto-drive.yml
         run: bun bin/report-health-incident.ts
