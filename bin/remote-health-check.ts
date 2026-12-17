@@ -39,9 +39,13 @@ const issue = createHealthIssueNotifier({
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
 });
+let createdIssueNumber: number | undefined;
 const notify: HealthNotifier = async (alert: HealthAlert): Promise<void> => {
   await webhook(alert);
-  await issue(alert);
+  const number = await issue(alert);
+  if (number !== undefined) {
+    createdIssueNumber = number;
+  }
 };
 
 const result = await runRemoteHealthCheck({
@@ -52,4 +56,13 @@ const result = await runRemoteHealthCheck({
   retryDelayMs:
     Number.parseInt(env.REMOTE_HEALTH_RETRY_MS ?? "5000", 10) || 5_000,
 });
+
+if (createdIssueNumber !== undefined) {
+  const output = env.GITHUB_OUTPUT;
+  if (output !== undefined && output.length > 0) {
+    await Bun.write(output, `issue_number=${createdIssueNumber}\n`);
+  }
+  console.log(`[INFO] health issue created: #${createdIssueNumber}`);
+}
+
 process.exitCode = result.ok ? 0 : 1;

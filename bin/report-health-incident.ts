@@ -9,7 +9,6 @@ import { createHealthIssueNotifier } from "../lib/application/healthIssueNotifie
 import {
   createWebhookNotifier,
   type HealthAlert,
-  type HealthNotifier,
 } from "../lib/application/healthNotification";
 
 const env = process.env;
@@ -53,9 +52,14 @@ const issue = createHealthIssueNotifier({
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
 });
-const notify: HealthNotifier = async (healthAlert: HealthAlert) => {
-  await webhook(healthAlert);
-  await issue(healthAlert);
-};
 
-await notify(alert);
+await webhook(alert);
+const createdIssueNumber = await issue(alert);
+
+if (createdIssueNumber !== undefined) {
+  const output = env.GITHUB_OUTPUT;
+  if (output !== undefined && output.length > 0) {
+    await Bun.write(output, `issue_number=${createdIssueNumber}\n`);
+  }
+  console.log(`[INFO] health issue created: #${createdIssueNumber}`);
+}
