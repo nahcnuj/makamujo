@@ -1217,9 +1217,7 @@ export function wasAdvertisementShown(motion: MotionSamples): boolean {
 
 /** Why one probing window has to be discarded instead of judged. */
 export type MeasurementRetryReason =
-  | "video-disappeared"
-  | "advertisement"
-  | "unusable";
+  "video-disappeared" | "advertisement" | "unusable";
 
 /**
  * Why this measurement must be thrown away and taken again, or `null` when
