@@ -49,9 +49,23 @@ const notify = async (alert: HealthAlert): Promise<void> => {
   }
 };
 
+const resolvePathUnderRunnerTemp = (
+  raw: string | undefined,
+): string | undefined => {
+  if (raw === undefined || raw.trim().length === 0) return undefined;
+  const base = env.RUNNER_TEMP;
+  if (base === undefined) return undefined;
+  const root = `${resolve(base)}${sep}`;
+  const resolved = resolve(root, raw);
+  if (!resolved.startsWith(root)) {
+    return undefined;
+  }
+  return resolved;
+};
+
 const readTailnetPeer = () => {
-  const path = env.TAILNET_STATUS_PATH;
-  if (path === undefined || path.trim().length === 0) return undefined;
+  const path = resolvePathUnderRunnerTemp(env.TAILNET_STATUS_PATH);
+  if (path === undefined) return undefined;
   try {
     return parseTailnetPeer(readFileSync(path, "utf8"), host);
   } catch (error) {
@@ -73,21 +87,7 @@ const result = await runRemoteHealthCheck({
     Number.parseInt(env.REMOTE_HEALTH_RETRY_MS ?? "5000", 10) || 5_000,
 });
 
-const resolveGithubOutputPath = (
-  raw: string | undefined,
-): string | undefined => {
-  if (raw === undefined) return undefined;
-  const base = env.RUNNER_TEMP;
-  if (base === undefined) return undefined;
-  const root = `${resolve(base)}${sep}`;
-  const resolved = resolve(root, raw);
-  if (!resolved.startsWith(root)) {
-    return undefined;
-  }
-  return resolved;
-};
-
-const outputPath = resolveGithubOutputPath(env.GITHUB_OUTPUT);
+const outputPath = resolvePathUnderRunnerTemp(env.GITHUB_OUTPUT);
 if (outputPath !== undefined && createdIssueNumber !== undefined) {
   appendFileSync(outputPath, `issue_number=${createdIssueNumber}\n`, "utf8");
 }
