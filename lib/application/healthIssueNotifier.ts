@@ -6,6 +6,10 @@
  * marker in the issue body keeps at most one open issue per alert kind: the
  * first incident creates it, later checks append a comment, and a human closes
  * it once the broadcast is healthy again.
+ *
+ * When a new issue is created, this notifier also dispatches the auto-drive
+ * workflow for that issue so the anomaly is acted on without waiting for a
+ * human to triage it manually.
  */
 
 import { execFile } from "node:child_process";
@@ -85,6 +89,13 @@ const resolveRunUrl = (
   return `${server}/${options.repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
 };
 
+export const parseIssueNumberFromUrl = (value: string): number | undefined => {
+  const match = value.trim().match(/\/issues\/(\d+)(?:\s|$)/);
+  if (match?.[1] === undefined) return undefined;
+  const number = Number.parseInt(match[1], 10);
+  return Number.isInteger(number) && number > 0 ? number : undefined;
+};
+
 /**
  * Build a notifier that reuses an open issue for the same alert kind. Failures
  * are logged, not thrown: the probe result is the source of truth and a broken
@@ -131,7 +142,7 @@ export const createHealthIssueNotifier = (
         );
         return;
       }
-      await gh([
+      const created = await gh([
         "issue",
         "create",
         "--repo",
@@ -144,6 +155,33 @@ export const createHealthIssueNotifier = (
         "bug",
       ]);
       log.log?.("[INFO] opened a health alert issue");
+
+      const issueNumber = parseIssueNumberFromUrl(created.stdout);
+      if (issueNumber === undefined) {
+        log.warn?.(
+          "[WARN] could not determine created health issue number; skipping auto-drive dispatch",
+        );
+        return;
+      }
+      try {
+        await gh([
+          "workflow",
+          "run",
+          "auto-drive.yml",
+          "--repo",
+          repo,
+          "-f",
+          `number=${issueNumber}`,
+        ]);
+        log.log?.(
+          `[INFO] dispatched auto-drive for health issue #${issueNumber}`,
+        );
+      } catch (error) {
+        log.error?.(
+          "[ERROR] failed to dispatch auto-drive for the health issue:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     } catch (error) {
       log.error?.(
         "[ERROR] failed to report the health incident as a GitHub issue:",

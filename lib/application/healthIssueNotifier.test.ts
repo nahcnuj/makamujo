@@ -4,6 +4,7 @@ import {
   formatHealthIssue,
   type GhCommand,
   HEALTH_ISSUE_MARKER_PREFIX,
+  parseIssueNumberFromUrl,
 } from "./healthIssueNotifier";
 import type { HealthAlert } from "./healthNotification";
 
@@ -25,13 +26,39 @@ describe("formatHealthIssue", () => {
   });
 });
 
+describe("parseIssueNumberFromUrl", () => {
+  it("extracts the issue number from a GitHub issue URL", () => {
+    expect(
+      parseIssueNumberFromUrl(
+        "https://github.com/nahcnuj/makamujo/issues/1802",
+      ),
+    ).toBe(1802);
+    expect(
+      parseIssueNumberFromUrl(
+        "https://github.com/nahcnuj/makamujo/issues/1802\n",
+      ),
+    ).toBe(1802);
+  });
+
+  it("returns undefined when no issue number is present", () => {
+    expect(parseIssueNumberFromUrl("")).toBeUndefined();
+    expect(parseIssueNumberFromUrl("not-a-url")).toBeUndefined();
+  });
+});
+
 describe("createHealthIssueNotifier", () => {
-  it("opens one issue for a new alert kind", async () => {
+  it("opens one issue for a new alert kind and dispatches auto-drive", async () => {
     const calls: string[][] = [];
     const gh: GhCommand = async (args) => {
       calls.push([...args]);
       if (args[1] === "list") return { stdout: "[]", stderr: "" };
-      return { stdout: '{"number":42}', stderr: "" };
+      if (args[1] === "create") {
+        return {
+          stdout: "https://github.com/nahcnuj/makamujo/issues/42\n",
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
     };
     const notifier = createHealthIssueNotifier({
       repo: "nahcnuj/makamujo",
@@ -42,10 +69,19 @@ describe("createHealthIssueNotifier", () => {
 
     await notifier(alert);
 
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
     expect(calls[0]?.slice(0, 3)).toEqual(["issue", "list", "--repo"]);
     expect(calls[1]?.slice(0, 2)).toEqual(["issue", "create"]);
     expect(calls[1]).toContain("bug");
+    expect(calls[2]).toEqual([
+      "workflow",
+      "run",
+      "auto-drive.yml",
+      "--repo",
+      "nahcnuj/makamujo",
+      "-f",
+      "number=42",
+    ]);
   });
 
   it("comments on the existing open issue instead of filing a duplicate", async () => {
@@ -71,6 +107,61 @@ describe("createHealthIssueNotifier", () => {
 
     expect(calls).toHaveLength(2);
     expect(calls[1]?.slice(0, 3)).toEqual(["issue", "comment", "7"]);
+  });
+
+  it("does not dispatch auto-drive when the created issue number cannot be parsed", async () => {
+    const calls: string[][] = [];
+    const warnings: string[] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      return { stdout: "unexpected output", stderr: "" };
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: {
+        log: () => {},
+        warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+        error: () => {},
+      },
+    });
+
+    await notifier(alert);
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.slice(0, 2)).toEqual(["issue", "create"]);
+    expect(warnings.join("\n")).toContain("skipping auto-drive dispatch");
+  });
+
+  it("logs an auto-drive dispatch failure without throwing", async () => {
+    const calls: string[][] = [];
+    const errors: string[] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      if (args[1] === "create") {
+        return {
+          stdout: "https://github.com/nahcnuj/makamujo/issues/42\n",
+          stderr: "",
+        };
+      }
+      throw new Error("workflow dispatch failed");
+    };
+    const notifier = createHealthIssueNotifier({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: {
+        log: () => {},
+        warn: () => {},
+        error: (...args: unknown[]) => errors.push(args.join(" ")),
+      },
+    });
+
+    await expect(notifier(alert)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.slice(0, 2)).toEqual(["workflow", "run"]);
+    expect(errors.join("\n")).toContain("failed to dispatch auto-drive");
   });
 
   it("logs a gh failure without throwing", async () => {
