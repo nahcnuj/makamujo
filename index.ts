@@ -34,7 +34,6 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
-import { startProgramOperationsFromEnvironment } from "./composition/programOperationsRuntime";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
@@ -72,10 +71,6 @@ import {
   retainDefinedStatistics,
 } from "./lib/domain/broadcasting/watchPageStatistics";
 import {
-  isProgramAnnouncementVisible,
-  type ProgramAnnouncement,
-} from "./lib/domain/program/announcement";
-import {
   assemblePublishedPayload,
   attachReplyTargetToPublished,
   extractMetaPostBody,
@@ -88,14 +83,10 @@ import { normalizePublishedStreamState } from "./lib/streamState";
 import { compileTailwindCss, createCssResponse } from "./lib/tailwind";
 import type { SpeechHistoryEntry } from "./routes/api/speech-history";
 import * as speechHistoryRoute from "./routes/api/speech-history";
-import { setProgramOperationsApiService } from "./routes/console";
 import * as index from "./routes/index";
 import { handleCatchAll } from "./src/frontendServer";
 
 let runtimeCleanedUp = false;
-let programOperationsRuntime:
-  | ReturnType<typeof startProgramOperationsFromEnvironment>
-  | undefined;
 
 process.on("exit", exitHandler.bind(null, { cleanup: true }));
 process.on("SIGINT", signalHandler.bind(null, { exit: true }));
@@ -240,8 +231,6 @@ let watchPageDisplayedStatistics: DisplayedStatistics | undefined;
 let retainedWatchPageStatistics: DisplayedStatistics | undefined =
   initialStreamBaseline.retainedStatistics;
 let currentSpeechState = { speech: "", silent: false };
-// 承認済みで表示中の番組企画の発表。TTL 経過で undefined になる。
-let currentProgramAnnouncement: ProgramAnnouncement | undefined;
 // WebSocket clients connected to the broadcasting server.
 const wsClients = new Set<WsLike>();
 
@@ -280,11 +269,6 @@ const getCurrentStreamPayload = () => {
       commentCount: streamer.streamState?.meta?.total?.comments,
       previousStreamCommentCount: streamer.previousStreamCommentCount,
       supportAnnouncements: streamer.supportAnnouncements,
-      programOperation:
-        currentProgramAnnouncement !== undefined &&
-        isProgramAnnouncementVisible(currentProgramAnnouncement, Date.now())
-          ? currentProgramAnnouncement
-          : undefined,
     },
     speechState: agent.getSpeech(),
     history: generatedSpeechHistory,
@@ -849,25 +833,6 @@ try {
 // Use a classic repeating timer (composition/idleSpeechTimer) for idle speech.
 startIdleSpeechTimer(streamer, 1_000);
 
-// 番組企画のライフサイクルはスケジュールで進める。既定は無効で、
-// 有効化は明示的な環境変数で行う（観測可能な既存挙動を変えない）。
-// 発話は既存の SpeechQueue（TTS + 字幕 + SSE）、発表は PublishedStreamPayload
-// 経由で配信画面へ流す。外部依存はすべて port として差し替えている。
-// 定例企画のルールは各機能が供給する（年末の流行語大賞は別機能が持つ）。
-// 報告は journal と人間に届ける（MAKAMUJO_HEALTH_WEBHOOK_URL があれば webhook）。
-programOperationsRuntime = startProgramOperationsFromEnvironment({
-  speak: (text) => streamer.speech(text),
-  publish: (announcement) => {
-    currentProgramAnnouncement = announcement;
-    broadcastCurrentPayloadLocal("onProgramOperation");
-  },
-});
-if (programOperationsRuntime !== undefined) {
-  streamer.setProgramOperations(programOperationsRuntime.service);
-  // 承認口は認証済みコンソールにだけ公開する（配信用 API には出さない）。
-  setProgramOperationsApiService(() => streamer.programOperations);
-}
-
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、
 // `NICONAMA_WATCH_PAGE_DISABLED=1` のときだけ `POST /api/meta` へフォールバックする。
@@ -1069,7 +1034,6 @@ function exitHandler(
     } catch {
       /* ignore */
     }
-    programOperationsRuntime?.stop();
     // The TTS engine owns a scratch directory under the OS temp dir; the server
     // never reaches the end of a stream on its own, so this is the only place
     // it gets released. `tts` is in TDZ if startup failed before it was built.

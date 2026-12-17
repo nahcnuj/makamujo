@@ -1,6 +1,5 @@
 import type { ReplyTargetComment, StreamMeta } from "../../Agent/State";
 import type { SupportAnnouncement } from "../comments/SupportAnnouncement";
-import type { ProgramAnnouncement } from "../program/announcement";
 
 /** onAir / MakaMujo.streamState — agent-internal (offline = undefined). */
 export type AgentInternalStreamState = {
@@ -21,8 +20,6 @@ export type PublishedStreamPayload = {
   speech: unknown;
   speechHistory: unknown[];
   supportAnnouncements: SupportAnnouncement[];
-  /** 番組企画の発表。承認済みで表示中のものだけを渡す。 */
-  programOperation?: ProgramAnnouncement;
   replyTargetComment?: ReplyTargetComment;
   commentCount?: number;
   previousStreamCommentCount?: number;
@@ -36,5 +33,4 @@ export type StreamerPublicationSnapshot = {
   commentCount?: number;
   previousStreamCommentCount?: number;
   supportAnnouncements?: readonly SupportAnnouncement[];
-  programOperation?: ProgramAnnouncement;
 };

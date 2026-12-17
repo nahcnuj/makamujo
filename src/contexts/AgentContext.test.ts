@@ -302,34 +302,6 @@ describe("setStreamStateFromMetaApiResponse", () => {
     expect(setSupportAnnouncements).toHaveBeenCalledWith(supportAnnouncements);
   });
 
-  it("updates the active program announcement from the payload", () => {
-    const setStreamState = mock((_: AgentState | undefined) => {});
-    const setCommentCount = mock((_: number | undefined) => {});
-    const setPreviousStreamCommentCount = mock((_: number | undefined) => {});
-    const setProgramOperation = mock((_: unknown) => {});
-    const programOperation = {
-      id: "program-1-running-1000",
-      programId: "program-1",
-      title: "定例企画の例",
-      phase: "running" as const,
-      headline: "「定例企画の例」開催中！",
-      speech: "ただいまから「定例企画の例」を始めます。",
-      at: 1_000,
-    };
-
-    setStreamStateFromMetaApiResponse(
-      { programOperation },
-      setStreamState,
-      setCommentCount,
-      setPreviousStreamCommentCount,
-      undefined,
-      undefined,
-      setProgramOperation,
-    );
-
-    expect(setProgramOperation).toHaveBeenCalledWith(programOperation);
-  });
-
   it("clears support announcements when the payload omits them", () => {
     const setStreamState = mock((_: AgentState | undefined) => {});
     const setCommentCount = mock((_: number | undefined) => {});
