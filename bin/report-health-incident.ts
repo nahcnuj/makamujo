@@ -47,16 +47,20 @@ const alert: HealthAlert = {
 };
 
 const webhook = createWebhookNotifier({ url: env.MAKAMUJO_HEALTH_WEBHOOK_URL });
+let createdIssueNumber: number | undefined;
 const issue = createHealthIssueNotifier({
   repo: env.GH_REPO,
   runUrl:
     env.GITHUB_SERVER_URL !== undefined && env.GITHUB_RUN_ID !== undefined
       ? `${env.GITHUB_SERVER_URL}/${env.GH_REPO ?? ""}/actions/runs/${env.GITHUB_RUN_ID}`
       : undefined,
+  onIssueCreated: (issueNumber) => {
+    createdIssueNumber = issueNumber;
+  },
 });
 
 await webhook(alert);
-const createdIssueNumber = await issue(alert);
+await issue(alert);
 
 if (createdIssueNumber !== undefined) {
   const output = env.GITHUB_OUTPUT;
@@ -69,7 +73,10 @@ if (createdIssueNumber !== undefined) {
       (resolvedOutput === resolvedTemp ||
         resolvedOutput.startsWith(`${resolvedTemp}${sep}`))
     ) {
-      await appendFile(resolvedOutput, `issue_number=${createdIssueNumber}\n`);
+      await appendFile(
+        resolvedOutput,
+        `created_issue_number=${createdIssueNumber}\n`,
+      );
     } else {
       console.warn(
         "[WARN] refusing to write GITHUB_OUTPUT outside RUNNER_TEMP",
