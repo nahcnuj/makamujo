@@ -16,6 +16,13 @@
  * second time decides from the stream itself, with no dependency on SSH or on
  * which workflow revision the run was created from.
  *
+ * Issue #1822: the second measurement can still be below the fps floor while
+ * clearly recovering (1 -> 5 fps over the three-minute wait). Restarting the
+ * stack then puts the encoder back at the start of the same ramp, so a picture
+ * that is measurably recovering is deferred to the next 15-minute cycle just
+ * like the first warm-up measurement. A flat or worsening picture is still
+ * reported at once.
+ *
  * The confirmation is skipped for failures that cannot be warm-up (a black
  * screen, silence, a stalled clock or an aborted measurement): those go
  * straight to reporting and recovery so a real emergency is not delayed.
@@ -40,9 +47,21 @@ export const CONFIRMATION_DELAY_MS = 180_000;
  */
 export const CONFIRMATION_CHECK_TIMEOUT_MS = 210_000;
 
+/**
+ * Minimum average-fps gain, for both the whole picture and the game region,
+ * that counts as an encoder still ramping up rather than a stalled stream.
+ *
+ * A single one-second fps bucket is noisy; the average over the ten-second
+ * window is the stable signal. Two fps is well above the bucket jitter and
+ * small enough to catch the 2.3 -> 6.6 fps recovery measured in issue #1822.
+ */
+export const FPS_RECOVERY_MIN_GAIN = 2;
+
 /** The failed result's details plus the black-screen flag the checker emits. */
 export interface ConfirmationEvidence extends DeliveredStreamEvidence {
   blackScreen?: boolean;
+  videoAvgFps?: number;
+  gameAvgFps?: number;
 }
 
 /**
@@ -57,11 +76,52 @@ export interface ConfirmationEvidence extends DeliveredStreamEvidence {
 export const isWarmupSignature = (evidence: ConfirmationEvidence): boolean =>
   evidence.blackScreen !== true && shouldRecoverDeliveredStream(evidence);
 
+/**
+ * True when the re-measured picture is still below the fps floor but has
+ * clearly improved since the first measurement. That is an encoder finishing
+ * its ramp-up, not a stream that a restart can fix; deferring gives it the
+ * remaining 15-minute cycle to settle without shaking the stack again.
+ *
+ * Both regions must improve and both averages must be present: a missing
+ * average is an unmeasured picture (fail closed to reporting), and one region
+ * moving while the other stays flat is not evidence of a global ramp-up.
+ */
+export const isRecoveringWarmup = (
+  before: ConfirmationEvidence,
+  after: ConfirmationEvidence,
+): boolean => {
+  if (!isWarmupSignature(before) || !isWarmupSignature(after)) return false;
+  const beforeVideo = before.videoAvgFps;
+  const afterVideo = after.videoAvgFps;
+  const beforeGame = before.gameAvgFps;
+  const afterGame = after.gameAvgFps;
+  if (
+    typeof beforeVideo !== "number" ||
+    typeof afterVideo !== "number" ||
+    typeof beforeGame !== "number" ||
+    typeof afterGame !== "number"
+  ) {
+    return false;
+  }
+  return (
+    afterVideo - beforeVideo >= FPS_RECOVERY_MIN_GAIN &&
+    afterGame - beforeGame >= FPS_RECOVERY_MIN_GAIN
+  );
+};
+
+/** Outcome of the second `check-stream.ts` run used for confirmation. */
+export interface ConfirmationCheckResult {
+  /** Zero exit code from `check-stream.ts`. */
+  healthy: boolean;
+  /** Parsed `stream-check-result.json` details, when a fresh result exists. */
+  evidence?: ConfirmationEvidence;
+}
+
 export interface StreamHealthConfirmationOptions {
   /** Details of the first, failed measurement. */
   evidence: ConfirmationEvidence;
-  /** Re-runs the full check; resolves true when the second picture is healthy. */
-  runCheck: () => Promise<boolean>;
+  /** Re-runs the full check; resolves with its health and measured details. */
+  runCheck: () => Promise<ConfirmationCheckResult>;
   sleep?: (ms: number) => Promise<void>;
   delayMs?: number;
 }
@@ -73,6 +133,8 @@ export interface StreamHealthConfirmationResult {
   reconfirmed: boolean;
   /** Whether that second measurement found a healthy picture. */
   recovered: boolean;
+  /** Whether it found a still-bad but clearly recovering picture. */
+  recovering: boolean;
   /** Milliseconds waited before the confirmation measurement. */
   delayMs: number;
 }
@@ -92,20 +154,39 @@ export const createStreamHealthConfirmer = (
 
   return async (): Promise<StreamHealthConfirmationResult> => {
     if (!isWarmupSignature(options.evidence)) {
-      return { act: true, reconfirmed: false, recovered: false, delayMs: 0 };
+      return {
+        act: true,
+        reconfirmed: false,
+        recovered: false,
+        recovering: false,
+        delayMs: 0,
+      };
     }
 
     await sleep(delayMs);
-    let healthy = false;
+    let check: ConfirmationCheckResult = { healthy: false };
     try {
-      healthy = await options.runCheck();
+      check = await options.runCheck();
     } catch {
-      healthy = false;
+      check = { healthy: false };
     }
+    if (check.healthy) {
+      return {
+        act: false,
+        reconfirmed: true,
+        recovered: true,
+        recovering: false,
+        delayMs,
+      };
+    }
+    const recovering =
+      check.evidence !== undefined &&
+      isRecoveringWarmup(options.evidence, check.evidence);
     return {
-      act: !healthy,
+      act: !recovering,
       reconfirmed: true,
-      recovered: healthy,
+      recovered: false,
+      recovering,
       delayMs,
     };
   };

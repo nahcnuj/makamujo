@@ -466,6 +466,14 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   run の workflow バージョンに依存しない二度目の測定が、マージと scheduled
   run の競合を塞ぐ。黒画面・無音・再生位置停止・測定不能は暖機ではないので
   待たずに即報告し、再測定が失敗したときも報告を残す（fail-open）。
+  2026-12-19 03:39 の #1822 では二度目の測定が 1 -> 5 fps と回復しつつまだ
+  24 fps に届かず、そのまま報告・再起動したためエンコーダが同じ暖機を
+  やり直した。`composition/streamHealthConfirmation.ts` の
+  `isRecoveringWarmup` が両領域の平均 fps の改善（1 秒バケットの揺れを超える
+  2 fps 以上）を判定すると、`skip=true` で次の 15 分周期に委ねる。横ばい・
+  悪化・平均 fps が読めない測定は改善ではないので即報告する（fail-open）。
+  再測定が結果を書き直さなかったときは、元の結果を二手目として読まない
+  （元のファイルは報告用に残す）。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
