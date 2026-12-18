@@ -74,6 +74,25 @@ describe("parseTailnetPeer", () => {
     );
   });
 
+  it("omits the epoch zero last seen value", () => {
+    const zeroSeen = JSON.stringify({
+      Peer: {
+        "nodekey:target": {
+          HostName: "x162-43-32-60",
+          DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+          Online: true,
+          LastSeen: "0001-01-01T00:00:00Z",
+        },
+      },
+    });
+    expect(
+      parseTailnetPeer(zeroSeen, "x162-43-32-60.tailc6ec6a.ts.net"),
+    ).toEqual({
+      host: "x162-43-32-60.tailc6ec6a.ts.net.",
+      online: true,
+    });
+  });
+
   it("treats missing or malformed status as no peer state", () => {
     expect(parseTailnetPeer("not json", "vps.example")).toBeUndefined();
     expect(parseTailnetPeer("{}", "vps.example")).toBeUndefined();

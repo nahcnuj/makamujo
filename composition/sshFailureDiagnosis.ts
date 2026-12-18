@@ -84,6 +84,12 @@ export interface TailnetPeerState {
   os?: string;
 }
 
+/**
+ * `tailscale status --json` reports this epoch zero for peers that have
+ * never synced, so it is not a real last-seen value.
+ */
+const TAILNET_ZERO_LAST_SEEN = "0001-01-01T00:00:00Z";
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
@@ -128,7 +134,10 @@ export const parseTailnetPeer = (
           ? peer.HostName
           : host;
     const lastSeen =
-      typeof peer.LastSeen === "string" ? peer.LastSeen : undefined;
+      typeof peer.LastSeen === "string" &&
+      peer.LastSeen !== TAILNET_ZERO_LAST_SEEN
+        ? peer.LastSeen
+        : undefined;
     const os = typeof peer.OS === "string" ? peer.OS : undefined;
     return {
       host: name,
@@ -149,7 +158,9 @@ export const formatSshDiagnosis = (
   const lines = [`Diagnosis: ${kind}: ${SSH_FAILURE_GUIDANCE[kind]}`];
   if (peer !== undefined) {
     const seen =
-      peer.lastSeen === undefined ? "" : ` (last seen ${peer.lastSeen})`;
+      peer.lastSeen === undefined || peer.lastSeen === TAILNET_ZERO_LAST_SEEN
+        ? ""
+        : ` (last seen ${peer.lastSeen})`;
     lines.push(
       `Tailnet peer ${peer.host}: ${peer.online ? "online" : "offline"}${seen}`,
     );

@@ -6,7 +6,7 @@ import { appendFileSync, readFileSync } from "node:fs";
  * application modules; this file is only the production wiring.
  */
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   createSshProbe,
   runRemoteHealthCheck,
@@ -88,7 +88,21 @@ const result = await runRemoteHealthCheck({
     Number.parseInt(env.REMOTE_HEALTH_RETRY_MS ?? "5000", 10) || 5_000,
 });
 
-const outputPath = resolvePathUnderRunnerTemp(env.GITHUB_OUTPUT);
+const resolveGithubOutputPath = (
+  raw: string | undefined,
+): string | undefined => {
+  if (raw === undefined) return undefined;
+  const base = env.RUNNER_TEMP;
+  if (base === undefined) return undefined;
+  const baseResolved = resolve(base);
+  const resolved = resolve(raw);
+  if (!resolved.startsWith(`${baseResolved}${sep}`)) {
+    return undefined;
+  }
+  return resolved;
+};
+
+const outputPath = resolveGithubOutputPath(env.GITHUB_OUTPUT);
 if (outputPath !== undefined) {
   const lines: string[] = [];
   if (createdIssueNumber !== undefined) {
