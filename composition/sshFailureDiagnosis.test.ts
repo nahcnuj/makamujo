@@ -1,0 +1,117 @@
+import { describe, expect, it } from "bun:test";
+import {
+  classifySshFailure,
+  formatSshDiagnosis,
+  parseTailnetPeer,
+} from "./sshFailureDiagnosis";
+
+describe("classifySshFailure", () => {
+  it("classifies a banner timeout before the generic timeout text", () => {
+    const error =
+      "Connection timed out during banner exchange\nConnection to 100.115.123.122 port 22 timed out";
+    expect(classifySshFailure(error)).toBe("banner-timeout");
+  });
+
+  it("classifies a plain TCP timeout", () => {
+    expect(
+      classifySshFailure("Connection to 100.115.123.122 port 22 timed out"),
+    ).toBe("tcp-timeout");
+  });
+
+  it("classifies a connection refused separately from a timeout", () => {
+    expect(
+      classifySshFailure(
+        "ssh: connect to host 100.115.123.122 port 22: Connection refused",
+      ),
+    ).toBe("connection-refused");
+  });
+
+  it("classifies DNS, credential and host-key failures", () => {
+    expect(
+      classifySshFailure(
+        "ssh: Could not resolve hostname vps: Name or service not known",
+      ),
+    ).toBe("dns-failure");
+    expect(classifySshFailure("root@vps: Permission denied (publickey).")).toBe(
+      "authentication",
+    );
+    expect(classifySshFailure("Host key verification failed.")).toBe(
+      "host-key",
+    );
+  });
+
+  it("leaves unrelated errors unclassified", () => {
+    expect(classifySshFailure("runner exploded")).toBe("unknown");
+  });
+});
+
+describe("parseTailnetPeer", () => {
+  const status = JSON.stringify({
+    Peer: {
+      "nodekey:other": {
+        HostName: "other-box",
+        DNSName: "other-box.tailc6ec6a.ts.net.",
+        Online: true,
+      },
+      "nodekey:target": {
+        HostName: "x162-43-32-60",
+        DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+        Online: false,
+        LastSeen: "2026-12-17T18:20:00Z",
+        OS: "linux",
+      },
+    },
+  });
+
+  it("finds the host by its tailnet name and keeps the useful fields", () => {
+    expect(parseTailnetPeer(status, "x162-43-32-60.tailc6ec6a.ts.net")).toEqual(
+      {
+        host: "x162-43-32-60.tailc6ec6a.ts.net.",
+        online: false,
+        lastSeen: "2026-12-17T18:20:00Z",
+        os: "linux",
+      },
+    );
+  });
+
+  it("omits the epoch zero last seen value", () => {
+    const zeroSeen = JSON.stringify({
+      Peer: {
+        "nodekey:target": {
+          HostName: "x162-43-32-60",
+          DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+          Online: true,
+          LastSeen: "0001-01-01T00:00:00Z",
+        },
+      },
+    });
+    expect(
+      parseTailnetPeer(zeroSeen, "x162-43-32-60.tailc6ec6a.ts.net"),
+    ).toEqual({
+      host: "x162-43-32-60.tailc6ec6a.ts.net.",
+      online: true,
+    });
+  });
+
+  it("treats missing or malformed status as no peer state", () => {
+    expect(parseTailnetPeer("not json", "vps.example")).toBeUndefined();
+    expect(parseTailnetPeer("{}", "vps.example")).toBeUndefined();
+    expect(parseTailnetPeer(status, "unknown.example")).toBeUndefined();
+  });
+});
+
+describe("formatSshDiagnosis", () => {
+  it("includes actionable guidance and the peer state when known", () => {
+    const line = formatSshDiagnosis("banner-timeout", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: banner-timeout:");
+    expect(line).toContain("sshd sent no banner");
+    expect(line).toContain("Tailnet peer vps.example: online");
+  });
+
+  it("works without a peer state", () => {
+    expect(formatSshDiagnosis("tcp-timeout")).toContain("power state");
+  });
+});
