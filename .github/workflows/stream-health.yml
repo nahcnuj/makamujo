@@ -50,6 +50,17 @@ jobs:
           printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
+      - name: Capture tailnet peer state for SSH diagnostics
+        id: tailnet
+        # Best effort only: a failed status call must not mask the SSH probe.
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          status_path="${RUNNER_TEMP}/tailnet-status.json"
+          if timeout 20 tailscale status --json > "${status_path}"; then
+            echo "status_path=${status_path}" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Probe SSH reachability and systemd units
         id: probe
         # The script reports the incident itself (webhook + one deduplicated
@@ -59,10 +70,25 @@ jobs:
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
           VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          TAILNET_STATUS_PATH: ${{ steps.tailnet.outputs.status_path }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/remote-health-check.ts
+
+      # When the host is reachable but app units are down, restart only those
+      # units over SSH. The health check is the authoritative external signal,
+      # and restarting is safe/idempotent; retrying on the next run is handled
+      # by the schedule the same way as delivered-stream recovery.
+      - name: Restart inactive app units
+        if: steps.probe.outcome == 'failure' && steps.probe.outputs.kind == 'service-down'
+        continue-on-error: true
+        env:
+          VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+          REMOTE_RECOVERY_SERVICES: ${{ steps.probe.outputs.inactive_services }}
+        run: bun bin/remote-restart-units.ts
 
       - name: Dispatch auto-drive for a new health issue
         if: steps.probe.outputs.issue_number != ''

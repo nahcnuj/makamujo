@@ -412,9 +412,18 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
 - 外部からの監視は `.github/workflows/stream-health.yml`（15 分ごと +
   `workflow_dispatch`）。`bin/remote-health-check.ts` が Tailscale 経由で SSH と
   アプリ unit（`screen` / `browser` / `obs`）の `is-active` を調べ、
-  `ssh-unreachable` / `service-down` を通知する。`scripts/check-stream.ts` の
+  `ssh-unreachable` / `service-down` を通知する。`service-down`（SSH は通るが
+  unit が inactive）のときは、`bin/remote-restart-units.ts` が対象 unit だけを
+  SSH 経由で `systemctl restart` し、次の 15 分周期も同じ条件なら再試行する。
+  `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
+  `ssh-unreachable` は raw error だけでは「電源か Tailscale か sshd か」を
+  切り分けられないので、`composition/sshFailureDiagnosis.ts` が
+  `banner-timeout` / `tcp-timeout` / `dns-failure` / `authentication` /
+  `host-key` を分類して、次に確認すべきことを alert detail に添える。
+  workflow が `tailscale status --json` を best effort で拾い、
+  peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
