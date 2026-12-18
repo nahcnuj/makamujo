@@ -84,6 +84,7 @@ describe("shouldDeferStreamCheck", () => {
 
 describe("parseUnitRestartStates", () => {
   it("reads active state and unix activation timestamps", () => {
+    // Real `systemctl --timestamp=unix` output prefixes the epoch with `@`.
     const stdout = [
       "makamujo-xvfb.service active @1765990200",
       "makamujo-browser.service active @1765990201",
@@ -136,6 +137,7 @@ describe("createRemoteUnitRestartReader", () => {
       command: async (command, args) => {
         calls.push({ command, args });
         return {
+          // Real `systemctl --timestamp=unix` output prefixes the epoch with `@`.
           stdout: `${WARMUP_SERVICE_UNITS.map((unit) => `${unit} active @1765990080`).join("\n")}\n`,
           stderr: "",
         };

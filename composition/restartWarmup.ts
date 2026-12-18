@@ -87,10 +87,9 @@ export const parseUnitRestartStates = (
     const fields = rawLine.trim().split(/\s+/);
     const unit = fields[0];
     if (unit === undefined || !serviceUnits.includes(unit)) continue;
-    const epochSeconds = Number.parseInt(
-      (fields[2] ?? "").replace(/^@/, ""),
-      10,
-    );
+    // `systemctl --timestamp=unix` prints `@<seconds>` (e.g. @1765990200).
+    const epochToken = (fields[2] ?? "").replace(/^@/, "");
+    const epochSeconds = Number.parseInt(epochToken, 10);
     parsed.set(unit, {
       unit,
       active: fields[1] === "active",
