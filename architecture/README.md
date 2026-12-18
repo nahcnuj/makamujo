@@ -454,7 +454,18 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   せず次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
   `.github/workflows/stream-health.yml` が report / recover を抑止する）。
   読み取りに失敗したときは `defer` を書かず従来どおり報告する（本当の異常を
-  隠さない）。
+  隠さない）。ただし workflow 定義は run が作られた時点の default branch から
+  固定的に読まれるので、マージ直前に作られた scheduled run にはこの step が
+  入らない。2026-12-18 19:09 の #1820 は d96e1f7 のマージ 14 秒前に作られた
+  run が、CD で起動し直した直後の 5 fps（音声と media clock は進行）を測って
+  再び issue と再起動を重ねた。`composition/streamHealthConfirmation.ts` が
+  暖機シグネチャ（黒画面ではなく、音声・再生位置が進むのに 24 fps に届かない
+  測定）を判定すると、`bin/confirm-stream-health.ts` が暖機ウィンドウの
+  3 分を待って同じ測定をもう一度行い、二度目も異常のときだけ報告と回復を
+  通す（健全なら `skip=true` を書き workflow が両 step を飛ばす）。SSH や
+  run の workflow バージョンに依存しない二度目の測定が、マージと scheduled
+  run の競合を塞ぐ。黒画面・無音・再生位置停止・測定不能は暖機ではないので
+  待たずに即報告し、再測定が失敗したときも報告を残す（fail-open）。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、

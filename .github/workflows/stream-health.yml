@@ -102,7 +102,11 @@ jobs:
     name: Delivered picture and audio
     runs-on: ubuntu-latest
     environment: prod
-    timeout-minutes: 12
+    # The confirmation re-measurement below can add the warm-up window plus a
+    # second browser check to a failed run. The confirm step has its own shorter
+    # timeout, so a slow re-check ends the step (and falls open to reporting)
+    # instead of cancelling the job before report / recover can run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -155,9 +159,27 @@ jobs:
           VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
         run: bun bin/check-stream-warmup.ts
 
+      # A scheduled run can be created before a CD merge and measure after CD
+      # restarted the units (issue #1820): the warm-up guard above only exists
+      # in the workflow revision the run was created from, so it cannot cover
+      # that race. When the failed picture still has the warm-up signature
+      # (audio and media clock advancing, a non-black picture below 24 fps),
+      # wait out the warm-up window and measure again. Only a second unhealthy
+      # picture files an incident; a recovered one writes skip=true so the
+      # workflow reports and restarts nothing. An absent output (including a
+      # failed confirm step) keeps the incident, so real outages stay visible.
+      - name: Confirm an unhealthy stream with a second measurement
+        id: confirm
+        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true'
+        continue-on-error: true
+        # Leave the rest of the job budget to report / recover: an expired
+        # confirmation writes nothing, so the incident is still reported.
+        timeout-minutes: 7
+        run: bun bin/confirm-stream-health.ts
+
       - name: Report an unhealthy stream to humans
         id: report
-        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true'
+        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true' && steps.confirm.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -173,7 +195,7 @@ jobs:
       # stream is never touched, and retrying is needed when a single restart did
       # not bring the picture back.
       - name: Recover a frozen delivered stream
-        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true'
+        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true' && steps.confirm.outputs.skip != 'true'
         continue-on-error: true
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
