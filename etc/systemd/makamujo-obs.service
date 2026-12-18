@@ -8,6 +8,10 @@ Requires=makamujo-pipewire.service
 Wants=makamujo-xvfb.service makamujo-browser.service
 PartOf=makamujo-xvfb.service
 PartOf=makamujo-pipewire.service
+# OBS must recover unattended; a default start-limit burst would leave the
+# unit inactive after a few quick crashes (exactly the service-down signal).
+# RestartSec already throttles the loop.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
