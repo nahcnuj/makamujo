@@ -33,8 +33,12 @@ import { shouldRecoverDeliveredStream } from "./streamRecovery";
  */
 export const CONFIRMATION_DELAY_MS = 180_000;
 
-/** Upper bound for the second `check-stream.ts` run inside the 12-minute job. */
-export const CONFIRMATION_CHECK_TIMEOUT_MS = 300_000;
+/**
+ * Upper bound for the second `check-stream.ts` run. Together with the wait it
+ * fits inside the confirm step's seven-minute budget; a timeout is treated as
+ * "still unhealthy" so a real incident is never hidden by a slow re-check.
+ */
+export const CONFIRMATION_CHECK_TIMEOUT_MS = 210_000;
 
 /** The failed result's details plus the black-screen flag the checker emits. */
 export interface ConfirmationEvidence extends DeliveredStreamEvidence {

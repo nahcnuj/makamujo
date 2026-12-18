@@ -103,8 +103,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: prod
     # The confirmation re-measurement below can add the warm-up window plus a
-    # second browser check to a failed run.
-    timeout-minutes: 15
+    # second browser check to a failed run. The confirm step has its own shorter
+    # timeout, so a slow re-check ends the step (and falls open to reporting)
+    # instead of cancelling the job before report / recover can run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -170,6 +172,9 @@ jobs:
         id: confirm
         if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true'
         continue-on-error: true
+        # Leave the rest of the job budget to report / recover: an expired
+        # confirmation writes nothing, so the incident is still reported.
+        timeout-minutes: 7
         run: bun bin/confirm-stream-health.ts
 
       - name: Report an unhealthy stream to humans
