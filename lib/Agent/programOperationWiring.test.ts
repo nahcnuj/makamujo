@@ -4,7 +4,7 @@ import {
   createProgramOperationWiring,
   PROGRAM_OPERATION_TICK_MS,
   startProgramOperationTick,
-} from "./programOperationWiring";
+} from "./index";
 
 const makeReport = (overrides: Partial<ProgramReport> = {}): ProgramReport => ({
   id: "r1",
