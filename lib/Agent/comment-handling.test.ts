@@ -13,8 +13,8 @@ import {
   STREAM_END_ONE_MINUTE_COMMENT,
   STREAM_END_SPEECHES,
 } from "../domain/comments/SystemSpeechScripts";
+import { MakaMujo, type TalkModel, type TTS } from ".";
 import { AgentSession } from "./AgentSession";
-import { CommentApplicationService } from "./CommentApplicationService";
 
 const programUrl = "https://live.example/watch/lv-app-svc-test";
 const jsonlPath = join(
@@ -29,21 +29,30 @@ afterEach(() => {
   }
 });
 
-function createService(session = new AgentSession()) {
-  const talkModel = {
+function createAgent() {
+  const talkModel: TalkModel = {
     generate: () => "generated",
     learn: () => {},
     unlearn: () => {},
+    toJSON: () => "{}",
   };
   const speech = {
     speech: jest.fn(async () => {}),
   };
-  return {
-    session,
-    talkModel,
-    speech,
-    service: new CommentApplicationService(session, talkModel, speech),
-  };
+  const agent = new MakaMujo(talkModel, speech as unknown as TTS);
+  return { agent, talkModel, speech };
+}
+
+function openProgram(agent: MakaMujo): void {
+  agent.applyProgramInfo({
+    programId: "lv-app-svc-test",
+    title: "test",
+    url: programUrl,
+    startTime: 1,
+    isLive: true,
+    status: "ON_AIR",
+    providerId: "p",
+  });
 }
 
 function comment(data: Record<string, unknown>): AgentComment {
@@ -55,12 +64,12 @@ async function flushRecord(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-describe("CommentApplicationService comment recording", () => {
+describe("MakaMujo comment recording", () => {
   test("writes JSONL when currentProgramUrl is set", async () => {
-    const { session, service } = createService();
-    session.currentProgramUrl = programUrl;
+    const { agent } = createAgent();
+    openProgram(agent);
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "  匿名です  ",
         no: 7,
@@ -82,9 +91,9 @@ describe("CommentApplicationService comment recording", () => {
   });
 
   test("does not write when currentProgramUrl is missing", async () => {
-    const { service } = createService();
+    const { agent } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "no program",
         no: 1,
@@ -98,10 +107,10 @@ describe("CommentApplicationService comment recording", () => {
   });
 
   test("does not write system comments", async () => {
-    const { session, service } = createService();
-    session.currentProgramUrl = programUrl;
+    const { agent } = createAgent();
+    openProgram(agent);
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "system",
         anonymity: false,
@@ -116,10 +125,10 @@ describe("CommentApplicationService comment recording", () => {
   });
 
   test("records named user under display name", async () => {
-    const { session, service } = createService();
-    session.currentProgramUrl = programUrl;
+    const { agent } = createAgent();
+    openProgram(agent);
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "こんにちは",
         no: 2,
@@ -139,11 +148,11 @@ describe("CommentApplicationService comment recording", () => {
   });
 });
 
-describe("CommentApplicationService system speech paths", () => {
+describe("MakaMujo system speech paths", () => {
   test("speaks cruise welcome on cruise quote start", async () => {
-    const { speech, service } = createService();
+    const { agent, speech } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment: CRUISE_QUOTE_START_COMMENT,
         userId: "onecomme.system",
@@ -156,15 +165,15 @@ describe("CommentApplicationService system speech paths", () => {
 
     expect(speech.speech).toHaveBeenCalledTimes(CRUISE_WELCOME_SPEECHES.length);
     for (const text of CRUISE_WELCOME_SPEECHES) {
-      expect(speech.speech).toHaveBeenCalledWith(text);
+      expect(speech.speech).toHaveBeenCalledWith(text, expect.anything());
     }
   });
 
   test("speaks ad thanks with extracted name", async () => {
-    const { speech, service } = createService();
+    const { agent, speech } = createAgent();
     const adComment = "【広告】スポンサーAさんが広告しました";
 
-    service.listen([
+    agent.listen([
       comment({
         comment: adComment,
         userId: "onecomme.system",
@@ -176,13 +185,14 @@ describe("CommentApplicationService system speech paths", () => {
 
     expect(speech.speech).toHaveBeenCalledWith(
       "スポンサーAさん、広告ありがとうございます！",
+      expect.anything(),
     );
   });
 
   test("speaks stream end speeches one minute before end", async () => {
-    const { speech, service } = createService();
+    const { agent, speech } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment: STREAM_END_ONE_MINUTE_COMMENT,
         userId: "onecomme.system",
@@ -194,14 +204,14 @@ describe("CommentApplicationService system speech paths", () => {
 
     expect(speech.speech).toHaveBeenCalledTimes(STREAM_END_SPEECHES.length);
     for (const text of STREAM_END_SPEECHES) {
-      expect(speech.speech).toHaveBeenCalledWith(text);
+      expect(speech.speech).toHaveBeenCalledWith(text, expect.anything());
     }
   });
 
   test("speaks gift thanks for named and anonymous gifts", async () => {
-    const { speech, service } = createService();
+    const { agent, speech } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "gift",
         no: 10,
@@ -225,14 +235,18 @@ describe("CommentApplicationService system speech paths", () => {
 
     expect(speech.speech).toHaveBeenCalledWith(
       "ギフト主さん、ギフトありがとうございます！",
+      expect.anything(),
     );
-    expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
+    expect(speech.speech).toHaveBeenCalledWith(
+      "ギフトありがとうございます！",
+      expect.anything(),
+    );
   });
 
   test("records recent ad and gift support for the screen without anonymous names", async () => {
-    const { session, speech, service } = createService();
+    const { agent, speech } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "【広告】スポンサーAさんが広告しました",
         userId: "onecomme.system",
@@ -251,29 +265,33 @@ describe("CommentApplicationService system speech paths", () => {
     ]);
     await flushRecord();
 
-    expect(session.supportAnnouncements.map((item) => item.kind)).toEqual([
+    expect(agent.supportAnnouncements.map((item) => item.kind)).toEqual([
       "gift",
       "ad",
     ]);
-    const [giftAnnouncement, adAnnouncement] = session.supportAnnouncements;
+    const [giftAnnouncement, adAnnouncement] = agent.supportAnnouncements;
     expect(adAnnouncement?.supporterLabel).toBe("スポンサーAさん");
     expect(giftAnnouncement?.anonymous).toBe(true);
     expect(giftAnnouncement?.supporterLabel).toBe("匿名");
     expect("name" in (giftAnnouncement ?? {})).toBe(false);
-    expect(JSON.stringify(session.supportAnnouncements)).not.toContain(
+    expect(JSON.stringify(agent.supportAnnouncements)).not.toContain(
       "保存しない名前",
     );
     expect(speech.speech).toHaveBeenCalledWith(
       "スポンサーAさん、広告ありがとうございます！",
+      expect.anything(),
     );
-    expect(speech.speech).toHaveBeenCalledWith("ギフトありがとうございます！");
+    expect(speech.speech).toHaveBeenCalledWith(
+      "ギフトありがとうございます！",
+      expect.anything(),
+    );
   });
 
   test("groups repeated support from the same named advertiser for the screen while keeping each speech", async () => {
-    const { session, speech, service } = createService();
+    const { agent, speech } = createAgent();
     const adComment = "【広告】スポンサーAさんが広告しました";
 
-    service.listen([
+    agent.listen([
       comment({
         comment: adComment,
         userId: "onecomme.system",
@@ -293,15 +311,15 @@ describe("CommentApplicationService system speech paths", () => {
     expect(speech.speech).toHaveBeenNthCalledWith(
       1,
       "スポンサーAさん、広告ありがとうございます！",
+      expect.anything(),
     );
     expect(speech.speech).toHaveBeenNthCalledWith(
       2,
       "スポンサーAさん、広告ありがとうございます！",
+      expect.anything(),
     );
 
-    const summaries = summarizeSupportAnnouncements(
-      session.supportAnnouncements,
-    );
+    const summaries = summarizeSupportAnnouncements(agent.supportAnnouncements);
     expect(summaries).toHaveLength(1);
     expect(summaries[0]).toMatchObject({
       kind: "ad",
@@ -311,9 +329,9 @@ describe("CommentApplicationService system speech paths", () => {
   });
 
   test("records a named gift parsed from the comment text", async () => {
-    const { session, speech, service } = createService();
+    const { agent, speech } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment:
           "【ギフト貢献1位】RUGGERさんがギフト『お祭り提灯ガチャ子（10pt）』を贈りました",
@@ -324,7 +342,7 @@ describe("CommentApplicationService system speech paths", () => {
     ]);
     await flushRecord();
 
-    const [giftAnnouncement] = session.supportAnnouncements;
+    const [giftAnnouncement] = agent.supportAnnouncements;
     expect(giftAnnouncement?.kind).toBe("gift");
     expect(giftAnnouncement?.anonymous).toBe(false);
     expect(giftAnnouncement?.supporterLabel).toBe("RUGGERさん");
@@ -334,13 +352,14 @@ describe("CommentApplicationService system speech paths", () => {
     );
     expect(speech.speech).toHaveBeenCalledWith(
       "RUGGERさん、ギフトありがとうございます！",
+      expect.anything(),
     );
   });
 
   test("keeps a gift anonymous even when the comment text shows a name", async () => {
-    const { session, service } = createService();
+    const { agent } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment:
           "【ギフト貢献1位】花子さんがギフト「ハート（100pt）」を贈りました",
@@ -351,18 +370,18 @@ describe("CommentApplicationService system speech paths", () => {
     ]);
     await flushRecord();
 
-    const [giftAnnouncement] = session.supportAnnouncements;
+    const [giftAnnouncement] = agent.supportAnnouncements;
     expect(giftAnnouncement?.anonymous).toBe(true);
     expect(giftAnnouncement?.supporterLabel).toBe("匿名");
     expect("name" in (giftAnnouncement ?? {})).toBe(false);
     expect("giftName" in (giftAnnouncement ?? {})).toBe(false);
-    expect(JSON.stringify(session.supportAnnouncements)).not.toContain("花子");
+    expect(JSON.stringify(agent.supportAnnouncements)).not.toContain("花子");
   });
 
   test("does not treat a normal viewer comment mentioning system text as system", async () => {
-    const { speech, service } = createService();
+    const { agent, speech } = createAgent();
 
-    service.listen([
+    agent.listen([
       comment({
         comment: "終了1分前だね",
         no: 20,
@@ -379,11 +398,13 @@ describe("CommentApplicationService system speech paths", () => {
     await flushRecord();
 
     // No cruise/end system speeches should fire; normal comments are not system-handled.
+    const calledTexts = speech.speech.mock.calls.map((c: unknown[]) => c[0]);
     for (const text of [...CRUISE_WELCOME_SPEECHES, ...STREAM_END_SPEECHES]) {
-      expect(speech.speech).not.toHaveBeenCalledWith(text);
+      expect(calledTexts).not.toContain(text);
     }
   });
 });
+
 describe("AgentSession defaults", () => {
   test("initializes comment tracking and n-gram fields", () => {
     const session = new AgentSession();
@@ -397,14 +418,12 @@ describe("AgentSession defaults", () => {
     expect(session.streamState).toBeUndefined();
   });
 
-  test("derives 2-gram from comment no 198 (raw 2.59)", () => {
-    const { session, service } = createService();
+  test("derives 2-gram from comment no 198 (raw 2.59)", async () => {
+    const { agent } = createAgent();
 
-    service.listen([
-      comment({ comment: "198番目", no: 198, anonymity: false }),
-    ]);
+    agent.listen([comment({ comment: "198番目", no: 198, anonymity: false })]);
 
-    expect(session.currentNGramSizeRaw).toBeCloseTo(2.593330380523062);
-    expect(session.currentNGramSize).toBe(2);
+    expect(agent.currentNGramSizeRaw).toBeCloseTo(2.593330380523062);
+    expect(agent.currentNGramSize).toBe(2);
   });
 });

@@ -16,7 +16,7 @@ export type SilenceClockInput = {
 /**
  * Silence is driven by comments only while live.
  * Listener activity is intentionally ignored here (sprite visibility is a frontend concern).
- * Viewer-increase comment prompt still goes through StreamApplicationService.speech() directly.
+ * Viewer-increase comment prompt still goes through MakaMujo.speech() directly.
  *
  * 1. If live and commentsStale → false
  * 2. Else browserOk (missing browser state defaults to 'idle')

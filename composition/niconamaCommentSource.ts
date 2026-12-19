@@ -56,7 +56,7 @@ export type NiconamaCommentSourceOptions = {
   loadCursor?: () => CommentCursor;
   /** カーソルが進んだときに呼ぶ。 */
   saveCursor?: (cursor: CommentCursor) => void;
-  /** 新着コメント。既存の `CommentApplicationService.listen` へ渡す形。 */
+  /** 新着コメント。既存の `MakaMujo.listen` へ渡す形。 */
   onComments: (comments: AgentComment[], program: WatchPageProgram) => void;
   /** 番組情報の変化。オフラインは `isLive=false` の番組。読めないときは呼ばない。 */
   onProgram?: (program: WatchPageProgram | undefined) => void;
