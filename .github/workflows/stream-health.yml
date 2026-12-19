@@ -168,11 +168,10 @@ jobs:
       # picture files an incident; a recovered one writes skip=true so the
       # workflow reports and restarts nothing. A picture that is still below the
       # fps floor but measurably improving (issue #1822: 1 -> 5 fps over the
-      # wait) is also skipped; so is a still-slow but clearly alive picture
-      # (issue #1826: flat 3-5 fps, clock/audio advancing, non-zero frames),
-      # because restarting only rewinds the encoder ramp. The next 15-minute
-      # check decides instead. An absent output (including a failed confirm
-      # step) keeps the incident, so collapsed / real outages stay visible.
+      # wait) is also skipped: restarting would put the encoder back at the
+      # start of the same ramp, so the next 15-minute check decides instead.
+      # An absent output (including a failed confirm step) keeps the incident,
+      # so flat and real outages stay visible.
       - name: Confirm an unhealthy stream with a second measurement
         id: confirm
         if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true'
