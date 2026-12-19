@@ -791,6 +791,118 @@ issue が作られないように `continue-on-error` を使う）。
 | `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`       | `5000`   | reclaim で TERM から KILL へ進む猶予                |
 | `OBS_RECLAIM_STALE_INSTANCE`                 | （unit） | `1` のとき残骸を終了させて起動を奪う                |
 
+## エージェント主体の番組運営（issue #1790）— 全体設計（提案）
+
+この PR は設計の合意だけを目的とし、実装は含めない。**主体は MakaMujo
+（`lib/Agent/index.ts`）そのもの** である。`index.ts` / `composition/` / console は
+MakaMujo にポートを渡すか、MakaMujo のメソッドを呼ぶだけであり、番組運営の
+状態・判定・進行を自分では持たない。立案 → 準備 → 告知 → 実施 → 振り返り →
+完了は MakaMujo が進め、人間が関わるのは後述の承認ゲートだけとする。
+
+### 有効化と所有権
+
+- 有効 / 無効を決めるのは **MakaMujo 自身** で、`MakaMujoOptions` に注入する
+  `programOperationsPolicy` に従う。既定は「配信中で承認済みの企画だけ進める」。
+  `PROGRAM_OPERATIONS_ENABLED` のような環境変数を systemd / Ansible / `index.ts`
+  に追加しない。人間が毎回有効化する操作も作らない。
+- `index.ts` は既存の `MakaMujo.fromBaseline(...)` と同じ場所で、`now` / store /
+  publish / report（`HealthNotifier`）のポートを渡すだけ。unit ファイルや CI の
+  環境変数は増やさない。テストは fake ポリシーを渡して MakaMujo を生成する。
+- 再起動時は store の企画レコードとポリシーから再開する。未承認の企画や期限切れ
+  の企画を、再起動を理由に勝手に進めない。
+
+| 関心事 | MakaMujo の持ち方                                                                                   | 再利用する既存機構                                                 |
+| ------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 状態   | `#programOperations` に企画レコードと履歴を保持。書き込みは MakaMujo のメソッド経由だけ             | `AgentSession` / baseline と同じ永続化口                           |
+| 周期   | `tickProgramOperations(now)` を公開し、進行判定は MakaMujo の中。timer は呼ぶだけ                   | `idleSpeechTimer` と同じ classic `setInterval`                     |
+| 発話   | 自分自身の `speech()` を呼ぶ。番組運営用の別キューを作らない                                        | `SpeechQueue` / 沈黙ポリシー                                       |
+| 発表   | 公開ペイロードへ TTL 付きで載せる口を注入                                                           | `PublishedStreamPayload` → `AgentContext` → 配信画面のオーバーレイ |
+| 報告   | 必要なときに report ポートを呼ぶ                                                                    | `HealthNotifier`（webhook / journal / issue）                      |
+| 承認   | `approveProgramOperation(id, gate)` / `cancelProgramOperation(id)` を公開。console はこれを呼ぶだけ | 認証済みコンソール API                                             |
+
+### 設計の原則
+
+- 既存の仕組みを再利用する。周期駆動は `idleSpeechTimer` と同じ classic
+  `setInterval`、発話は MakaMujo 自身の `speech()` → 既存 `SpeechQueue`、発表は
+  `PublishedStreamPayload` → `AgentContext` → 配信画面のオーバーレイ、
+  人間への通知は `HealthNotifier`（webhook / GitHub issue）をそのまま使う。
+- 時刻・永続化・発話・画面表示・報告・承認はすべてポートに閉じる。状態遷移、
+  スケジュール判定、発表文、報告文は純関数として別レイヤに置くが、それらを
+  呼んで状態を進めるのは MakaMujo だけである。
+- 実装は段階分けし、この PR では下の「段階的な実装」の合意だけを取る。
+
+### ライフサイクルと承認ゲート
+
+| ゲート         | 開けるフェーズ  | 遷移先      | 人間の判断         |
+| -------------- | --------------- | ----------- | ------------------ |
+| `plan`         | `planning`      | `preparing` | 企画をやるか       |
+| `announcement` | `preparing`     | `announced` | 告知文を出すか     |
+| `report`       | `retrospective` | `completed` | 結果で閉じてよいか |
+
+- MakaMujo はゲートを自分で開けない。ゲートへの遷移は `approvalRequired`
+  として止め、`approveProgramOperation` を通した人間の承認だけが開ける。
+- `pending` は独立した状態にせず、現在のフェーズから導出する。承認時刻と
+  履歴は企画レコードに残す。
+- 未承認の告知下書きは MakaMujo が公開ペイロードへ出さない。`cancelled` /
+  `completed` は終端状態で、人間は `cancelProgramOperation` からゲートに
+  関係なく中止できる。
+
+### スケジュールと定例企画
+
+- 年次ルールは JST（固定 UTC+9）の月日で持ち、期限の算出と処理済み key の
+  dedupe は純関数にする。存在しない日はその年を飛ばし、長期停止後は古い
+  開始を遡及しない。MakaMujo が `ProgramScheduleRule` を評価して企画を立てる。
+- ルールは MakaMujo へ注入する。年末の流行語大賞の年次スケジュールと
+  候補・大賞の決定は **#1792（`annualBuzzwordAward`）が唯一のオーナー** とし、
+  本設計は `ProgramScheduleRule` の契約だけを定義する。本 PR には年次ルールを
+  持たず、同じ企画が二重に立ち上がらないようにする。
+- 日時・長さ・演出の未決定事項（12/31 21:00、30 分、「視聴者と一緒に表彰
+  する企画」など）は仕様に含めない。投票せずデータで決める前提も #1792 に
+  委ね、ここでは固定しない。
+
+### 発話・発表・報告
+
+- 発話は MakaMujo 自身の `speech()` から既存 `SpeechQueue` を通す。沈黙ポリシー
+  と発話の直列化をそのまま通し、番組運営ための別経路を作らない。
+- 発表は MakaMujo が `PublishedStreamPayload.programOperation` に TTL 付きで
+  載せ、配信画面側の既存パネル機構で描画する。TTL 経過後は公開しない。
+- 報告と承認待ちは MakaMujo が report ポートを呼び、journal だけに留めず
+  `HealthNotifier` 経由で webhook や GitHub issue として人間に届ける。
+  コンソールは補助的な表示先であり、唯一の通知先にはしない。同じ承認待ち ID
+  は一度だけ通知する。
+
+### ポートとテストダブル
+
+| ポート    | 本番の接続先                                   | テストダブル              |
+| --------- | ---------------------------------------------- | ------------------------- |
+| `now`     | システム時計（JST 変換は純函数）               | 固定時刻                  |
+| `store`   | `var/` のアトミックファイルストア              | インメモリストア          |
+| `speak`   | `SpeechQueue`                                  | 発話の記録だけをする fake |
+| `publish` | `PublishedStreamPayload`                       | 発表の記録だけをする fake |
+| `report`  | `HealthNotifier`（webhook / issue）            | 報告の記録だけをする fake |
+| `approve` | 認証済みコンソール → `approveProgramOperation` | 承認を即座に返す fake     |
+
+CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake ポートを渡した
+**MakaMujo インスタンス**に対して「承認を待たずに開始しない」「開始期限を
+過ぎたら MakaMujo が異常を報告する」「発話が失敗しても状態と発表は保つ」
+「再起動後にスケジュールを再生しない」「承認待ちが人間に届く」を単体テストで
+固定する。テストは番組運営用の別サービスではなく MakaMujo を生成する。
+
+### 段階的な実装
+
+1. **この PR**: 本設計の合意（コード変更なし）。
+2. ドメイン純関数（ライフサイクル、スケジュール、発表文、報告文）と単体テスト。
+3. アプリケーション層（サービス、`ProgramOperationStore` port、インメモリ実装）
+   と単体テスト。
+4. MakaMujo への組み込み。状態・ポリシー・進行判定を MakaMujo が保持し、
+   `tickProgramOperations` を timer から呼ぶ。発話・発表・報告のポートを既存
+   機構へ接続し、`index.ts` にランタイムを作らない。
+5. 承認 UI と承認 API（認証済みコンソール配下だけにマウントし、MakaMujo の
+   `approveProgramOperation` / `cancelProgramOperation` を呼ぶだけ）。
+
+各段階は別 PR でレビューする。#1792 の年次企画とはルールの所有権を分けた
+まま、段階 3 以降で `ProgramScheduleRule` を通して接続する。
+
 ## 実装マップ
 
 | 領域                                      | パス                                                                                                                                                                                                                                                         | 状態                        |
@@ -808,6 +920,7 @@ issue が作られないように `continue-on-error` を使う）。
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
+| エージェント主体の番組運営                | （設計のみ。実装は段階 2 以降の別 PR）                                                                                                                                                                                                                       | 設計合意待ち                |
 
 ## 関連
 
