@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { MakaMujo, ProgramOperationsPolicy } from "../lib/Agent";
+import type { ProgramOperationsPolicy } from "../lib/Agent";
 import { createWebhookNotifier } from "../lib/application/healthNotification";
 import {
   createProgramOperationStore,
@@ -9,8 +9,6 @@ import {
   formatProgramReport,
   type ProgramReport,
 } from "../lib/domain/program/report";
-
-export const PROGRAM_OPERATION_TICK_MS = 60_000;
 
 export type ProgramOperationWiring = {
   policy: ProgramOperationsPolicy;
@@ -68,36 +66,6 @@ export const createProgramOperationWiring = (
     policy,
     bindPublish: (next) => {
       publish = next;
-    },
-  };
-};
-
-export const startProgramOperationTick = (
-  streamer: Pick<MakaMujo, "tickProgramOperations">,
-  options: {
-    intervalMs?: number;
-    log?: Pick<Console, "warn">;
-    setIntervalFn?: typeof setInterval;
-    clearIntervalFn?: typeof clearInterval;
-  } = {},
-): { stop: () => void } => {
-  const log = options.log ?? console;
-  const setIntervalFn = options.setIntervalFn ?? setInterval;
-  const clearIntervalFn = options.clearIntervalFn ?? clearInterval;
-  const intervalMs = options.intervalMs ?? PROGRAM_OPERATION_TICK_MS;
-
-  const tick = () => {
-    void streamer.tickProgramOperations().catch((err) => {
-      log.warn("[WARN] program operation tick failed:", err);
-    });
-  };
-
-  const timer = setIntervalFn(tick, intervalMs);
-  (timer as unknown as { unref?: () => void }).unref?.();
-  tick();
-  return {
-    stop: () => {
-      clearIntervalFn(timer);
     },
   };
 };

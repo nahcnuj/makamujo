@@ -34,13 +34,11 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
-import {
-  createProgramOperationWiring,
-  startProgramOperationTick,
-} from "./composition/programOperationWiring";
+import { createProgramOperationWiring } from "./composition/programOperationWiring";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
+import { startProgramOperationTick } from "./lib/Agent";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,
