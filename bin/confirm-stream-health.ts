@@ -111,7 +111,7 @@ if (evidence === undefined) {
   } else if (result.recovering) {
     console.log(
       `[INFO] waited ${Math.round(result.delayMs / 1000)}s and re-measured the delivered picture; ` +
-        "it is still below the fps floor but clearly recovering, so the next check decides",
+        "it is still below the fps floor but measurably alive/recovering, so the next check decides",
     );
   } else if (result.reconfirmed) {
     console.log(

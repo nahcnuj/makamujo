@@ -4,6 +4,7 @@ import {
   createStreamHealthConfirmer,
   FPS_RECOVERY_MIN_GAIN,
   isRecoveringWarmup,
+  isSlowButAliveWarmup,
   isWarmupSignature,
 } from "./streamHealthConfirmation";
 
@@ -138,6 +139,44 @@ describe("isRecoveringWarmup", () => {
   });
 });
 
+describe("isSlowButAliveWarmup", () => {
+  it("recognises the flat 3-5 fps picture measured in issue #1826 as alive", () => {
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1820,
+        videoMinFps: 3,
+        gameMinFps: 3,
+        videoAvgFps: 5.3,
+        gameAvgFps: 5.4,
+      }),
+    ).toBe(true);
+  });
+
+  it("does not defer a collapsed near-zero picture", () => {
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1820,
+        videoMinFps: 0,
+        gameMinFps: 0,
+        videoAvgFps: 0.1,
+        gameAvgFps: 0.1,
+      }),
+    ).toBe(false);
+  });
+
+  it("does not defer when averages are missing", () => {
+    expect(
+      isSlowButAliveWarmup({ ...incident1820, videoAvgFps: undefined }),
+    ).toBe(false);
+  });
+
+  it("does not defer a non-warmup failure", () => {
+    expect(isSlowButAliveWarmup({ ...incident1820, blackScreen: true })).toBe(
+      false,
+    );
+  });
+});
+
 describe("createStreamHealthConfirmer", () => {
   it("waits out the warm-up window and reports only if the picture is still bad", async () => {
     const slept: number[] = [];
@@ -199,11 +238,18 @@ describe("createStreamHealthConfirmer", () => {
     });
   });
 
-  it("reports when the re-measured picture is flat even with a warm-up shape", async () => {
+  it("reports when the re-measured picture is flat and collapsed (not alive)", async () => {
+    const collapsed = {
+      ...incident1820,
+      videoMinFps: 0,
+      gameMinFps: 0,
+      videoAvgFps: 0.2,
+      gameAvgFps: 0.2,
+    };
     const confirm = createStreamHealthConfirmer({
-      evidence: incident1820,
+      evidence: collapsed,
       sleep: async () => undefined,
-      runCheck: async () => ({ healthy: false, evidence: incident1820 }),
+      runCheck: async () => ({ healthy: false, evidence: collapsed }),
     });
 
     expect(await confirm()).toEqual({
@@ -211,6 +257,29 @@ describe("createStreamHealthConfirmer", () => {
       reconfirmed: true,
       recovered: false,
       recovering: false,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+  });
+
+  it("defers a flat but alive slow picture (issue #1826) instead of restarting", async () => {
+    const incident1826 = {
+      ...incident1820,
+      videoMinFps: 3,
+      gameMinFps: 3,
+      videoAvgFps: 5.3,
+      gameAvgFps: 5.4,
+    };
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1826,
+      sleep: async () => undefined,
+      runCheck: async () => ({ healthy: false, evidence: incident1826 }),
+    });
+
+    expect(await confirm()).toEqual({
+      act: false,
+      reconfirmed: true,
+      recovered: false,
+      recovering: true,
       delayMs: CONFIRMATION_DELAY_MS,
     });
   });
