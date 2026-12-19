@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { StreamBaseline } from "../application/streamBaselineStore";
 import type { WatchPageProgram } from "../domain/broadcasting/watchPageProgram";
 import { MakaMujo, type TalkModel, type TTS } from ".";
+import type { StreamBaseline } from "./StreamBaseline";
 
 const stubTalkModel: TalkModel = {
   generate: () => "",

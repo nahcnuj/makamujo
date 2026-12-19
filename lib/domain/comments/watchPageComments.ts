@@ -7,8 +7,8 @@
  */
 
 import type { AgentComment } from "automated-gameplay-transmitter";
-import type { CommentData } from "../../application/types";
 import type { WatchPageProgram } from "../broadcasting/watchPageProgram";
+import type { CommentData } from "./CommentData";
 import {
   isCruiseQuoteStart,
   isStreamEndOneMinute,

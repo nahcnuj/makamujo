@@ -52,6 +52,7 @@ import {
   loadCompositeFreezeState,
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
+import { createCookieClickerSaveStore } from "./lib/application/cookieClickerSaveStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
@@ -59,6 +60,7 @@ import {
   STREAM_BASELINE_BASENAME,
   saveStreamBaseline,
 } from "./lib/application/streamBaselineStore";
+import { createVigilantFiestaHighscoreStore } from "./lib/application/vigilantFiestaHighscoreStore";
 import {
   isNoVncReserveOwned,
   runSystemctl,
@@ -213,6 +215,8 @@ const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
     };
     persistStreamBaseline();
   },
+  vigilantFiestaStore: createVigilantFiestaHighscoreStore(),
+  cookieClickerSave: createCookieClickerSaveStore(),
 });
 
 // Provide an in-memory fallback agent synchronously so the rest of the

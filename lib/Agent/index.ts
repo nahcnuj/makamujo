@@ -1,12 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import {
   Action,
   type AgentComment,
   type State,
 } from "automated-gameplay-transmitter";
-import type { StreamBaseline } from "../application/streamBaselineStore";
-import type { CommentData } from "../application/types";
 import { createReceiver as createSocketReceiver } from "../Browser/socket";
 import {
   inferNGramSize,
@@ -22,6 +18,7 @@ import {
   type WatchPageProgram,
 } from "../domain/broadcasting/watchPageProgram";
 import { AnonymousPresenceLearn } from "../domain/comments/AnonymousPresenceLearn";
+import type { CommentData } from "../domain/comments/CommentData";
 import { recordComment } from "../domain/comments/CommentRecorder";
 import {
   COMMENT_PROMPT_TEXT,
@@ -52,11 +49,9 @@ import {
   emptyScoreRecords,
   emptyStoredHighscores,
   mergeRecordsIntoStored,
-  parseStoredHighscores,
   recordsForSlot,
   type ScoreRecords,
   type StoredHighscores,
-  serializeStoredHighscores,
   updateScoreRecords,
 } from "../domain/games/VigilantFiestaRecords";
 import { planVigilantFiestaSpeeches } from "../domain/games/VigilantFiestaSpeech";
@@ -97,10 +92,18 @@ import { AgentSession } from "./AgentSession";
 import { type GameName, ServerGames as Games } from "./games/server";
 import { resolveTitleDwellMs } from "./games/work.nahcnuj.www/vigilant-fiesta/solver";
 import { type SpeechEvent, SpeechQueue } from "./SpeechQueue";
+import type { StreamBaseline } from "./StreamBaseline";
 
 export const SILENCE_THRESHOLD_MS = 5 * 60 * 1_000; // 5 minutes
 
-const VIGILANT_FIESTA_HIGHSCORE_PATH = "./var/vigilant-fiesta-highscore.json";
+export type VigilantFiestaHighscoreStore = {
+  load(): StoredHighscores;
+  save(stored: StoredHighscores, slotKey: string | undefined): void;
+};
+
+export type CookieClickerSaveStore = {
+  save(text: string): void;
+};
 
 /**
  * ブラウザ IPC の受信器。差し替え口（テスト用）。
@@ -137,6 +140,10 @@ export type MakaMujoOptions = {
   programOperationsPolicy?: ProgramOperationsPolicy;
   /** Browser IPC receiver injection for tests. */
   createGameReceiver?: GameStateReceiver;
+  /** Persistence for vigilant-fiesta highscores. Omit to keep in-memory only. */
+  vigilantFiestaStore?: VigilantFiestaHighscoreStore;
+  /** Persistence for Cookie Clicker saves. Omit to disable saving. */
+  cookieClickerSave?: CookieClickerSaveStore;
 };
 
 export type PendingProgramApproval = {
@@ -187,6 +194,8 @@ export class MakaMujo {
   #vigilantStored: StoredHighscores | undefined;
   #vigilantSlotKey: string | undefined;
   #createGameReceiver: GameStateReceiver;
+  #vigilantFiestaStore: VigilantFiestaHighscoreStore | undefined;
+  #cookieClickerSave: CookieClickerSaveStore | undefined;
 
   /**
    * Pending Markov start tokens for the next spontaneous turn.
@@ -233,6 +242,8 @@ export class MakaMujo {
     this.#anon = new AnonymousPresenceLearn(talkModel);
     this.#createGameReceiver =
       options.createGameReceiver ?? createSocketReceiver;
+    this.#vigilantFiestaStore = options.vigilantFiestaStore;
+    this.#cookieClickerSave = options.cookieClickerSave;
 
     this.#programOperationsPolicy = options.programOperationsPolicy;
     this.#programState = createEmptyProgramOperationState();
@@ -772,10 +783,12 @@ export class MakaMujo {
           data,
         },
         {
-          onSave:
-            name === "CookieClicker"
-              ? [(text) => writeFileSync("./var/cookieclicker.txt", text)]
-              : [],
+          onSave: (() => {
+            const saveStore = this.#cookieClickerSave;
+            return name === "CookieClicker" && saveStore
+              ? [(text: string) => saveStore.save(text)]
+              : [];
+          })(),
           isSilent: () => !this.speechable,
         },
       );
@@ -906,13 +919,10 @@ export class MakaMujo {
   }
 
   #readStoredHighscores(): StoredHighscores {
+    const store = this.#vigilantFiestaStore;
+    if (!store) return emptyStoredHighscores();
     try {
-      if (!existsSync(VIGILANT_FIESTA_HIGHSCORE_PATH)) {
-        return emptyStoredHighscores();
-      }
-      return parseStoredHighscores(
-        readFileSync(VIGILANT_FIESTA_HIGHSCORE_PATH, "utf-8"),
-      );
+      return store.load();
     } catch {
       return emptyStoredHighscores();
     }
@@ -964,12 +974,10 @@ export class MakaMujo {
     const next = mergeRecordsIntoStored(stored, records, slotKey);
     if (next === stored) return;
     this.#vigilantStored = next;
+    const store = this.#vigilantFiestaStore;
+    if (!store) return;
     try {
-      mkdirSync(dirname(VIGILANT_FIESTA_HIGHSCORE_PATH), { recursive: true });
-      writeFileSync(
-        VIGILANT_FIESTA_HIGHSCORE_PATH,
-        serializeStoredHighscores(next, slotKey),
-      );
+      store.save(next, slotKey);
     } catch (err) {
       console.warn(
         "[WARN] failed to persist vigilant-fiesta high score:",
