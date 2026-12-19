@@ -114,4 +114,16 @@ describe("formatSshDiagnosis", () => {
   it("works without a peer state", () => {
     expect(formatSshDiagnosis("tcp-timeout")).toContain("power state");
   });
+
+  it("tempers tcp-timeout guidance when the tailnet peer is online", () => {
+    const line = formatSshDiagnosis("tcp-timeout", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: tcp-timeout:");
+    expect(line).toContain("tailnet peer is online");
+    expect(line).toContain("sshd");
+    expect(line).toContain("Tailnet peer vps.example: online");
+    expect(line).not.toContain("check the host power state");
+  });
 });
