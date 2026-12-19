@@ -1483,3 +1483,9 @@ export {
   persistTalkModel,
   tryCreateExternalAgentApi,
 } from "./agentWiring";
+export type { ProgramOperationWiring } from "./programOperationWiring";
+export {
+  createProgramOperationWiring,
+  PROGRAM_OPERATION_TICK_MS,
+  startProgramOperationTick,
+} from "./programOperationWiring";

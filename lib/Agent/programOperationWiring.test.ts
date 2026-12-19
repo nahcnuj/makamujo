@@ -1,10 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { ProgramReport } from "../lib/domain/program/report";
+import type { ProgramReport } from "../domain/program/report";
 import {
   createProgramOperationWiring,
   PROGRAM_OPERATION_TICK_MS,
   startProgramOperationTick,
-} from "./programOperations";
+} from "./programOperationWiring";
 
 const makeReport = (overrides: Partial<ProgramReport> = {}): ProgramReport => ({
   id: "r1",

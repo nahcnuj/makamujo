@@ -1,14 +1,14 @@
 import { resolve } from "node:path";
-import type { MakaMujo, ProgramOperationsPolicy } from "../lib/Agent";
-import { createWebhookNotifier } from "../lib/application/healthNotification";
+import { createWebhookNotifier } from "../application/healthNotification";
 import {
   createProgramOperationStore,
   PROGRAM_OPERATION_STATE_BASENAME,
-} from "../lib/application/programOperationStore";
+} from "../application/programOperationStore";
 import {
   formatProgramReport,
   type ProgramReport,
-} from "../lib/domain/program/report";
+} from "../domain/program/report";
+import type { MakaMujo, ProgramOperationsPolicy } from "./index";
 
 export const PROGRAM_OPERATION_TICK_MS = 60_000;
 

@@ -29,18 +29,16 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
-import {
-  createProgramOperationWiring,
-  startProgramOperationTick,
-} from "./composition/programOperations";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
 import {
   createFallbackAgent,
+  createProgramOperationWiring,
   persistTalkModel,
+  startProgramOperationTick,
   tryCreateExternalAgentApi,
-} from "./lib/Agent/agentWiring";
+} from "./lib/Agent";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,
