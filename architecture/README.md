@@ -793,26 +793,29 @@ issue が作られないように `continue-on-error` を使う）。
 
 ## エージェント主体の番組運営（issue #1790）— 全体設計（提案）
 
-この PR は設計の合意だけを目的とし、実装は含めない。**主体は MakaMujo
-（`lib/Agent/index.ts`）そのもの** である。`index.ts` / `composition/` / console は
-MakaMujo にポートを渡すか、MakaMujo のメソッドを呼ぶだけであり、番組運営の
-状態・判定・進行を自分では持たない。立案 → 準備 → 告知 → 実施 → 振り返り →
-完了は MakaMujo が進め、人間が関わるのは後述の承認ゲートだけとする。
+**主体は MakaMujo（`lib/Agent/index.ts`）そのもの** である。`index.ts` /
+`composition/` / console は MakaMujo にポートを渡すか、MakaMujo のメソッドを呼ぶ
+だけであり、番組運営の状態・判定・進行を自分では持たない。立案 → 準備 → 告知 →
+実施 → 振り返り → 完了は MakaMujo が進め、人間が関わるのは後述の承認ゲートだけ
+とする。この PR は全体設計と、所有権を担保する中核スライス（純関数と MakaMujo
+の状態・メソッド）を含む。ランタイム配線と UI はまだ行わない。
 
 現状、`lib/Agent/index.ts` はプロジェクトの中核だが、コメント応答・配信状態・
 ゲーム進行の実際の振る舞いは `lib/application/*Service` と `AgentSession` に分散し、
-MakaMujo は薄いファサードになっている。番組運営でも別サービスを増やして責務を
-散らさない。状態遷移・スケジュール判定・発表文・報告文は `lib/domain/` の純関数に
-置き、永続化・発話・公開・通知はポートに閉じ、**企画レコードの所有と進行の判断は
-MakaMujo が持つ**。既存の application service 群も、同じ原則で MakaMujo に所有を
-寄せる方向で整理する（この PR では設計の合意のみ）。
+MakaMujo は薄いファサードになっている。番組運営では別サービス（`lib/application/`
+の service）を増やして責務を散らさない。状態遷移・スケジュール判定・発表文・
+報告文は `lib/domain/program/` の純関数に置き、永続化・発話・公開・通知はポートに
+閉じ、**企画レコードの所有と進行の判断は `MakaMujo` のフィールドとメソッドが持つ**。
+既存の application service 群も同じ原則で MakaMujo に所有を寄せる方向で整理する
+（この PR では既存サービスの振る舞いは変えない）。
 
 ### 有効化と所有権
 
 - 有効 / 無効を決めるのは **MakaMujo 自身** で、`MakaMujoOptions` に注入する
-  `programOperationsPolicy` に従う。既定は「配信中で承認済みの企画だけ進める」。
-  `PROGRAM_OPERATIONS_ENABLED` のような環境変数を systemd / Ansible / `index.ts`
-  に追加しない。人間が毎回有効化する操作も作らない。
+  `programOperationsPolicy` に従う。既定は「承認済みの企画だけ進める」で、
+  ゲートを人間以外が開けないことで保証する。「配信中だけ」という判定は段階 3 で
+  `enabled` ポリシーとして注入する。`PROGRAM_OPERATIONS_ENABLED` のような環境変数を
+  systemd / Ansible / `index.ts` に追加しない。人間が毎回有効化する操作も作らない。
 - `index.ts` は既存の `MakaMujo.fromBaseline(...)` と同じ場所で、`now` / store /
   publish / report（`HealthNotifier`）のポートを渡すだけ。unit ファイルや CI の
   環境変数は増やさない。テストは fake ポリシーを渡して MakaMujo を生成する。
@@ -837,7 +840,8 @@ MakaMujo が持つ**。既存の application service 群も、同じ原則で Ma
 - 時刻・永続化・発話・画面表示・報告・承認はすべてポートに閉じる。状態遷移、
   スケジュール判定、発表文、報告文は純関数として別レイヤに置くが、それらを
   呼んで状態を進めるのは MakaMujo だけである。
-- 実装は段階分けし、この PR では下の「段階的な実装」の合意だけを取る。
+- 実装は段階分けし、この PR では下の「段階的な実装」のうち中核スライスまでを
+  含める。リポジトリの起動経路にはまだ接続しない。
 
 ### ライフサイクルと承認ゲート
 
@@ -862,8 +866,9 @@ MakaMujo が持つ**。既存の application service 群も、同じ原則で Ma
   開始を遡及しない。MakaMujo が `ProgramScheduleRule` を評価して企画を立てる。
 - ルールは MakaMujo へ注入する。年末の流行語大賞の年次スケジュールと
   候補・大賞の決定は **#1792（`annualBuzzwordAward`）が唯一のオーナー** とし、
-  本設計は `ProgramScheduleRule` の契約だけを定義する。本 PR には年次ルールを
-  持たず、同じ企画が二重に立ち上がらないようにする。
+  本設計は `ProgramScheduleRule` の契約だけを定義する。本 PR が持つルールは
+  テスト用のフィクスチャだけで、本番の年次ルールは持たない。同じ schedule key
+  の企画は二重に作らない。
 - 日時・長さ・演出の未決定事項（12/31 21:00、30 分、「視聴者と一緒に表彰
   する企画」など）は仕様に含めない。投票せずデータで決める前提も #1792 に
   委ね、ここでは固定しない。
@@ -898,19 +903,25 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 
 ### 段階的な実装
 
-1. **この PR**: 本設計の合意（コード変更なし）。
-2. ドメイン純関数（ライフサイクル、スケジュール、発表文、報告文）と単体テスト。
-3. 永続化ポート（`ProgramOperationStore`）とインメモリ / ファイル実装、単体テスト。
-4. MakaMujo への組み込み。企画レコードの所有・状態遷移の適用・進行判定を
-   MakaMujo が保持し、`tickProgramOperations` / `approveProgramOperation` /
-   `cancelProgramOperation` を公開する。timer / console はそれを呼ぶだけにし、
-   番組運営専用の別 application service を増やさない。発話・発表・報告のポートは
-   既存機構へ接続し、`index.ts` にランタイムを作らない。
-5. 承認 UI と承認 API（認証済みコンソール配下だけにマウントし、MakaMujo の
+1. **この PR**: 本設計の合意と中核スライス。`lib/domain/program/` の純関数
+   （ライフサイクル、スケジュール、発表文、報告文、状態）と単体テスト、および
+   MakaMujo への組み込み。企画レコードの所有・状態遷移の適用・進行判定は
+   `MakaMujo` のフィールドとメソッドが持ち、`tickProgramOperations` /
+   `approveProgramOperation` / `cancelProgramOperation` /
+   `getProgramOperationsSnapshot` を公開する。発話は `MakaMujo.speech()` を通す。
+   fake ポートを渡した MakaMujo に対する単体テストで承認ゲート・期限・再起動・
+   発表 TTL・報告を固定する。番組運営専用の application service は作らない。
+2. 永続化ポートのファイル実装（`var/` のアトミックファイルストア）と単体テスト。
+3. ランタイム配線。`index.ts` は既存の `MakaMujo.fromBaseline(...)` と同じ場所で
+   ポリシー（ルール・`now`・store・publish・report）を渡すだけにし、`composition/`
+   の timer は `tickProgramOperations` を呼ぶだけにする。発表は
+   `PublishedStreamPayload` → `AgentContext` → 配信画面の既存パネルへ接続し、
+   報告は `HealthNotifier` へ接続する。
+4. 承認 UI と承認 API（認証済みコンソール配下だけにマウントし、MakaMujo の
    `approveProgramOperation` / `cancelProgramOperation` を呼ぶだけ）。
 
-各段階は別 PR でレビューする。#1792 の年次企画とはルールの所有権を分けた
-まま、段階 3 以降で `ProgramScheduleRule` を通して接続する。
+段階 2 以降は別 PR でレビューする。#1792 の年次企画とはルールの所有権を分けた
+まま、段階 3 で `ProgramScheduleRule` を通して接続する。
 
 ## 実装マップ
 
@@ -929,7 +940,7 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
-| エージェント主体の番組運営                | （設計のみ。実装は段階 2 以降の別 PR）                                                                                                                                                                                                                       | 設計合意待ち                |
+| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`（配線・UI は段階 2 以降の別 PR）                                                                                                                                                                                 | 中核済み                    |
 
 ## 関連
 

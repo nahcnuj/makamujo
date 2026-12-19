@@ -8,14 +8,90 @@ import type { StreamBaseline } from "../application/streamBaselineStore";
 import type { TalkModelGenerateResult as AppTalkModelGenerateResult } from "../application/types";
 import { evaluateSpeechable } from "../domain/broadcasting/SilencePolicy";
 import { pickRandomFrom, segmentWords } from "../domain/comments/TopicPicker";
+import {
+  createProgramAnnouncement,
+  isProgramAnnouncementVisible,
+  type ProgramAnnouncement,
+} from "../domain/program/announcement";
+import {
+  APPROVAL_GATE_TARGET,
+  type ApprovalGate,
+  advanceProgram,
+  createProgramRecord,
+  findProgramByScheduleKey,
+  PROGRAM_PHASE_LABEL,
+  type ProgramPhase,
+  type ProgramRecord,
+  pendingApprovalGate,
+  withAnnouncementDraft,
+} from "../domain/program/lifecycle";
+import {
+  createPendingApprovalReport,
+  createProgramReport,
+  type ProgramReport,
+} from "../domain/program/report";
+import {
+  type DueProgramScheduleAction,
+  findDueProgramScheduleActions,
+  type ProgramScheduleRule,
+} from "../domain/program/schedule";
+import {
+  appendProgramReport,
+  createEmptyProgramOperationState,
+  type ProgramOperationState,
+  type ProgramOperationStore,
+} from "../domain/program/state";
+
 export const SILENCE_THRESHOLD_MS = 5 * 60 * 1_000; // 5 minutes
+
+/**
+ * Ports and rules injected into MakaMujo. The agent itself decides whether
+ * program operations are enabled and owns every program record; no runtime is
+ * created in `index.ts` and no environment variable is added.
+ */
+export type ProgramOperationsPolicy = {
+  /** MakaMujo asks this when deciding whether to run. Enabled by default. */
+  enabled?: () => boolean;
+  /** Yearly rules owned by the feature (#1792); this PR ships no rules. */
+  rules: readonly ProgramScheduleRule[];
+  now?: () => number;
+  store?: ProgramOperationStore;
+  publish?: (announcement: ProgramAnnouncement | undefined) => void;
+  report?: (report: ProgramReport) => void | Promise<void>;
+};
 
 export type MakaMujoOptions = {
   /** Restored comment-tracking state (survives process restarts). */
   baseline?: StreamBaseline;
   /** Persist callback fired whenever the baseline changes. */
   onBaselineChange?: (baseline: StreamBaseline) => void;
+  /** Optional program-operation ports. Absence disables the feature. */
+  programOperationsPolicy?: ProgramOperationsPolicy;
 };
+
+export type PendingProgramApproval = {
+  programId: string;
+  title: string;
+  gate: ApprovalGate;
+  targetPhase: ProgramPhase;
+  headline: string;
+  announcementDraft?: { headline: string; speech: string };
+};
+
+export type ProgramOperationSnapshot = {
+  programs: ProgramRecord[];
+  pendingApprovals: PendingProgramApproval[];
+  reports: ProgramReport[];
+  announcement?: ProgramAnnouncement;
+};
+
+const scheduleKeyFor = (action: DueProgramScheduleAction): string =>
+  `${action.ruleId}:${action.startAt}`;
+
+const announceDraftFor = (title: string, description: string) => ({
+  headline: `まもなく「${title}」が始まります`,
+  speech: `まもなく「${title}」を始めます。${description}`,
+});
 
 /**
  * MakaMujo is the core agent of this project.
@@ -43,6 +119,11 @@ export class MakaMujo {
   #learnedNewsLines = new Set<string>();
   /** Latest news lines from sight (for spontaneous topic). */
   #currentNewsLines: string[] = [];
+  /** Program records and history are owned here, never in an application service. */
+  #programOperationsPolicy: ProgramOperationsPolicy | undefined;
+  #programState: ProgramOperationState;
+  #programAnnouncement: ProgramAnnouncement | undefined;
+  #programTicking = false;
 
   /** Construct an empty agent with no restored baseline. */
   static empty(
@@ -98,6 +179,17 @@ export class MakaMujo {
       speechPort,
       (sightState) => this.#onGameSight(sightState),
     );
+
+    this.#programOperationsPolicy = options.programOperationsPolicy;
+    this.#programState = createEmptyProgramOperationState();
+    const store = this.#programOperationsPolicy?.store;
+    if (store !== undefined) {
+      try {
+        this.#programState = store.load();
+      } catch {
+        // A broken store must not stop the agent; start with an empty state.
+      }
+    }
   }
 
   #onGameSight(sightState: Record<string, unknown>): void {
@@ -266,6 +358,351 @@ export class MakaMujo {
     program: Parameters<StreamApplicationService["applyProgramInfo"]>[0],
   ) {
     this.#stream.applyProgramInfo(program);
+  }
+
+  /** 有効化は MakaMujo 自身が判断する。環境変数や人間操作では切り替えない。 */
+  get programOperationsEnabled(): boolean {
+    const policy = this.#programOperationsPolicy;
+    return policy !== undefined && (policy.enabled?.() ?? true);
+  }
+
+  #programNow(): number {
+    return this.#programOperationsPolicy?.now?.() ?? Date.now();
+  }
+
+  #saveProgramState(): void {
+    try {
+      this.#programOperationsPolicy?.store?.save(this.#programState);
+    } catch {
+      // Persistence is a port; a broken port must not stop the operation.
+    }
+  }
+
+  #replaceProgram(previous: ProgramRecord, next: ProgramRecord): void {
+    this.#programState = {
+      ...this.#programState,
+      programs: this.#programState.programs.map((program) =>
+        program.id === previous.id ? next : program,
+      ),
+    };
+  }
+
+  #showProgramAnnouncement(
+    announcement: ProgramAnnouncement | undefined,
+  ): void {
+    this.#programAnnouncement = announcement;
+    this.#programOperationsPolicy?.publish?.(announcement);
+  }
+
+  async #sendProgramReport(report: ProgramReport): Promise<void> {
+    this.#programState = appendProgramReport(this.#programState, report);
+    this.#saveProgramState();
+    const reportPort = this.#programOperationsPolicy?.report;
+    if (reportPort === undefined) return;
+    try {
+      await reportPort(report);
+    } catch {
+      // Reporting is best effort; the record stays in MakaMujo regardless.
+    }
+  }
+
+  /** スケジュールを確認し、期限が来た行動を順に処理する。二重 tick は無視する。 */
+  async tickProgramOperations(now?: number): Promise<void> {
+    const policy = this.#programOperationsPolicy;
+    if (!this.programOperationsEnabled || policy === undefined) return;
+    if (this.#programTicking) return;
+    this.#programTicking = true;
+    try {
+      const at = now ?? this.#programNow();
+      const due = findDueProgramScheduleActions(
+        policy.rules,
+        at,
+        this.#programState.completedScheduleActions,
+      );
+      for (const action of due) {
+        await this.#handleProgramScheduleAction(action, at);
+        if (!this.#programState.completedScheduleActions.includes(action.key)) {
+          this.#programState = {
+            ...this.#programState,
+            completedScheduleActions: [
+              ...this.#programState.completedScheduleActions,
+              action.key,
+            ],
+          };
+          this.#saveProgramState();
+        }
+      }
+      this.#notifyPendingProgramApprovals(at);
+    } finally {
+      this.#programTicking = false;
+    }
+  }
+
+  async #handleProgramScheduleAction(
+    action: DueProgramScheduleAction,
+    at: number,
+  ): Promise<void> {
+    const policy = this.#programOperationsPolicy;
+    const rule = policy?.rules.find(
+      (candidate) => candidate.id === action.ruleId,
+    );
+    if (policy === undefined || rule === undefined) return;
+    const scheduleKey = scheduleKeyFor(action);
+
+    if (action.action === "plan") {
+      if (findProgramByScheduleKey(this.#programState.programs, scheduleKey)) {
+        return;
+      }
+      const record = createProgramRecord({
+        id: scheduleKey,
+        title: rule.title,
+        description: rule.description,
+        at,
+        scheduleKey,
+        scheduledStartAt: action.startAt,
+        scheduledEndAt: action.endAt,
+      });
+      this.#programState = {
+        ...this.#programState,
+        programs: [...this.#programState.programs, record],
+      };
+      this.#saveProgramState();
+      return;
+    }
+
+    const program = findProgramByScheduleKey(
+      this.#programState.programs,
+      scheduleKey,
+    );
+    if (program === undefined) {
+      await this.#sendProgramReport(
+        createProgramReport(
+          {
+            ...createProgramRecord({
+              id: scheduleKey,
+              title: rule.title,
+              description: rule.description,
+              at,
+            }),
+            phase: "cancelled",
+          },
+          {
+            at,
+            anomalies: [
+              `${action.action} の期限が来ましたが企画が見つかりません`,
+            ],
+          },
+        ),
+      );
+      return;
+    }
+
+    if (program.phase === "completed" || program.phase === "cancelled") {
+      return;
+    }
+
+    if (action.action === "announce") {
+      if (program.approvals.announcement !== undefined) return;
+      if (program.phase !== "preparing") {
+        await this.#sendProgramReport(
+          createProgramReport(program, {
+            at,
+            anomalies: [
+              `告知の下書きを作れませんでした（状態: ${PROGRAM_PHASE_LABEL[program.phase]}）`,
+            ],
+          }),
+        );
+        return;
+      }
+      this.#replaceProgram(
+        program,
+        withAnnouncementDraft(
+          program,
+          announceDraftFor(program.title, program.description),
+        ),
+      );
+      this.#saveProgramState();
+      return;
+    }
+
+    if (action.action === "start") {
+      if (program.phase !== "announced") {
+        await this.#sendProgramReport(
+          createProgramReport(program, {
+            at,
+            anomalies: [
+              `告知の承認が間に合わず開始できませんでした（状態: ${PROGRAM_PHASE_LABEL[program.phase]}）`,
+            ],
+          }),
+        );
+        return;
+      }
+      const result = advanceProgram(program, {
+        target: "running",
+        actor: "agent",
+        at,
+      });
+      if (result.kind !== "advanced") {
+        await this.#sendProgramReport(
+          createProgramReport(program, {
+            at,
+            anomalies: ["番組の開始に失敗しました"],
+          }),
+        );
+        return;
+      }
+      this.#replaceProgram(program, result.record);
+      this.#saveProgramState();
+      const announcement = createProgramAnnouncement(
+        result.record,
+        "running",
+        at,
+      );
+      this.#showProgramAnnouncement(announcement);
+      if (announcement !== undefined) {
+        await this.speech(announcement.speech);
+      }
+      return;
+    }
+
+    if (program.phase !== "running") {
+      await this.#sendProgramReport(
+        createProgramReport(program, {
+          at,
+          anomalies: [
+            `終了の期限が来ましたが実施中ではありません（状態: ${PROGRAM_PHASE_LABEL[program.phase]}）`,
+          ],
+        }),
+      );
+      return;
+    }
+    const result = advanceProgram(program, {
+      target: "retrospective",
+      actor: "agent",
+      at,
+    });
+    if (result.kind !== "advanced") {
+      await this.#sendProgramReport(
+        createProgramReport(program, {
+          at,
+          anomalies: ["番組の終了処理に失敗しました"],
+        }),
+      );
+      return;
+    }
+    this.#replaceProgram(program, result.record);
+    this.#saveProgramState();
+    const report = createProgramReport(result.record, { at });
+    const announcement = createProgramAnnouncement(
+      result.record,
+      "retrospective",
+      at,
+      report.headline,
+    );
+    this.#showProgramAnnouncement(announcement);
+    await this.#sendProgramReport(report);
+    if (announcement !== undefined) {
+      await this.speech(announcement.speech);
+    }
+  }
+
+  /** 人間が承認ゲートを開ける。保留中でなければ何もしない。 */
+  async approveProgramOperation(
+    programId: string,
+    gate: ApprovalGate,
+  ): Promise<boolean> {
+    if (!this.programOperationsEnabled) return false;
+    const program = this.#programState.programs.find(
+      (candidate) => candidate.id === programId,
+    );
+    if (program === undefined || pendingApprovalGate(program) !== gate) {
+      return false;
+    }
+    const at = this.#programNow();
+    const result = advanceProgram(program, {
+      target: APPROVAL_GATE_TARGET[gate],
+      actor: "human",
+      at,
+      approvalAt: at,
+    });
+    if (result.kind !== "advanced") return false;
+    this.#replaceProgram(program, result.record);
+    if (gate === "report") {
+      this.#showProgramAnnouncement(undefined);
+    }
+    this.#saveProgramState();
+    return true;
+  }
+
+  /** ゲートを通さず中止する（人間的判断が必要なときの逃げ道）。 */
+  async cancelProgramOperation(
+    programId: string,
+    note = "human cancelled",
+  ): Promise<boolean> {
+    if (!this.programOperationsEnabled) return false;
+    const program = this.#programState.programs.find(
+      (candidate) => candidate.id === programId,
+    );
+    if (program === undefined || program.phase === "cancelled") return false;
+    const result = advanceProgram(program, {
+      target: "cancelled",
+      actor: "human",
+      at: this.#programNow(),
+      note,
+    });
+    if (result.kind !== "advanced") return false;
+    this.#replaceProgram(program, result.record);
+    this.#showProgramAnnouncement(undefined);
+    this.#saveProgramState();
+    return true;
+  }
+
+  /** 承認待ちと発表は、MakaMujo の状態から毎回導出する。 */
+  getProgramOperationsSnapshot(
+    now: number = this.#programNow(),
+  ): ProgramOperationSnapshot {
+    const pendingApprovals: PendingProgramApproval[] = [];
+    for (const program of this.#programState.programs) {
+      const gate = pendingApprovalGate(program);
+      if (gate === undefined) continue;
+      const targetPhase = APPROVAL_GATE_TARGET[gate];
+      const approval: PendingProgramApproval = {
+        programId: program.id,
+        title: program.title,
+        gate,
+        targetPhase,
+        headline: `${program.title}：${PROGRAM_PHASE_LABEL[targetPhase]}の承認をお願いします`,
+      };
+      if (program.announcementDraft !== undefined) {
+        approval.announcementDraft = program.announcementDraft;
+      }
+      pendingApprovals.push(approval);
+    }
+    const snapshot: ProgramOperationSnapshot = {
+      programs: [...this.#programState.programs],
+      pendingApprovals,
+      reports: [...this.#programState.reports],
+    };
+    if (
+      this.#programAnnouncement !== undefined &&
+      isProgramAnnouncementVisible(this.#programAnnouncement, now)
+    ) {
+      snapshot.announcement = this.#programAnnouncement;
+    }
+    return snapshot;
+  }
+
+  /** ゲートで止まっている企画は、同じ ID を一度だけ報告する。 */
+  #notifyPendingProgramApprovals(at: number): void {
+    for (const program of this.#programState.programs) {
+      const gate = pendingApprovalGate(program);
+      if (gate === undefined) continue;
+      const report = createPendingApprovalReport(program, gate, at);
+      if (this.#programState.reports.some((entry) => entry.id === report.id)) {
+        continue;
+      }
+      void this.#sendProgramReport(report);
+    }
   }
 
   get speechable() {
