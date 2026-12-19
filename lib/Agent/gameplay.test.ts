@@ -1,38 +1,42 @@
 import { describe, expect, it } from "bun:test";
 import type { Action, State } from "automated-gameplay-transmitter";
-import { AgentSession } from "./AgentSession";
-import { GameplayApplicationService } from "./GameplayApplicationService";
+import { MakaMujo, type TalkModel, type TTS } from ".";
 import { getGameHomeUrl } from "./games/work.nahcnuj.www/vigilant-fiesta/server";
 
 type Solve = (state: State) => Action.Action;
+
+const stubTalkModel: TalkModel = {
+  generate: () => "",
+  learn: () => {},
+  unlearn: () => {},
+  toJSON: () => "{}",
+};
+
+const stubTts: TTS = {
+  speech: async () => {},
+};
 
 /**
  * ブラウザ IPC を受け取るだけのハーネス。`solve` はブラウザセッションから
  * 届く状態をそのまま流し込む口。
  */
 const createHarness = () => {
-  const session = new AgentSession();
   let solve: Solve | undefined;
-  const service = new GameplayApplicationService(
-    session,
-    () => true,
-    () => undefined,
-    undefined,
-    undefined,
-    (receive) => {
+  const agent = new MakaMujo(stubTalkModel, stubTts, {
+    createGameReceiver: (receive) => {
       solve = receive;
     },
-  );
-  service.play("VigilantFiesta");
+  });
+  agent.play("VigilantFiesta");
   if (solve === undefined) {
     throw new Error("the browser receiver was not created");
   }
-  return { session, solve };
+  return { agent, solve };
 };
 
 const openAction = { name: "open", url: getGameHomeUrl() } as const;
 
-describe("GameplayApplicationService browser session restarts", () => {
+describe("MakaMujo gameplay browser session restarts", () => {
   it("opens the game when the browser session connects", () => {
     const { solve } = createHarness();
     expect(solve({ name: "initialized" })).toEqual(openAction);

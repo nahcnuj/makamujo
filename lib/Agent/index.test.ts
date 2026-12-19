@@ -58,7 +58,7 @@ mock.module("./games/server", () => ({
 // mock.module はプロセス全体に効いて、このファイルが終わっても解除されない。
 // 差し替えはこのファイル内の MakaMujo を動かすためだけのものなので、末尾で
 // 本物のゲームレジストリを再登録する。これをしないと、このファイルより後に
-// 走るテスト（`GameplayApplicationService.test.ts` など）が差し替え後の
+// 走るテスト（`gameplay.test.ts` など）が差し替え後の
 // solver を掴んで、最初の action がいつまでも noop になる。
 afterAll(() => {
   mock.module("./games/server", () => ({
