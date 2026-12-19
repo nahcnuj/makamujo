@@ -163,12 +163,17 @@ jobs:
       # restarted the units (issue #1820): the warm-up guard above only exists
       # in the workflow revision the run was created from, so it cannot cover
       # that race. When the failed picture still has the warm-up signature
-      # (audio and media clock advancing, a non-black picture below 24 fps),
-      # wait out the warm-up window and measure again. Only a second unhealthy
-      # picture files an incident; a recovered one writes skip=true so the
-      # workflow reports and restarts nothing. A picture that is still below the
-      # fps floor but measurably improving (issue #1822: 1 -> 5 fps over the
-      # wait) is also skipped: restarting would put the encoder back at the
+      # (audio and media clock advancing, a picture below 24 fps that was seen
+      # changing frames), wait out the warm-up window and measure again. The
+      # check's blackScreen flag comes from an empty one-second bucket, not from
+      # luminance, so it does not rule out a still-changing picture (issue
+      # #1828: min 0/0 but 1.2 / 0.9 average fps); a picture averaging 0 fps in
+      # both regions is a real black screen and is reported at once. Only a
+      # second unhealthy picture files an incident; a recovered one writes
+      # skip=true so the workflow reports and restarts nothing. A picture that
+      # is still below the fps floor but measurably improving (issue #1822:
+      # 1 -> 5 fps over the wait), or still producing frames too slowly to be a
+      # collapse, is also skipped: restarting would put the encoder back at the
       # start of the same ramp, so the next 15-minute check decides instead.
       # An absent output (including a failed confirm step) keeps the incident,
       # so flat and real outages stay visible.
