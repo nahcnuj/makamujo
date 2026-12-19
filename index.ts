@@ -14,6 +14,11 @@ import { parseArgs } from "node:util";
 import { serve } from "bun";
 import { Hono } from "hono";
 import {
+  createFallbackAgent,
+  persistTalkModel,
+  tryCreateExternalAgentApi,
+} from "./composition/agentWiring";
+import {
   broadcastCurrentPayload,
   broadcastToWsClients,
   createSseStream as createSseStreamImpl,
@@ -29,16 +34,13 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
+import {
+  createProgramOperationWiring,
+  startProgramOperationTick,
+} from "./composition/programOperationWiring";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
-import {
-  createFallbackAgent,
-  createProgramOperationWiring,
-  persistTalkModel,
-  startProgramOperationTick,
-  tryCreateExternalAgentApi,
-} from "./lib/Agent";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,
