@@ -53,7 +53,10 @@ describe("createProgramOperationWiring", () => {
 
     expect(calls.length).toBe(1);
     expect(notifierPost).toHaveBeenCalledTimes(1);
-    const [url, init] = notifierPost.mock.calls[0] as [string, RequestInit];
+    const [url, init] = notifierPost.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
     expect(url).toBe("https://discord.com/api/webhooks/1/token");
     const body = JSON.parse(String(init.body)) as {
       text: string;
