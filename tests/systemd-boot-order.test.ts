@@ -55,7 +55,6 @@ describe("automatic start after a server reboot", () => {
     expect(unitDirectives(obsUnit, "After")).toContain("makamujo-xvfb.service");
   });
 
-
   it("keeps watched app units recoverable unattended (no start-limit burst)", () => {
     // The remote health check reports these as service-down when inactive. A
     // default start-limit burst would leave them inactive after quick crashes,
