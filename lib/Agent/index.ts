@@ -18,8 +18,13 @@ export type MakaMujoOptions = {
 };
 
 /**
- * Thin facade: owns AgentSession + SpeechQueue, exposes AgentLike surface.
- * Domain side-effects live in application services.
+ * MakaMujo is the core agent of this project.
+ *
+ * It owns the agent session, speech queue, and the top-level decisions for
+ * comments, stream state, and gameplay. Domain rules stay in `lib/domain/` as
+ * pure functions; application services/ports handle side effects behind this
+ * core. New behavior should be owned here rather than scattered across
+ * unrelated application-side entry points.
  */
 export class MakaMujo {
   #talkModel: TalkModel;

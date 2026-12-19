@@ -799,6 +799,14 @@ MakaMujo にポートを渡すか、MakaMujo のメソッドを呼ぶだけで�
 状態・判定・進行を自分では持たない。立案 → 準備 → 告知 → 実施 → 振り返り →
 完了は MakaMujo が進め、人間が関わるのは後述の承認ゲートだけとする。
 
+現状、`lib/Agent/index.ts` はプロジェクトの中核だが、コメント応答・配信状態・
+ゲーム進行の実際の振る舞いは `lib/application/*Service` と `AgentSession` に分散し、
+MakaMujo は薄いファサードになっている。番組運営でも別サービスを増やして責務を
+散らさない。状態遷移・スケジュール判定・発表文・報告文は `lib/domain/` の純関数に
+置き、永続化・発話・公開・通知はポートに閉じ、**企画レコードの所有と進行の判断は
+MakaMujo が持つ**。既存の application service 群も、同じ原則で MakaMujo に所有を
+寄せる方向で整理する（この PR では設計の合意のみ）。
+
 ### 有効化と所有権
 
 - 有効 / 無効を決めるのは **MakaMujo 自身** で、`MakaMujoOptions` に注入する
@@ -892,11 +900,12 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 
 1. **この PR**: 本設計の合意（コード変更なし）。
 2. ドメイン純関数（ライフサイクル、スケジュール、発表文、報告文）と単体テスト。
-3. アプリケーション層（サービス、`ProgramOperationStore` port、インメモリ実装）
-   と単体テスト。
-4. MakaMujo への組み込み。状態・ポリシー・進行判定を MakaMujo が保持し、
-   `tickProgramOperations` を timer から呼ぶ。発話・発表・報告のポートを既存
-   機構へ接続し、`index.ts` にランタイムを作らない。
+3. 永続化ポート（`ProgramOperationStore`）とインメモリ / ファイル実装、単体テスト。
+4. MakaMujo への組み込み。企画レコードの所有・状態遷移の適用・進行判定を
+   MakaMujo が保持し、`tickProgramOperations` / `approveProgramOperation` /
+   `cancelProgramOperation` を公開する。timer / console はそれを呼ぶだけにし、
+   番組運営専用の別 application service を増やさない。発話・発表・報告のポートは
+   既存機構へ接続し、`index.ts` にランタイムを作らない。
 5. 承認 UI と承認 API（認証済みコンソール配下だけにマウントし、MakaMujo の
    `approveProgramOperation` / `cancelProgramOperation` を呼ぶだけ）。
 
