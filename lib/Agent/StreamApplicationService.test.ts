@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import type { StreamBaseline } from "../application/streamBaselineStore";
 import type { WatchPageProgram } from "../domain/broadcasting/watchPageProgram";
 import { AgentSession } from "./AgentSession";
 import { SpeechQueue } from "./SpeechQueue";
 import { StreamApplicationService } from "./StreamApplicationService";
-import type { StreamBaseline } from "./streamBaselineStore";
 
 const program = (
   overrides: Partial<WatchPageProgram> = {},

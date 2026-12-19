@@ -1,4 +1,10 @@
 import type { AgentComment } from "automated-gameplay-transmitter";
+import type { StreamBaseline } from "../application/streamBaselineStore";
+import type {
+  CommentData,
+  SpeechPort,
+  TalkModelPort,
+} from "../application/types";
 import {
   inferNGramSize,
   inferNGramSizeRaw,
@@ -19,8 +25,6 @@ import {
   extractGiftItemName,
 } from "../domain/comments/watchPageComments";
 import type { AgentSession } from "./AgentSession";
-import type { StreamBaseline } from "./streamBaselineStore";
-import type { CommentData, SpeechPort, TalkModelPort } from "./types";
 
 /**
  * CommentPipeline steps 1–9 (architecture/domain-model-redesign.md).

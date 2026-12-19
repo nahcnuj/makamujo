@@ -1,9 +1,4 @@
 import type { AgentComment } from "automated-gameplay-transmitter";
-import { AgentSession } from "../application/AgentSession";
-import { CommentApplicationService } from "../application/CommentApplicationService";
-import { GameplayApplicationService } from "../application/GameplayApplicationService";
-import { type SpeechEvent, SpeechQueue } from "../application/SpeechQueue";
-import { StreamApplicationService } from "../application/StreamApplicationService";
 import type { StreamBaseline } from "../application/streamBaselineStore";
 import type { TalkModelGenerateResult as AppTalkModelGenerateResult } from "../application/types";
 import { evaluateSpeechable } from "../domain/broadcasting/SilencePolicy";
@@ -41,6 +36,11 @@ import {
   type ProgramOperationState,
   type ProgramOperationStore,
 } from "../domain/program/state";
+import { AgentSession } from "./AgentSession";
+import { CommentApplicationService } from "./CommentApplicationService";
+import { GameplayApplicationService } from "./GameplayApplicationService";
+import { type SpeechEvent, SpeechQueue } from "./SpeechQueue";
+import { StreamApplicationService } from "./StreamApplicationService";
 
 export const SILENCE_THRESHOLD_MS = 5 * 60 * 1_000; // 5 minutes
 

@@ -1,8 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Action, type State } from "automated-gameplay-transmitter";
-import { type GameName, ServerGames as Games } from "../Agent/games/server";
-import { resolveTitleDwellMs } from "../Agent/games/work.nahcnuj.www/vigilant-fiesta/solver";
+import type { SpeechPort } from "../application/types";
 import { createReceiver as createSocketReceiver } from "../Browser/socket";
 import {
   type GameActivityState,
@@ -24,7 +23,8 @@ import {
 } from "../domain/games/VigilantFiestaRecords";
 import { planVigilantFiestaSpeeches } from "../domain/games/VigilantFiestaSpeech";
 import type { AgentSession } from "./AgentSession";
-import type { SpeechPort } from "./types";
+import { type GameName, ServerGames as Games } from "./games/server";
+import { resolveTitleDwellMs } from "./games/work.nahcnuj.www/vigilant-fiesta/solver";
 
 const VIGILANT_FIESTA_HIGHSCORE_PATH = "./var/vigilant-fiesta-highscore.json";
 

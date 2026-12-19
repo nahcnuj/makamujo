@@ -349,7 +349,7 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 - 純関数（分類 / 変換 / カーソル）と採取ループは単体テストで覆う
   （`lib/domain/broadcasting/watchPageProgram.test.ts`、`lib/domain/comments/watchPageComments.test.ts`、
-  `lib/application/commentCursorStore.test.ts`、`lib/application/StreamApplicationService.test.ts`、
+  `lib/application/commentCursorStore.test.ts`、`lib/Agent/StreamApplicationService.test.ts`、
   `lib/domain/publication/assemblePublishedPayload.test.ts`、
   `composition/niconamaCommentSource.test.ts`）。次の回帰を固定している:
   - 初回起動では backlog を捨てるが、番組遷移直後の最初の一群は落とさない。
@@ -675,7 +675,7 @@ issue が作られないように `continue-on-error` を使う）。
   （`makamujo-browser.service`）は再起動するたびに開いていたページを失う
   （`bin/x/browser.ts` の自動再起動、停止監視からのセッション終了、このラングの
   再起動）。そのページを開き直すのは配信エージェント側
-  （`lib/application/GameplayApplicationService.ts`）の責務で、
+  （`lib/Agent/GameplayApplicationService.ts`）の責務で、
   ブラウザセッションが（再）接続したときの `initialized` 状態を合図に、
   ソルバを作り直して最初の action（`open`）を返す。放任するとソルバは
   `initialized` を通常の sight として受け取って鍵を押すだけで、ゲームは戻らない:

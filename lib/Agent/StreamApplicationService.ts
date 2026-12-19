@@ -1,3 +1,5 @@
+import type { StreamBaseline } from "../application/streamBaselineStore";
+import type { SpeechPort, StreamData } from "../application/types";
 import {
   isCommentsStale,
   shouldPromptCommentAfterViewerIncrease,
@@ -9,8 +11,6 @@ import {
 import { COMMENT_PROMPT_TEXT } from "../domain/comments/SystemSpeechScripts";
 import type { AgentSession } from "./AgentSession";
 import type { SpeechQueue } from "./SpeechQueue";
-import type { StreamBaseline } from "./streamBaselineStore";
-import type { SpeechPort, StreamData } from "./types";
 
 export type StreamApplicationServiceOptions = {
   silenceThresholdMs: number;

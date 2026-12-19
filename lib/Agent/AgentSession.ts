@@ -1,6 +1,8 @@
 import type { State } from "automated-gameplay-transmitter";
-import type { GameName } from "../Agent/games/server";
-import type { AgentState } from "../Agent/State";
+import {
+  type StreamBaseline,
+  toDate,
+} from "../application/streamBaselineStore";
 import {
   initialNGramSize,
   initialNGramSizeRaw,
@@ -12,7 +14,8 @@ import {
   type SupportAnnouncement,
   type SupportKind,
 } from "../domain/comments/SupportAnnouncement";
-import { type StreamBaseline, toDate } from "./streamBaselineStore";
+import type { GameName } from "./games/server";
+import type { AgentState } from "./State";
 
 export type PlayingGame = {
   name: GameName;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { Action, State } from "automated-gameplay-transmitter";
-import { getGameHomeUrl } from "../Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
 import { AgentSession } from "./AgentSession";
 import { GameplayApplicationService } from "./GameplayApplicationService";
+import { getGameHomeUrl } from "./games/work.nahcnuj.www/vigilant-fiesta/server";
 
 type Solve = (state: State) => Action.Action;
 

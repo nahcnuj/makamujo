@@ -388,8 +388,8 @@ agentBase = normalize(agentStreamState) as object | {}
 
 | コンポーネント                         | 配置                                                                                                |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `SpeechQueue`                          | **`lib/application/SpeechQueue.ts`**（domain ではない）                                             |
-| Stream/Comment/Gameplay services       | `lib/application/*`（Phase B）                                                                      |
+| `SpeechQueue`                          | **`lib/Agent/SpeechQueue.ts`**（MakaMujo が所有するコア内部）                                       |
+| Stream/Comment/Gameplay services       | `lib/Agent/*`（MakaMujo が所有するコア内部）                                                        |
 | `assemblePublishedPayload` / normalize | `lib/domain/publication` または `lib/application/publication`（normalize は副作用なし → domain 可） |
 | TTS / Browser socket / file store      | `lib/adapters/*` または現行パス re-export                                                           |
 
@@ -772,7 +772,7 @@ flowchart TB
 #### PR-A5: SpeechQueue → application
 
 - **Title**: `refactor(agent): move SpeechQueue to application layer`
-- **Files**: `lib/application/SpeechQueue.ts`, Agent 委譲
+- **Files**: `lib/Agent/SpeechQueue.ts`, Agent 委譲
 - **Deps**: A4
 - **CI**: `typecheck`, `test`
 - **Description**: `.catch` 継続・リスナ・TTS options 維持。domain/ に置かない。
@@ -807,7 +807,7 @@ flowchart TB
 #### PR-B1: AgentSession 明示化
 
 - **Title**: `refactor(agent): introduce AgentSession aggregate`
-- **Files**: `lib/application/AgentSession.ts`, MakaMujo が所有
+- **Files**: `lib/Agent/AgentSession.ts`, MakaMujo が所有
 - **Deps**: A8 または A5+A6 完了後
 - **CI**: `typecheck`, `test`
 
