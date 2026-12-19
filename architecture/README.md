@@ -349,7 +349,7 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 - 純関数（分類 / 変換 / カーソル）と採取ループは単体テストで覆う
   （`lib/domain/broadcasting/watchPageProgram.test.ts`、`lib/domain/comments/watchPageComments.test.ts`、
-  `lib/application/commentCursorStore.test.ts`、`lib/Agent/StreamApplicationService.test.ts`、
+  `lib/application/commentCursorStore.test.ts`、`lib/Agent/stream-handling.test.ts`、
   `lib/domain/publication/assemblePublishedPayload.test.ts`、
   `composition/niconamaCommentSource.test.ts`）。次の回帰を固定している:
   - 初回起動では backlog を捨てるが、番組遷移直後の最初の一群は落とさない。
