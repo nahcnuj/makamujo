@@ -824,7 +824,7 @@ MakaMujo は薄いファサードになっている。番組運営では別サ�
 
 | 関心事 | MakaMujo の持ち方                                                                                   | 再利用する既存機構                                                 |
 | ------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 状態   | `#programOperations` に企画レコードと履歴を保持。書き込みは MakaMujo のメソッド経由だけ             | `AgentSession` / baseline と同じ永続化口                           |
+| 状態   | core の `ProgramOperations`（`lib/Agent/ProgramOperations.ts`）に企画レコードと履歴を保持。MakaMujo が所有し、書き込みはそのメソッド経由だけ | `AgentSession` / baseline と同じ永続化口                           |
 | 周期   | `tickProgramOperations(now)` を公開し、進行判定は MakaMujo の中。timer は呼ぶだけ                   | `idleSpeechTimer` と同じ classic `setInterval`                     |
 | 発話   | 自分自身の `speech()` を呼ぶ。番組運営用の別キューを作らない                                        | `SpeechQueue` / 沈黙ポリシー                                       |
 | 発表   | 公開ペイロードへ TTL 付きで載せる口を注入                                                           | `PublishedStreamPayload` → `AgentContext` → 配信画面のオーバーレイ |
@@ -839,7 +839,7 @@ MakaMujo は薄いファサードになっている。番組運営では別サ�
   人間への通知は `HealthNotifier`（webhook / GitHub issue）をそのまま使う。
 - 時刻・永続化・発話・画面表示・報告・承認はすべてポートに閉じる。状態遷移、
   スケジュール判定、発表文、報告文は純関数として別レイヤに置くが、それらを
-  呼んで状態を進めるのは MakaMujo だけである。
+  呼んで状態を進めるのは MakaMujo が持つ core の `ProgramOperations` だけである。
 - 実装は段階分けし、この PR では下の「段階的な実装」のうち中核スライスまでを
   含める。リポジトリの起動経路にはまだ接続しない。
 
@@ -906,7 +906,8 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 1. **この PR**: 本設計の合意と中核スライス。`lib/domain/program/` の純関数
    （ライフサイクル、スケジュール、発表文、報告文、状態）と単体テスト、および
    MakaMujo への組み込み。企画レコードの所有・状態遷移の適用・進行判定は
-   `MakaMujo` のフィールドとメソッドが持ち、`tickProgramOperations` /
+   core の `ProgramOperations`（`lib/Agent/ProgramOperations.ts`）が持ち、
+   `MakaMujo` がそれを所有して `tickProgramOperations` /
    `approveProgramOperation` / `cancelProgramOperation` /
    `getProgramOperationsSnapshot` を公開する。発話は `MakaMujo.speech()` を通す。
    fake ポートを渡した MakaMujo に対する単体テストで承認ゲート・期限・再起動・
@@ -940,7 +941,7 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
-| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`（配線・UI は段階 2 以降の別 PR）                                                                                                                                                                                 | 中核済み                    |
+| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/ProgramOperations.ts`, `lib/Agent/index.ts`（配線・UI は段階 2 以降の別 PR）                                                                                                                                              | 中核済み                    |
 
 ## 関連
 
