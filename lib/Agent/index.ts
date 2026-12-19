@@ -66,42 +66,15 @@ import {
   updateScoreRecords,
 } from "../domain/games/VigilantFiestaRecords";
 import { planVigilantFiestaSpeeches } from "../domain/games/VigilantFiestaSpeech";
-import {
-  createProgramAnnouncement,
-  isProgramAnnouncementVisible,
-  type ProgramAnnouncement,
-} from "../domain/program/announcement";
-import {
-  APPROVAL_GATE_TARGET,
-  type ApprovalGate,
-  advanceProgram,
-  createProgramRecord,
-  findProgramByScheduleKey,
-  PROGRAM_PHASE_LABEL,
-  type ProgramPhase,
-  type ProgramRecord,
-  pendingApprovalGate,
-  withAnnouncementDraft,
-} from "../domain/program/lifecycle";
-import {
-  createPendingApprovalReport,
-  createProgramReport,
-  type ProgramReport,
-} from "../domain/program/report";
-import {
-  type DueProgramScheduleAction,
-  findDueProgramScheduleActions,
-  type ProgramScheduleRule,
-} from "../domain/program/schedule";
-import {
-  appendProgramReport,
-  createEmptyProgramOperationState,
-  type ProgramOperationState,
-  type ProgramOperationStore,
-} from "../domain/program/state";
+import type { ApprovalGate } from "../domain/program/lifecycle";
 import { AgentSession } from "./AgentSession";
 import { type GameName, ServerGames as Games } from "./games/server";
 import { resolveTitleDwellMs } from "./games/work.nahcnuj.www/vigilant-fiesta/solver";
+import {
+  PROGRAM_OPERATION_TICK_MS,
+  ProgramOperationManager,
+  type ProgramOperationSnapshot,
+} from "./ProgramOperationManager";
 import { type SpeechEvent, SpeechQueue } from "./SpeechQueue";
 import type { StreamBaseline } from "./StreamBaseline";
 
@@ -126,32 +99,12 @@ export type GameStateReceiver = (
   solve: (state: State) => Action.Action,
 ) => void | Promise<void>;
 
-export type ProgramOperationsPolicy = {
-  /** MakaMujo asks this when deciding whether to run. Enabled by default. */
-  enabled?: () => boolean;
-  /** Yearly rules owned by the feature (#1792); this PR ships no rules. */
-  rules: readonly ProgramScheduleRule[];
-  now?: () => number;
-  store?: ProgramOperationStore;
-  publish?: (announcement: ProgramAnnouncement | undefined) => void;
-  report?: (report: ProgramReport) => void | Promise<void>;
-};
-
-export type PendingProgramApproval = {
-  programId: string;
-  title: string;
-  gate: ApprovalGate;
-  targetPhase: ProgramPhase;
-  headline: string;
-  announcementDraft?: { headline: string; speech: string };
-};
-
-export type ProgramOperationSnapshot = {
-  programs: ProgramRecord[];
-  pendingApprovals: PendingProgramApproval[];
-  reports: ProgramReport[];
-  announcement?: ProgramAnnouncement;
-};
+export type {
+  PendingProgramApproval,
+  ProgramOperationSnapshot,
+  ProgramOperationsPolicy,
+} from "./ProgramOperationManager";
+export { PROGRAM_OPERATION_TICK_MS } from "./ProgramOperationManager";
 
 export type MakaMujoOptions = {
   /** Restored comment-tracking state (survives process restarts). */
@@ -205,11 +158,7 @@ export class MakaMujo {
   /** Latest news lines from sight (for spontaneous topic). */
   #currentNewsLines: string[] = [];
   /** Program records/history are owned by the Agent core (never an app service). */
-  #programOperationPolicy: ProgramOperationsPolicy | undefined;
-  #programOperationState: ProgramOperationState =
-    createEmptyProgramOperationState();
-  #programAnnouncement: ProgramAnnouncement | undefined;
-  #programOperationTicking = false;
+  #programOps: ProgramOperationManager;
 
   /** Construct an empty agent with no restored baseline. */
   static empty(
@@ -244,15 +193,10 @@ export class MakaMujo {
     this.#vigilantFiestaStore = options.vigilantFiestaStore;
     this.#cookieClickerSave = options.cookieClickerSave;
 
-    this.#programOperationPolicy = options.programOperationsPolicy;
-    const programStore = options.programOperationsPolicy?.store;
-    if (programStore !== undefined) {
-      try {
-        this.#programOperationState = programStore.load();
-      } catch {
-        // A broken store must not stop the agent; start with an empty state.
-      }
-    }
+    this.#programOps = new ProgramOperationManager(
+      options.programOperationsPolicy,
+      (text) => this.speech(text),
+    );
   }
   #notifyBaselineChange(): void {
     this.#onBaselineChange?.(this.#session.toStreamBaseline());
@@ -1026,44 +970,12 @@ export class MakaMujo {
     }
   }
   get programOperationsEnabled(): boolean {
-    const policy = this.#programOperationPolicy;
-    return policy !== undefined && (policy.enabled?.() ?? true);
+    return this.#programOps.enabled;
   }
 
   /** スケジュールを確認し、期限が来た行動を順に処理する。二重 tick は無視する。 */
   async tickProgramOperations(now?: number): Promise<void> {
-    const policy = this.#programOperationPolicy;
-    if (!this.programOperationsEnabled || policy === undefined) return;
-    if (this.#programOperationTicking) return;
-    this.#programOperationTicking = true;
-    try {
-      const at = now ?? this.#programOperationNow();
-      const due = findDueProgramScheduleActions(
-        policy.rules,
-        at,
-        this.#programOperationState.completedScheduleActions,
-      );
-      for (const action of due) {
-        await this.#handleProgramScheduleAction(action, at);
-        if (
-          !this.#programOperationState.completedScheduleActions.includes(
-            action.key,
-          )
-        ) {
-          this.#programOperationState = {
-            ...this.#programOperationState,
-            completedScheduleActions: [
-              ...this.#programOperationState.completedScheduleActions,
-              action.key,
-            ],
-          };
-          this.#saveProgramOperationState();
-        }
-      }
-      this.#notifyPendingProgramApprovals(at);
-    } finally {
-      this.#programOperationTicking = false;
-    }
+    await this.#programOps.tick(now);
   }
 
   /** 人間が承認ゲートを開ける。保留中でなければ何もしない。 */
@@ -1071,27 +983,7 @@ export class MakaMujo {
     programId: string,
     gate: ApprovalGate,
   ): Promise<boolean> {
-    if (!this.programOperationsEnabled) return false;
-    const program = this.#programOperationState.programs.find(
-      (candidate) => candidate.id === programId,
-    );
-    if (program === undefined || pendingApprovalGate(program) !== gate) {
-      return false;
-    }
-    const at = this.#programOperationNow();
-    const result = advanceProgram(program, {
-      target: APPROVAL_GATE_TARGET[gate],
-      actor: "human",
-      at,
-      approvalAt: at,
-    });
-    if (result.kind !== "advanced") return false;
-    this.#replaceProgramRecord(program, result.record);
-    if (gate === "report") {
-      this.#showProgramAnnouncement(undefined);
-    }
-    this.#saveProgramOperationState();
-    return true;
+    return this.#programOps.approve(programId, gate);
   }
 
   /** ゲートを通さず中止する（人間的判断が必要なときの逃げ道）。 */
@@ -1099,297 +991,12 @@ export class MakaMujo {
     programId: string,
     note = "human cancelled",
   ): Promise<boolean> {
-    if (!this.programOperationsEnabled) return false;
-    const program = this.#programOperationState.programs.find(
-      (candidate) => candidate.id === programId,
-    );
-    if (program === undefined || program.phase === "cancelled") return false;
-    const result = advanceProgram(program, {
-      target: "cancelled",
-      actor: "human",
-      at: this.#programOperationNow(),
-      note,
-    });
-    if (result.kind !== "advanced") return false;
-    this.#replaceProgramRecord(program, result.record);
-    this.#showProgramAnnouncement(undefined);
-    this.#saveProgramOperationState();
-    return true;
+    return this.#programOps.cancel(programId, note);
   }
 
   /** 承認待ちと発表は、MakaMujo の状態から毎回導出する。 */
-  getProgramOperationsSnapshot(
-    now: number = this.#programOperationNow(),
-  ): ProgramOperationSnapshot {
-    const pendingApprovals: PendingProgramApproval[] = [];
-    for (const program of this.#programOperationState.programs) {
-      const gate = pendingApprovalGate(program);
-      if (gate === undefined) continue;
-      const targetPhase = APPROVAL_GATE_TARGET[gate];
-      const approval: PendingProgramApproval = {
-        programId: program.id,
-        title: program.title,
-        gate,
-        targetPhase,
-        headline: `${program.title}：${PROGRAM_PHASE_LABEL[targetPhase]}の承認をお願いします`,
-      };
-      if (program.announcementDraft !== undefined) {
-        approval.announcementDraft = program.announcementDraft;
-      }
-      pendingApprovals.push(approval);
-    }
-    const snapshot: ProgramOperationSnapshot = {
-      programs: [...this.#programOperationState.programs],
-      pendingApprovals,
-      reports: [...this.#programOperationState.reports],
-    };
-    if (
-      this.#programAnnouncement !== undefined &&
-      isProgramAnnouncementVisible(this.#programAnnouncement, now)
-    ) {
-      snapshot.announcement = this.#programAnnouncement;
-    }
-    return snapshot;
-  }
-
-  #notifyPendingProgramApprovals(at: number): void {
-    for (const program of this.#programOperationState.programs) {
-      const gate = pendingApprovalGate(program);
-      if (gate === undefined) continue;
-      const report = createPendingApprovalReport(program, gate, at);
-      if (
-        this.#programOperationState.reports.some(
-          (entry) => entry.id === report.id,
-        )
-      ) {
-        continue;
-      }
-      void this.#sendProgramReport(report);
-    }
-  }
-
-  async #handleProgramScheduleAction(
-    action: DueProgramScheduleAction,
-    at: number,
-  ): Promise<void> {
-    const policy = this.#programOperationPolicy;
-    const rule = policy?.rules.find(
-      (candidate) => candidate.id === action.ruleId,
-    );
-    if (policy === undefined || rule === undefined) return;
-    const scheduleKey = `${action.ruleId}:${action.startAt}`;
-
-    if (action.action === "plan") {
-      if (
-        findProgramByScheduleKey(
-          this.#programOperationState.programs,
-          scheduleKey,
-        )
-      ) {
-        return;
-      }
-      const record = createProgramRecord({
-        id: scheduleKey,
-        title: rule.title,
-        description: rule.description,
-        at,
-        scheduleKey,
-        scheduledStartAt: action.startAt,
-        scheduledEndAt: action.endAt,
-      });
-      this.#programOperationState = {
-        ...this.#programOperationState,
-        programs: [...this.#programOperationState.programs, record],
-      };
-      this.#saveProgramOperationState();
-      return;
-    }
-
-    const program = findProgramByScheduleKey(
-      this.#programOperationState.programs,
-      scheduleKey,
-    );
-    if (program === undefined) {
-      await this.#sendProgramReport(
-        createProgramReport(
-          {
-            ...createProgramRecord({
-              id: scheduleKey,
-              title: rule.title,
-              description: rule.description,
-              at,
-            }),
-            phase: "cancelled",
-          },
-          {
-            at,
-            anomalies: [
-              `${action.action} の期限が来ましたが企画が見つかりません`,
-            ],
-          },
-        ),
-      );
-      return;
-    }
-
-    if (program.phase === "completed" || program.phase === "cancelled") {
-      return;
-    }
-
-    if (action.action === "announce") {
-      if (program.approvals.announcement !== undefined) return;
-      if (program.phase !== "preparing") {
-        await this.#sendProgramReport(
-          createProgramReport(program, {
-            at,
-            anomalies: [
-              `告知の下書きを作れませんでした（状態: ${PROGRAM_PHASE_LABEL[program.phase]}）`,
-            ],
-          }),
-        );
-        return;
-      }
-      this.#replaceProgramRecord(
-        program,
-        withAnnouncementDraft(program, {
-          headline: `まもなく「${program.title}」が始まります`,
-          speech: `まもなく「${program.title}」を始めます。${program.description}`,
-        }),
-      );
-      this.#saveProgramOperationState();
-      return;
-    }
-
-    if (action.action === "start") {
-      if (program.phase !== "announced") {
-        await this.#sendProgramReport(
-          createProgramReport(program, {
-            at,
-            anomalies: [
-              `告知の承認が間に合わず開始できませんでした（状態: ${PROGRAM_PHASE_LABEL[program.phase]}）`,
-            ],
-          }),
-        );
-        return;
-      }
-      const result = advanceProgram(program, {
-        target: "running",
-        actor: "agent",
-        at,
-      });
-      if (result.kind !== "advanced") {
-        await this.#sendProgramReport(
-          createProgramReport(program, {
-            at,
-            anomalies: ["番組の開始に失敗しました"],
-          }),
-        );
-        return;
-      }
-      this.#replaceProgramRecord(program, result.record);
-      this.#saveProgramOperationState();
-      const announcement = createProgramAnnouncement(
-        result.record,
-        "running",
-        at,
-      );
-      this.#showProgramAnnouncement(announcement);
-      if (announcement !== undefined) {
-        await this.speech(announcement.speech);
-      }
-      return;
-    }
-
-    if (program.phase !== "running") {
-      await this.#sendProgramReport(
-        createProgramReport(program, {
-          at,
-          anomalies: [
-            `終了の期限が来ましたが実施中ではありません（状態: ${PROGRAM_PHASE_LABEL[program.phase]}）`,
-          ],
-        }),
-      );
-      return;
-    }
-    const result = advanceProgram(program, {
-      target: "retrospective",
-      actor: "agent",
-      at,
-    });
-    if (result.kind !== "advanced") {
-      await this.#sendProgramReport(
-        createProgramReport(program, {
-          at,
-          anomalies: ["番組の終了処理に失敗しました"],
-        }),
-      );
-      return;
-    }
-    this.#replaceProgramRecord(program, result.record);
-    this.#saveProgramOperationState();
-    const report = createProgramReport(result.record, { at });
-    const announcement = createProgramAnnouncement(
-      result.record,
-      "retrospective",
-      at,
-      report.headline,
-    );
-    this.#showProgramAnnouncement(announcement);
-    await this.#sendProgramReport(report);
-    if (announcement !== undefined) {
-      await this.speech(announcement.speech);
-    }
-  }
-
-  #showProgramAnnouncement(
-    announcement: ProgramAnnouncement | undefined,
-  ): void {
-    this.#programAnnouncement = announcement;
-    const policy = this.#programOperationPolicy;
-    if (policy?.publish === undefined) return;
-    try {
-      policy.publish(announcement);
-    } catch {
-      // A broken publisher must not stop the agent.
-    }
-  }
-
-  async #sendProgramReport(report: ProgramReport): Promise<void> {
-    this.#programOperationState = appendProgramReport(
-      this.#programOperationState,
-      report,
-    );
-    this.#saveProgramOperationState();
-    const policy = this.#programOperationPolicy;
-    if (policy?.report === undefined) return;
-    try {
-      await policy.report(report);
-    } catch {
-      // Report delivery failures are surfaced by the notifier's own logs.
-    }
-  }
-
-  #replaceProgramRecord(before: ProgramRecord, after: ProgramRecord): void {
-    this.#programOperationState = {
-      ...this.#programOperationState,
-      programs: this.#programOperationState.programs.map((program) =>
-        program.id === before.id ? after : program,
-      ),
-    };
-  }
-
-  #saveProgramOperationState(): void {
-    const policy = this.#programOperationPolicy;
-    if (policy?.store === undefined) return;
-    try {
-      policy.store.save(this.#programOperationState);
-    } catch {
-      // Persistence failure must not stop program progress.
-    }
-  }
-
-  #programOperationNow(): number {
-    return this.#programOperationPolicy?.now?.() ?? Date.now();
+  getProgramOperationsSnapshot(now?: number): ProgramOperationSnapshot {
+    return this.#programOps.getSnapshot(now);
   }
 
   get speechable() {
@@ -1481,8 +1088,6 @@ export class MakaMujo {
     };
   }
 }
-
-export const PROGRAM_OPERATION_TICK_MS = 60_000;
 
 export type TalkModelGenerateResult =
   string | { text: string; nodes?: string[] };
