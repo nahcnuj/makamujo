@@ -1450,40 +1450,39 @@ export class MakaMujo {
   get talkModel() {
     return this.#talkModel;
   }
+
+  /** Runs the agent's program-operation tick on an interval. */
+  startProgramOperationTick(
+    options: {
+      intervalMs?: number;
+      log?: Pick<Console, "warn">;
+      setIntervalFn?: typeof setInterval;
+      clearIntervalFn?: typeof clearInterval;
+    } = {},
+  ): { stop: () => void } {
+    const log = options.log ?? console;
+    const setIntervalFn = options.setIntervalFn ?? setInterval;
+    const clearIntervalFn = options.clearIntervalFn ?? clearInterval;
+    const intervalMs = options.intervalMs ?? PROGRAM_OPERATION_TICK_MS;
+
+    const tick = () => {
+      void this.tickProgramOperations().catch((err) => {
+        log.warn("[WARN] program operation tick failed:", err);
+      });
+    };
+
+    const timer = setIntervalFn(tick, intervalMs);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    tick();
+    return {
+      stop: () => {
+        clearIntervalFn(timer);
+      },
+    };
+  }
 }
 
 export const PROGRAM_OPERATION_TICK_MS = 60_000;
-
-/** Runs the agent's program-operation tick on an interval. */
-export const startProgramOperationTick = (
-  streamer: Pick<MakaMujo, "tickProgramOperations">,
-  options: {
-    intervalMs?: number;
-    log?: Pick<Console, "warn">;
-    setIntervalFn?: typeof setInterval;
-    clearIntervalFn?: typeof clearInterval;
-  } = {},
-): { stop: () => void } => {
-  const log = options.log ?? console;
-  const setIntervalFn = options.setIntervalFn ?? setInterval;
-  const clearIntervalFn = options.clearIntervalFn ?? clearInterval;
-  const intervalMs = options.intervalMs ?? PROGRAM_OPERATION_TICK_MS;
-
-  const tick = () => {
-    void streamer.tickProgramOperations().catch((err) => {
-      log.warn("[WARN] program operation tick failed:", err);
-    });
-  };
-
-  const timer = setIntervalFn(tick, intervalMs);
-  (timer as unknown as { unref?: () => void }).unref?.();
-  tick();
-  return {
-    stop: () => {
-      clearIntervalFn(timer);
-    },
-  };
-};
 
 export type TalkModelGenerateResult =
   string | { text: string; nodes?: string[] };

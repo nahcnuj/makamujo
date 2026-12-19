@@ -38,7 +38,6 @@ import { createProgramOperationWiring } from "./composition/programOperationWiri
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
-import { startProgramOperationTick } from "./lib/Agent";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,
@@ -890,7 +889,7 @@ startIdleSpeechTimer(streamer, 1_000);
 
 // Agent-led program operation: schedule-driven tick. The agent owns the decisions;
 // this timer only gives it a chance to act.
-startProgramOperationTick(streamer);
+streamer.startProgramOperationTick();
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、
