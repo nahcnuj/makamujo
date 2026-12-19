@@ -14,11 +14,6 @@ import { parseArgs } from "node:util";
 import { serve } from "bun";
 import { Hono } from "hono";
 import {
-  createFallbackAgent,
-  persistTalkModel,
-  tryCreateExternalAgentApi,
-} from "./composition/agentWiring";
-import {
   broadcastCurrentPayload,
   broadcastToWsClients,
   createSseStream as createSseStreamImpl,
@@ -41,6 +36,11 @@ import {
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
+import {
+  createFallbackAgent,
+  persistTalkModel,
+  tryCreateExternalAgentApi,
+} from "./lib/Agent/agentWiring";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,

@@ -1474,3 +1474,12 @@ export interface TTS {
    */
   close?(): void;
 }
+
+export type { AgentLikeHost, FallbackAgent, SpeechState } from "./agentWiring";
+export {
+  createFallbackAgent,
+  isAgentLike,
+  loadCreateAgentApi,
+  persistTalkModel,
+  tryCreateExternalAgentApi,
+} from "./agentWiring";
