@@ -45,8 +45,7 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 
 /** Public entry: callers (app / tests) need not know phase. */
 export type SolverStart =
-  | { type: "initialize"; data?: string }
-  | { type: "closed" };
+  { type: "initialize"; data?: string } | { type: "closed" };
 
 /** Factories for legal running states (phase filled in). Prefer these over raw literals. */
 export const States = {

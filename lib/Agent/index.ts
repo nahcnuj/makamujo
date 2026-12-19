@@ -323,8 +323,7 @@ export class MakaMujo {
 }
 
 export type TalkModelGenerateResult =
-  | string
-  | { text: string; nodes?: string[] };
+  string | { text: string; nodes?: string[] };
 
 export interface TalkModel {
   generate(start?: string, nGram?: number): TalkModelGenerateResult;

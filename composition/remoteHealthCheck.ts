@@ -14,11 +14,19 @@ import type {
   HealthAlert,
   HealthNotifier,
 } from "../lib/application/healthNotification";
+import {
+  classifySshFailure,
+  formatSshDiagnosis,
+  type SshFailureKind,
+  type TailnetPeerState,
+} from "./sshFailureDiagnosis";
 
 export interface RemoteProbeResult {
   reachable: boolean;
   /** Why SSH failed, or why the service-state command could not be read. */
   error?: string;
+  /** Failure class of `error`, so the alert can say what to check first. */
+  failureKind?: SshFailureKind;
   /** Units that did not answer `is-active` while SSH was reachable. */
   inactiveServices: string[];
 }
@@ -27,6 +35,35 @@ export type RemoteCommand = (
   command: string,
   args: readonly string[],
 ) => Promise<{ stdout: string; stderr: string }>;
+
+export interface SshArgsOptions {
+  host: string;
+  user?: string;
+  keyPath?: string;
+  sshTimeoutMs?: number;
+}
+
+/**
+ * SSH connection arguments shared by every remote probe / recovery command:
+ * deploy key, batch mode, bounded connect timeout and no host-key bookkeeping.
+ */
+export const buildSshArgs = (options: SshArgsOptions): string[] => {
+  const user = options.user?.trim() || "root";
+  const keyPath = options.keyPath ?? "";
+  const sshTimeoutMs = options.sshTimeoutMs ?? 10_000;
+  return [
+    ...(keyPath.length > 0 ? ["-i", keyPath] : []),
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    `ConnectTimeout=${Math.max(1, Math.round(sshTimeoutMs / 1000))}`,
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    `${user}@${options.host}`,
+  ];
+};
 
 export interface SshProbeOptions {
   host: string;
@@ -73,30 +110,23 @@ export const createSshProbe = (
   options: SshProbeOptions,
 ): (() => Promise<RemoteProbeResult>) => {
   const run = options.command ?? defaultCommand;
-  const user = options.user?.trim() || "root";
-  const keyPath = options.keyPath ?? "";
   const serviceUnits = options.serviceUnits ?? DEFAULT_REMOTE_SERVICE_UNITS;
-  const sshTimeoutMs = options.sshTimeoutMs ?? 10_000;
-  const args = [
-    ...(keyPath.length > 0 ? ["-i", keyPath] : []),
-    "-o",
-    "BatchMode=yes",
-    "-o",
-    `ConnectTimeout=${Math.max(1, Math.round(sshTimeoutMs / 1000))}`,
-    "-o",
-    "StrictHostKeyChecking=no",
-    "-o",
-    "UserKnownHostsFile=/dev/null",
-    `${user}@${options.host}`,
-  ];
+  const args = buildSshArgs({
+    host: options.host,
+    user: options.user,
+    keyPath: options.keyPath,
+    sshTimeoutMs: options.sshTimeoutMs,
+  });
 
   return async (): Promise<RemoteProbeResult> => {
     try {
       await run("ssh", [...args, "true"]);
     } catch (error) {
+      const errorText = errorMessage(error);
       return {
         reachable: false,
-        error: errorMessage(error),
+        error: errorText,
+        failureKind: classifySshFailure(errorText),
         inactiveServices: [],
       };
     }
@@ -127,6 +157,8 @@ export interface RemoteHealthCheckOptions {
   retryDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   host?: string;
+  /** Optional `tailscale status --json` view of the host, gathered by the CLI. */
+  tailnetPeer?: TailnetPeerState;
   log?: Pick<Console, "warn" | "error">;
   now?: () => number;
 }
@@ -157,9 +189,11 @@ export const runRemoteHealthCheck = async (
     try {
       lastResult = await options.probe();
     } catch (error) {
+      const errorText = errorMessage(error);
       lastResult = {
         reachable: false,
-        error: errorMessage(error),
+        error: errorText,
+        failureKind: classifySshFailure(errorText),
         inactiveServices: [],
       };
     }
@@ -184,6 +218,9 @@ export const runRemoteHealthCheck = async (
     inactiveServices: [],
   };
   const host = options.host ?? "unknown";
+  const failureKind =
+    result.failureKind ??
+    (result.error === undefined ? "unknown" : classifySshFailure(result.error));
   const alert: HealthAlert = result.reachable
     ? {
         kind: "service-down",
@@ -195,8 +232,13 @@ export const runRemoteHealthCheck = async (
     : {
         kind: "ssh-unreachable",
         summary: `SSH to the streaming host ${host} timed out`,
-        detail:
-          `last error: ${result.error ?? "unknown"}\nCD cannot deploy and remote recovery is impossible; check the host console / power state directly.`.trim(),
+        detail: [
+          `last error: ${result.error ?? "unknown"}`,
+          "CD cannot deploy and remote recovery is impossible; check the host console / power state directly.",
+          formatSshDiagnosis(failureKind, options.tailnetPeer),
+        ]
+          .join("\n")
+          .trim(),
         detectedAtMs: now(),
       };
   log.error(`[ERROR] ${alert.summary}: ${alert.detail.replace(/\s+/g, " ")}`);

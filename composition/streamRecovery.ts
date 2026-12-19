@@ -9,9 +9,10 @@
  *
  * This module keeps the decision and the SSH command construction pure so the
  * workflow wiring can be verified without a host, a Tailnet or a real restart.
- * It restarts the display / game browser / OBS once, in that order — the same
- * units the deepest in-process rung uses, minus the app server that hosts the
- * watchdog itself.
+ * It restarts the display / game browser / OBS / screen in that order — the
+ * same units as the deepest in-process rung. Unlike the in-process watchdog,
+ * this runs over SSH so it can safely restart the app server (`makamujo-screen`)
+ * too; leaving it out would miss freezes rooted in the screen server.
  */
 
 import { execFile } from "node:child_process";
@@ -21,18 +22,14 @@ import { RECOVERY_SERVICES, restartServices } from "./broadcastFreezeWatchdog";
 import type { RemoteCommand } from "./remoteHealthCheck";
 import { CLOCK_ADVANCE_MIN_SECONDS } from "./watchPageBrowser";
 
-/** The app server is deliberately left to its own cron/systemd restart. */
-const APP_SERVER_SERVICE = "makamujo-screen.service";
-
 /**
  * Units a frozen composite needs to be redrawn from scratch: the same list as
- * the deepest in-process rung, minus the app server that hosts the watchdog.
- * Deriving it keeps the two recovery paths from drifting apart.
+ * the deepest in-process rung. Deriving it keeps the two recovery paths from
+ * drifting apart. The app server is last in that rung on purpose; restarting it
+ * is safe here because this recovery runs over SSH (not inside the server).
  */
 export const DELIVERED_STREAM_RECOVERY_SERVICES =
-  RECOVERY_SERVICES.browserAndBroadcastStack.filter(
-    (service) => service !== APP_SERVER_SERVICE,
-  );
+  RECOVERY_SERVICES.browserAndBroadcastStack;
 
 /** Gap between the unit restarts so XSHM can re-attach the new display. */
 export const RECOVERY_SETTLE_MS = 3_000;
@@ -55,25 +52,39 @@ export interface DeliveredStreamEvidence {
 
 /**
  * True only for the anomaly the health check reported: the player kept
- * decoding audio and advancing its media clock while both picture regions
- * stayed below the healthy frame-rate floor. An aborted measurement
- * (`videoPlaying` / FPS missing) or a silent player is not a freeze we should
- * restart the host for.
+ * decoding audio and advancing its media clock while the delivered picture was
+ * unhealthy. The recovery script only runs after the external health check has
+ * already declared the stream unhealthy, so a genuinely healthy (>= 24 fps)
+ * picture never reaches this gate. We therefore restart when a measured
+ * frame-rate floor is below the healthy threshold, covering both a total freeze
+ * (0 fps) and a degraded/non-black picture (e.g. 7 fps) that reports
+ * `videoPlaying=false` / `gameScreenPlaying=false`. An aborted measurement
+ * (playing/FPS/clock missing) or a silent/stalled player is not something we
+ * should restart the host for.
  */
 export const shouldRecoverDeliveredStream = (
   evidence: DeliveredStreamEvidence,
 ): boolean => {
   const start = evidence.videoCurrentTimeStart;
   const end = evidence.videoCurrentTimeEnd;
-  return (
-    evidence.audioPlaying === true &&
-    evidence.videoPlaying === false &&
-    evidence.gameScreenPlaying === false &&
-    typeof evidence.videoMinFps === "number" &&
-    typeof evidence.gameMinFps === "number" &&
+  const videoFps = evidence.videoMinFps;
+  const gameFps = evidence.gameMinFps;
+  const clockAdvanced =
     typeof start === "number" &&
     typeof end === "number" &&
-    end - start > CLOCK_ADVANCE_MIN_SECONDS
+    end - start > CLOCK_ADVANCE_MIN_SECONDS;
+  const videoMeasured =
+    typeof evidence.videoPlaying === "boolean" && typeof videoFps === "number";
+  const gameMeasured =
+    typeof evidence.gameScreenPlaying === "boolean" &&
+    typeof gameFps === "number";
+  if (!videoMeasured || !gameMeasured) return false;
+  const videoUnhealthy = evidence.videoPlaying === false && videoFps < 24;
+  const gameUnhealthy = evidence.gameScreenPlaying === false && gameFps < 24;
+  return (
+    evidence.audioPlaying === true &&
+    clockAdvanced &&
+    (videoUnhealthy || gameUnhealthy)
   );
 };
 

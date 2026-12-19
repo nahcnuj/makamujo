@@ -106,13 +106,13 @@ describe("scheduled external health check", () => {
     expect(workflow).toContain("bun bin/report-health-incident.ts");
   });
 
-  it("recovers a frozen stream only after a fresh incident issue", () => {
+  it("recovers a frozen delivered stream on every unhealthy detection", () => {
     expect(workflow).toContain("bun bin/remote-recover-stream.ts");
     const recoveryStep = workflow.slice(
-      workflow.indexOf("name: Recover a frozen delivered stream once"),
+      workflow.indexOf("name: Recover a frozen delivered stream"),
     );
     expect(recoveryStep).toContain(
-      "if: steps.report.outputs.issue_number != ''",
+      "if: steps.stream-check.outcome == 'failure'",
     );
     expect(recoveryStep).toContain("continue-on-error: true");
   });

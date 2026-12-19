@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { HealthAlert } from "../lib/application/healthNotification";
 import {
+  buildSshArgs,
   createSshProbe,
   DEFAULT_REMOTE_SERVICE_UNITS,
   type RemoteCommand,
@@ -59,6 +60,7 @@ describe("createSshProbe", () => {
     expect(await probe()).toEqual({
       reachable: false,
       error: "ssh: connect timed out",
+      failureKind: "tcp-timeout",
       inactiveServices: [],
     });
   });
@@ -157,7 +159,36 @@ describe("runRemoteHealthCheck", () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0]?.summary).toContain("vps.example");
     expect(alerts[0]?.detail).toContain("CD cannot deploy");
+    expect(alerts[0]?.detail).toContain("Diagnosis: tcp-timeout:");
     expect(alerts[0]?.detectedAtMs).toBe(1_000);
+  });
+
+  it("adds the failure class and tailnet peer state to an unreachable alert", async () => {
+    const alerts: HealthAlert[] = [];
+    const result = await runRemoteHealthCheck({
+      host: "vps.example",
+      attempts: 1,
+      probe: async () => ({
+        reachable: false,
+        error: "Connection timed out during banner exchange",
+        failureKind: "banner-timeout",
+        inactiveServices: [],
+      }),
+      tailnetPeer: {
+        host: "vps.example",
+        online: false,
+        lastSeen: "2026-12-17T18:20:00Z",
+      },
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+      log: silentLog,
+    });
+
+    expect(result.kind).toBe("ssh-unreachable");
+    expect(alerts[0]?.detail).toContain("Diagnosis: banner-timeout:");
+    expect(alerts[0]?.detail).toContain("Tailnet peer vps.example: offline");
+    expect(alerts[0]?.detail).toContain("last seen 2026-12-17T18:20:00Z");
   });
 
   it("reports inactive app units even though SSH works", async () => {
@@ -194,5 +225,43 @@ describe("runRemoteHealthCheck", () => {
 
     expect(result.ok).toBe(false);
     expect(alerts[0]?.detail).toContain("runner exploded");
+  });
+});
+
+describe("buildSshArgs", () => {
+  it("uses the trimmed user, deploy key and a bounded connect timeout", () => {
+    const args = buildSshArgs({
+      host: "vps.example",
+      user: " deploy ",
+      keyPath: "/home/runner/.ssh/id_deploy",
+      sshTimeoutMs: 25_000,
+    });
+    expect(args).toEqual([
+      "-i",
+      "/home/runner/.ssh/id_deploy",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=25",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "deploy@vps.example",
+    ]);
+  });
+
+  it("defaults to root without a key", () => {
+    expect(buildSshArgs({ host: "vps.example" })).toEqual([
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=10",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "root@vps.example",
+    ]);
   });
 });

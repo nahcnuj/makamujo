@@ -8,15 +8,18 @@ import {
 } from "./streamRecovery";
 
 describe("DELIVERED_STREAM_RECOVERY_SERVICES", () => {
-  it("mirrors the deepest watchdog rung without restarting the app server", () => {
+  it("mirrors the deepest watchdog rung, including the app server", () => {
     expect(DELIVERED_STREAM_RECOVERY_SERVICES).toEqual(
-      RECOVERY_SERVICES.browserAndBroadcastStack.filter(
-        (service) => service !== "makamujo-screen.service",
-      ),
+      RECOVERY_SERVICES.browserAndBroadcastStack,
     );
-    expect(DELIVERED_STREAM_RECOVERY_SERVICES).not.toContain(
+    expect(DELIVERED_STREAM_RECOVERY_SERVICES).toContain(
       "makamujo-screen.service",
     );
+    expect(
+      DELIVERED_STREAM_RECOVERY_SERVICES[
+        DELIVERED_STREAM_RECOVERY_SERVICES.length - 1
+      ],
+    ).toBe("makamujo-screen.service");
   });
 });
 
@@ -34,6 +37,23 @@ const frozenProgram = {
 describe("shouldRecoverDeliveredStream", () => {
   it("recovers a measured freeze while audio and the media clock advance", () => {
     expect(shouldRecoverDeliveredStream(frozenProgram)).toBe(true);
+  });
+
+  it("recovers a degraded non-black picture when playback is unhealthy but advancing", () => {
+    // 2026-12-17 23:36 JST incident (#1810): audio and clock advanced, but
+    // both regions delivered only ~7-12 fps (below the 24 fps floor), so the
+    // picture was unhealthy without being a total freeze.
+    expect(
+      shouldRecoverDeliveredStream({
+        audioPlaying: true,
+        videoPlaying: false,
+        gameScreenPlaying: false,
+        videoCurrentTimeStart: 20.733673,
+        videoCurrentTimeEnd: 30.756497,
+        videoMinFps: 7,
+        gameMinFps: 7,
+      }),
+    ).toBe(true);
   });
 
   it("does not recover when the picture regions were not measured", () => {
@@ -76,8 +96,22 @@ describe("shouldRecoverDeliveredStream", () => {
         ...frozenProgram,
         videoPlaying: true,
         gameScreenPlaying: true,
+        videoMinFps: 30,
+        gameMinFps: 30,
       }),
     ).toBe(false);
+  });
+
+  it("recovers when one measured region is unhealthy and the other is healthy", () => {
+    expect(
+      shouldRecoverDeliveredStream({
+        ...frozenProgram,
+        videoPlaying: false,
+        gameScreenPlaying: true,
+        videoMinFps: 7,
+        gameMinFps: 30,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -120,7 +154,7 @@ describe("buildRemoteRestartCommand", () => {
 });
 
 describe("createRemoteStreamRecovery", () => {
-  it("restarts the display, browser and OBS in order with a settle gap", async () => {
+  it("restarts the display, browser, OBS and screen in order with a settle gap", async () => {
     const calls: string[] = [];
     const sleeps: number[] = [];
     const recover = createRemoteStreamRecovery({
@@ -141,7 +175,7 @@ describe("createRemoteStreamRecovery", () => {
         (service) => `systemctl restart ${service}`,
       ),
     );
-    expect(sleeps).toEqual([3_000, 3_000]);
+    expect(sleeps).toEqual([3_000, 3_000, 3_000]);
   });
 
   it("keeps restarting after one unit fails and reports the failure", async () => {

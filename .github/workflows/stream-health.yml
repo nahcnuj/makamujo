@@ -50,6 +50,17 @@ jobs:
           printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
+      - name: Capture tailnet peer state for SSH diagnostics
+        id: tailnet
+        # Best effort only: a failed status call must not mask the SSH probe.
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          status_path="${RUNNER_TEMP}/tailnet-status.json"
+          if timeout 20 tailscale status --json > "${status_path}"; then
+            echo "status_path=${status_path}" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Probe SSH reachability and systemd units
         id: probe
         # The script reports the incident itself (webhook + one deduplicated
@@ -59,10 +70,25 @@ jobs:
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
           VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          TAILNET_STATUS_PATH: ${{ steps.tailnet.outputs.status_path }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           MAKAMUJO_HEALTH_WEBHOOK_URL: ${{ secrets.MAKAMUJO_HEALTH_WEBHOOK_URL }}
         run: bun bin/remote-health-check.ts
+
+      # When the host is reachable but app units are down, restart only those
+      # units over SSH. The health check is the authoritative external signal,
+      # and restarting is safe/idempotent; retrying on the next run is handled
+      # by the schedule the same way as delivered-stream recovery.
+      - name: Restart inactive app units
+        if: steps.probe.outcome == 'failure' && steps.probe.outputs.kind == 'service-down'
+        continue-on-error: true
+        env:
+          VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+          REMOTE_RECOVERY_SERVICES: ${{ steps.probe.outputs.inactive_services }}
+        run: bun bin/remote-restart-units.ts
 
       - name: Dispatch auto-drive for a new health issue
         if: steps.probe.outputs.issue_number != ''
@@ -76,7 +102,11 @@ jobs:
     name: Delivered picture and audio
     runs-on: ubuntu-latest
     environment: prod
-    timeout-minutes: 12
+    # The confirmation re-measurement below can add the warm-up window plus a
+    # second browser check to a failed run. The confirm step has its own shorter
+    # timeout, so a slow re-check ends the step (and falls open to reporting)
+    # instead of cancelling the job before report / recover can run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -113,9 +143,47 @@ jobs:
         continue-on-error: true
         run: bun run scripts/check-stream.ts
 
+      # CD (on every merge) and both recovery paths restart the app units.
+      # A check that runs while the freshly started OBS / browser are still
+      # ramping up measures a degraded 9-14 fps picture and would file a false
+      # stream-unhealthy issue and restart the stack again (issue #1815).
+      # Defer both reporting and recovery when the units restarted inside the
+      # warm-up window; the next 15-minute check still reports a real outage.
+      - name: Check whether the app stack is still warming up
+        id: warmup
+        if: steps.stream-check.outcome == 'failure'
+        continue-on-error: true
+        env:
+          VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
+          VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
+          VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+        run: bun bin/check-stream-warmup.ts
+
+      # A scheduled run can be created before a CD merge and measure after CD
+      # restarted the units (issue #1820): the warm-up guard above only exists
+      # in the workflow revision the run was created from, so it cannot cover
+      # that race. When the failed picture still has the warm-up signature
+      # (audio and media clock advancing, a non-black picture below 24 fps),
+      # wait out the warm-up window and measure again. Only a second unhealthy
+      # picture files an incident; a recovered one writes skip=true so the
+      # workflow reports and restarts nothing. A picture that is still below the
+      # fps floor but measurably improving (issue #1822: 1 -> 5 fps over the
+      # wait) is also skipped: restarting would put the encoder back at the
+      # start of the same ramp, so the next 15-minute check decides instead.
+      # An absent output (including a failed confirm step) keeps the incident,
+      # so flat and real outages stay visible.
+      - name: Confirm an unhealthy stream with a second measurement
+        id: confirm
+        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true'
+        continue-on-error: true
+        # Leave the rest of the job budget to report / recover: an expired
+        # confirmation writes nothing, so the incident is still reported.
+        timeout-minutes: 7
+        run: bun bin/confirm-stream-health.ts
+
       - name: Report an unhealthy stream to humans
         id: report
-        if: steps.stream-check.outcome == 'failure'
+        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true' && steps.confirm.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -123,12 +191,15 @@ jobs:
         run: bun bin/report-health-incident.ts
 
       # The in-process watchdog can be blind to a broken composite (or refuse
-      # to restart an ambiguous non-black still). A fresh incident issue is
-      # external, authoritative evidence that the delivered picture is really
-      # broken. The deduped notifier emits it only once per outage, so this
-      # restarts the display stack at most once and cannot form a reboot loop.
-      - name: Recover a frozen delivered stream once
-        if: steps.report.outputs.issue_number != ''
+      # to restart an ambiguous non-black still). The health check is external,
+      # authoritative evidence that the delivered picture is really broken. Run
+      # recovery on every unhealthy detection: the script itself only restarts
+      # for a measured unhealthy picture while audio and the media clock keep
+      # advancing (a total freeze or a degraded sub-24fps picture), so a healthy
+      # stream is never touched, and retrying is needed when a single restart did
+      # not bring the picture back.
+      - name: Recover a frozen delivered stream
+        if: steps.stream-check.outcome == 'failure' && steps.warmup.outputs.defer != 'true' && steps.confirm.outputs.skip != 'true'
         continue-on-error: true
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}

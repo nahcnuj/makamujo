@@ -412,9 +412,18 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
 - 外部からの監視は `.github/workflows/stream-health.yml`（15 分ごと +
   `workflow_dispatch`）。`bin/remote-health-check.ts` が Tailscale 経由で SSH と
   アプリ unit（`screen` / `browser` / `obs`）の `is-active` を調べ、
-  `ssh-unreachable` / `service-down` を通知する。`scripts/check-stream.ts` の
+  `ssh-unreachable` / `service-down` を通知する。`service-down`（SSH は通るが
+  unit が inactive）のときは、`bin/remote-restart-units.ts` が対象 unit だけを
+  SSH 経由で `systemctl restart` し、次の 15 分周期も同じ条件なら再試行する。
+  `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
+  `ssh-unreachable` は raw error だけでは「電源か Tailscale か sshd か」を
+  切り分けられないので、`composition/sshFailureDiagnosis.ts` が
+  `banner-timeout` / `tcp-timeout` / `dns-failure` / `authentication` /
+  `host-key` を分類して、次に確認すべきことを alert detail に添える。
+  workflow が `tailscale status --json` を best effort で拾い、
+  peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
@@ -424,13 +433,53 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `.github/workflows/stream-health.yml` がその出力を見て
   `gh workflow run auto-drive.yml` で auto-drive を起動する。既存 issue への
   コメントだけのときは番号を出さないので dispatch しない（同じ障害で重複起動しない）。
-  同じ新規 issue を合図に、`bin/remote-recover-stream.ts` が一度だけ SSH で
+  `bin/remote-recover-stream.ts` は外部健診が `stream-check` で異常を検知した
+  たびに走る（新規 issue のときだけではない）。いちどの再起動で戻らない停止も
+  次の 15 分周期で再度回復を試みられる。スクリプト自身が、音声と media clock
+  が進んだまま映像の一部または全体が健全なフレームレート（24 fps）を下回った
+  「測定済みの異常」だけを再起動対象にするため、健康な配信や未測定の異常には
+  触らない。実行は SSH で
   表示 (`makamujo-xvfb`) → ゲームブラウザ (`makamujo-browser`) → OBS
-  (`makamujo-obs`) を再起動する。プロセス内の watchdog は曖昧な静止を回復しない
-  方針を維持したまま、外から測った本物の異常だけを即時の回復に使う。unit 列は
-  watchdog の deepest rung から配信サーバ (`makamujo-screen`) を除いたもので、
+  (`makamujo-obs`) → 配信サーバ (`makamujo-screen`) を再起動する。プロセス内の
+  watchdog は曖昧な静止を回復しない方針を維持したまま、外から測った本物の異常
+  だけを即時の回復に使う。unit 列は watchdog の deepest rung と同じで、
   `composition/streamRecovery.ts` が判定と SSH コマンドの組み立てを純関数にする。
-  新規 issue が出たときだけ走るので、同じ障害で再起動が繰り返されない。
+  配信サーバは末尾（watchdog は自プロセス内なので最後にしか触れないが、SSH 経路
+  では安全に再起動できる）。ただし CD や回復でアプリ unit を起動し直した直後は
+  新しい OBS / ブラウザが立ち上がる途中で 24 fps に届かず、音声と media clock だけ
+  が進む「暖機中の低 fps」になる（2026-12-18 01:50 の #1815 は CD が unit を
+  起動して 25 秒後に測った 9〜14 fps を異常と誤検知し、そのまま再起動を重ねた）。
+  `composition/restartWarmup.ts` が unit の `ActiveEnterTimestamp` を SSH で読み、
+  全 unit が active かつ直近 3 分以内に起動していれば健診の検知を報告も回復も
+  せず次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
+  `.github/workflows/stream-health.yml` が report / recover を抑止する）。
+  読み取りに失敗したときは `defer` を書かず従来どおり報告する（本当の異常を
+  隠さない）。ただし workflow 定義は run が作られた時点の default branch から
+  固定的に読まれるので、マージ直前に作られた scheduled run にはこの step が
+  入らない。2026-12-18 19:09 の #1820 は d96e1f7 のマージ 14 秒前に作られた
+  run が、CD で起動し直した直後の 5 fps（音声と media clock は進行）を測って
+  再び issue と再起動を重ねた。`composition/streamHealthConfirmation.ts` が
+  暖機シグネチャ（黒画面ではなく、音声・再生位置が進むのに 24 fps に届かない
+  測定）を判定すると、`bin/confirm-stream-health.ts` が暖機ウィンドウの
+  3 分を待って同じ測定をもう一度行い、二度目も異常のときだけ報告と回復を
+  通す（健全なら `skip=true` を書き workflow が両 step を飛ばす）。SSH や
+  run の workflow バージョンに依存しない二度目の測定が、マージと scheduled
+  run の競合を塞ぐ。黒画面・無音・再生位置停止・測定不能は暖機ではないので
+  待たずに即報告し、再測定が失敗したときも報告を残す（fail-open）。
+  2026-12-19 03:39 の #1822 では二度目の測定が 1 -> 5 fps と回復しつつまだ
+  24 fps に届かず、そのまま報告・再起動したためエンコーダが同じ暖機を
+  やり直した。`composition/streamHealthConfirmation.ts` の
+  `isRecoveringWarmup` が両領域の平均 fps の改善（1 秒バケットの揺れを超える
+  2 fps 以上）を判定すると、`skip=true` で次の 15 分周期に委ねる。
+  2026-12-19 09:27 の #1826 では二度目の測定も 3-5 fps で横ばいのまま
+  24 fps 未満だったが、音声と media clock は進み両領域の最小 fps も 0 では
+  なかった（崩壊・黒画面ではなく「遅いが生きている」）。再起動はエンコーダを
+  同じランプの先頭に戻すだけなので、`isSlowButAliveWarmup` が
+  最小/平均 fps がいずれも 0 超かつ平均 fps が下限（3 fps）以上の
+  暖機シグネチャを同じく `skip=true` で延期する。横ばい・悪化でも
+  平均 fps が読めない / 0 近傍に崩れた測定は改善でも生存でもないので
+  即報告する（fail-open）。再測定が結果を書き直さなかったときは、元の結果を
+  二手目として読まない（元のファイルは報告用に残す）。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、

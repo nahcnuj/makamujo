@@ -49,8 +49,7 @@ export type SolverContext = {
 };
 
 export type SolverStart =
-  | { type: "initialize"; data?: string }
-  | { type: "closed" };
+  { type: "initialize"; data?: string } | { type: "closed" };
 
 /**
  * How long to dwell on the title screen before auto-starting the game.
