@@ -54,6 +54,10 @@ import {
 } from "./lib/application/compositeFreezeStateStore";
 import { createCookieClickerSaveStore } from "./lib/application/cookieClickerSaveStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
+import {
+  createProgramOperationStore,
+  PROGRAM_OPERATION_STATE_BASENAME,
+} from "./lib/application/programOperationStore";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,
@@ -189,6 +193,11 @@ const streamBaselinePath = resolve(
   STREAM_BASELINE_BASENAME,
 );
 const streamCommentRecordsDir = resolve(process.cwd(), "var", "comments");
+const programOperationStatePath = resolve(
+  process.cwd(),
+  "var",
+  PROGRAM_OPERATION_STATE_BASENAME,
+);
 
 const initialStreamBaseline = loadStreamBaselineWithRecovery(
   streamBaselinePath,
@@ -203,6 +212,12 @@ let streamBaseline: StreamBaseline = initialStreamBaseline;
 const persistStreamBaseline = (): void => {
   saveStreamBaseline(streamBaselinePath, streamBaseline);
 };
+const programOperationStore = createProgramOperationStore(
+  programOperationStatePath,
+);
+let publishProgramAnnouncement: () => void = () => {};
+
+let reportProgramOperation: (report: unknown) => Promise<void> = async () => {};
 
 const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
   onBaselineChange: (baseline) => {
@@ -217,6 +232,17 @@ const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
   },
   vigilantFiestaStore: createVigilantFiestaHighscoreStore(),
   cookieClickerSave: createCookieClickerSaveStore(),
+  programOperationsPolicy: {
+    // 年次ルール（#1792）を差し込むまで、本番ルールは空。機構だけを有効にする。
+    rules: [],
+    store: programOperationStore,
+    publish: () => {
+      publishProgramAnnouncement();
+    },
+    report: async (report) => {
+      await reportProgramOperation(report);
+    },
+  },
 });
 
 // Provide an in-memory fallback agent synchronously so the rest of the
@@ -253,6 +279,23 @@ const broadcastCurrentPayloadLocal = (logContext: string) =>
     wsClients,
   );
 
+publishProgramAnnouncement = () => {
+  broadcastCurrentPayloadLocal("onProgramOperation");
+};
+const programOperationNotifier = createWebhookNotifier({
+  url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+});
+reportProgramOperation = async (report) => {
+  const r = report as { headline?: string; detail?: string };
+  console.info("[PROGRAM-OPERATION]", JSON.stringify(report));
+  await programOperationNotifier({
+    kind: "program-operation",
+    summary: typeof r.headline === "string" ? r.headline : "program operation",
+    detail: typeof r.detail === "string" ? r.detail : JSON.stringify(report),
+    detectedAtMs: Date.now(),
+  });
+};
+
 const getCurrentStreamPayload = () => {
   return assemblePublishedPayload({
     lastPublished: mergeWatchPageProgramInfo(
@@ -277,6 +320,7 @@ const getCurrentStreamPayload = () => {
     speechState: agent.getSpeech(),
     history: generatedSpeechHistory,
     historySseSize: GENERATED_SPEECH_HISTORY_SSE_SIZE,
+    programOperation: streamer.getProgramOperationsSnapshot().announcement,
   });
 };
 
@@ -514,6 +558,46 @@ const apiApp = new Hono()
       );
       return Response.json({}, { status: 500 });
     }
+  })
+  .get("/api/program-operations", () => {
+    return Response.json(streamer.getProgramOperationsSnapshot());
+  })
+  .post("/api/program-operations/:id/approve", async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      // no body is fine
+    }
+    const gate = (body as { gate?: unknown })?.gate;
+    if (gate !== "plan" && gate !== "announcement" && gate !== "report") {
+      return Response.json(
+        { ok: false, error: "invalid gate" },
+        { status: 400 },
+      );
+    }
+    const ok = await streamer.approveProgramOperation(c.req.param("id"), gate);
+    if (ok) {
+      broadcastCurrentPayloadLocal("onProgramOperationApprove");
+    }
+    return Response.json({ ok });
+  })
+  .post("/api/program-operations/:id/cancel", async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      // no body is fine
+    }
+    const note = (body as { note?: unknown })?.note;
+    const ok = await streamer.cancelProgramOperation(
+      c.req.param("id"),
+      typeof note === "string" && note.length > 0 ? note : undefined,
+    );
+    if (ok) {
+      broadcastCurrentPayloadLocal("onProgramOperationCancel");
+    }
+    return Response.json({ ok });
   });
 
 type WsData = { label: string };
@@ -836,6 +920,18 @@ try {
 
 // Use a classic repeating timer (composition/idleSpeechTimer) for idle speech.
 startIdleSpeechTimer(streamer, 1_000);
+
+// Agent-led program operation: schedule-driven tick. The agent owns the decisions;
+// this timer only gives it a chance to act.
+const programOperationTickTimer = setInterval(() => {
+  void streamer.tickProgramOperations().catch((err) => {
+    console.warn("[WARN] program operation tick failed:", err);
+  });
+}, 60_000);
+(programOperationTickTimer as unknown as { unref?: () => void }).unref?.();
+void streamer.tickProgramOperations().catch((err) => {
+  console.warn("[WARN] program operation tick failed:", err);
+});
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、

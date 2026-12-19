@@ -12,10 +12,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import type { StreamBaseline } from "../Agent/StreamBaseline";
+import { toDate } from "../Agent/StreamBaseline";
 import type { DisplayedStatistics } from "../domain/broadcasting/watchPageStatistics";
 import { sanitizeProgramKey } from "../domain/comments/CommentRecorder";
-import { toDate } from "../Agent/StreamBaseline";
-import type { StreamBaseline } from "../Agent/StreamBaseline";
 
 export type { StreamBaseline } from "../Agent/StreamBaseline";
 export { toDate } from "../Agent/StreamBaseline";

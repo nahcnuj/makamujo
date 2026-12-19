@@ -21,7 +21,6 @@ export type StreamBaseline = {
   retainedStatistics?: DisplayedStatistics | undefined;
 };
 
-
 export const toDate = (value: unknown): Date | undefined => {
   if (value === null || value === undefined || typeof value === "boolean") {
     return undefined;

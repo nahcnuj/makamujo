@@ -28,6 +28,8 @@ export type AssemblePublishedPayloadInput = {
   speechState: unknown;
   history: unknown[];
   historySseSize?: number;
+  /** Agent-owned program operation announcement (already TTL-gated). */
+  programOperation?: PublishedStreamPayload["programOperation"];
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
@@ -377,6 +379,9 @@ export const assemblePublishedPayload = (
     speech: base.speech ?? input.speechState,
     speechHistory: speechHistorySource.slice(0, historySseSize),
     supportAnnouncements: (input.streamer.supportAnnouncements ?? []).slice(),
+    ...(input.programOperation === undefined
+      ? {}
+      : { programOperation: input.programOperation }),
     replyTargetComment:
       replyTargetComment as PublishedStreamPayload["replyTargetComment"],
     commentCount:

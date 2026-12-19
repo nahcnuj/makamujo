@@ -1,5 +1,6 @@
 import type { ReplyTargetComment, StreamMeta } from "../../Agent/State";
 import type { SupportAnnouncement } from "../comments/SupportAnnouncement";
+import type { ProgramAnnouncement } from "../program/announcement";
 
 /** onAir / MakaMujo.streamState — agent-internal (offline = undefined). */
 export type AgentInternalStreamState = {
@@ -20,6 +21,8 @@ export type PublishedStreamPayload = {
   speech: unknown;
   speechHistory: unknown[];
   supportAnnouncements: SupportAnnouncement[];
+  /** Agent-led program operation announcement (TTL-gated by the agent). */
+  programOperation?: ProgramAnnouncement;
   replyTargetComment?: ReplyTargetComment;
   commentCount?: number;
   previousStreamCommentCount?: number;
