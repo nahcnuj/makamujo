@@ -109,6 +109,48 @@ export const isRecoveringWarmup = (
   );
 };
 
+/**
+ * Minimum average fps on both regions to treat a still-slow picture as
+ * "alive but not yet at the floor". A collapsed / wedged picture sits near
+ * 0 fps; a ramping or encoder-stuttered picture (issue #1826: 3-5 fps,
+ * audio/clock alive) is still producing frames. Restarting the stack in that
+ * state resets the encoder ramp, so defer to the next 15-minute cycle.
+ */
+export const SLOW_BUT_ALIVE_MIN_AVG_FPS = 3;
+
+/**
+ * True when the re-measured picture is still below the 24 fps floor but is
+ * clearly producing frames (not collapsed to near-zero). This covers the flat
+ * slow-ramp case that {@link isRecoveringWarmup} misses: the encoder is alive
+ * and advancing the clock, yet its average fps is not improving fast enough to
+ * cross the gain threshold. Restarting would put it back at the start of the
+ * same ramp, so the next cycle decides. A near-zero / black / silent /
+ * clock-stalled picture is not "alive" and still reports at once.
+ */
+export const isSlowButAliveWarmup = (
+  evidence: ConfirmationEvidence,
+): boolean => {
+  if (!isWarmupSignature(evidence)) return false;
+  const videoAvg = evidence.videoAvgFps;
+  const gameAvg = evidence.gameAvgFps;
+  const videoMin = evidence.videoMinFps;
+  const gameMin = evidence.gameMinFps;
+  if (
+    typeof videoAvg !== "number" ||
+    typeof gameAvg !== "number" ||
+    typeof videoMin !== "number" ||
+    typeof gameMin !== "number"
+  ) {
+    return false;
+  }
+  return (
+    videoMin > 0 &&
+    gameMin > 0 &&
+    videoAvg >= SLOW_BUT_ALIVE_MIN_AVG_FPS &&
+    gameAvg >= SLOW_BUT_ALIVE_MIN_AVG_FPS
+  );
+};
+
 /** Outcome of the second `check-stream.ts` run used for confirmation. */
 export interface ConfirmationCheckResult {
   /** Zero exit code from `check-stream.ts`. */
@@ -181,7 +223,8 @@ export const createStreamHealthConfirmer = (
     }
     const recovering =
       check.evidence !== undefined &&
-      isRecoveringWarmup(options.evidence, check.evidence);
+      (isRecoveringWarmup(options.evidence, check.evidence) ||
+        isSlowButAliveWarmup(check.evidence));
     return {
       act: !recovering,
       reconfirmed: true,
