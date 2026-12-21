@@ -55,6 +55,15 @@ describe("automatic start after a server reboot", () => {
     expect(unitDirectives(obsUnit, "After")).toContain("makamujo-xvfb.service");
   });
 
+  it("keeps watched app units recoverable unattended (no start-limit burst)", () => {
+    // The remote health check reports these as service-down when inactive. A
+    // default start-limit burst would leave them inactive after quick crashes,
+    // which is exactly the incident this guards against.
+    for (const unit of [screenUnit, browserUnit, obsUnit]) {
+      expect(unitDirectives(unit, "StartLimitIntervalSec")).toContain("0");
+      expect(unitDirectives(unit, "Restart")).toContain("always");
+    }
+  });
   it("keeps the freeze watchdog's unit out of restart propagation", () => {
     // Requires= propagates explicit restarts: restarting xvfb in the recovery
     // ladder would restart the server (the watchdog's own process) first and
