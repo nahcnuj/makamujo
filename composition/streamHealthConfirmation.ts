@@ -23,9 +23,16 @@
  * like the first warm-up measurement. A flat or worsening picture is still
  * reported at once.
  *
- * The confirmation is skipped for failures that cannot be warm-up (a black
- * screen, silence, a stalled clock or an aborted measurement): those go
+ * The confirmation is skipped for failures that cannot be warm-up (a collapsed
+ * black screen, silence, a stalled clock or an aborted measurement): those go
  * straight to reporting and recovery so a real emergency is not delayed.
+ * `check-stream.ts` sets its `blackScreen` flag from a minimum of 0 changed fps
+ * in both regions, not from a luminance reading, so a picture that is merely
+ * changing very slowly also carries that flag (issue #1828: min 0/0 but 1.2 /
+ * 0.9 average fps). Such a measurement still has to be confirmed: restarting
+ * the encoder when it is producing frames only puts it back at the start of the
+ * same ramp. A collapsed picture with no measured frame changes is reported at
+ * once.
  */
 
 import type { DeliveredStreamEvidence } from "./streamRecovery";
@@ -65,16 +72,45 @@ export interface ConfirmationEvidence extends DeliveredStreamEvidence {
 }
 
 /**
+ * Minimum average changed fps, for both regions, that proves a measurement
+ * still saw frames being drawn. `check-stream.ts` already rejects pixel noise
+ * below its tolerance before counting a change, so a picture averaging at
+ * least half a changed frame per second is not a uniformly black picture.
+ *
+ * The 2026-12-20 03:21 incident (#1828) was flagged `blackScreen` from a zero
+ * minimum bucket while its averages were 1.2 / 0.9 fps. A genuinely collapsed
+ * black screen samples no changes at all (0 / 0 fps) and stays decisive.
+ */
+export const FRAME_PRODUCING_MIN_AVG_FPS = 0.5;
+
+/** Whether both regions were seen changing during the sampling window. */
+const didProduceFrames = (evidence: ConfirmationEvidence): boolean => {
+  const videoAvg = evidence.videoAvgFps;
+  const gameAvg = evidence.gameAvgFps;
+  return (
+    typeof videoAvg === "number" &&
+    typeof gameAvg === "number" &&
+    videoAvg >= FRAME_PRODUCING_MIN_AVG_FPS &&
+    gameAvg >= FRAME_PRODUCING_MIN_AVG_FPS
+  );
+};
+
+/**
  * True when a failed measurement has the warm-up signature: the player is
  * alive (audio decoded, media clock advanced) but the measured picture is
- * below the 24 fps floor, without being the emergency black-screen case.
+ * below the 24 fps floor, without being a collapsed black screen.
  *
- * This is exactly the anomaly `shouldRecoverDeliveredStream` would restart
- * for, minus a black screen; reusing the recovery gate keeps the two decisions
- * from drifting apart.
+ * The check's `blackScreen` flag comes from a zero *minimum* bucket, not from
+ * measuring luminance, so it also appears on slow-but-changing pictures. When
+ * both averages show that frames were produced, the failure is deferred to the
+ * confirmation measurement instead of being treated as an emergency.
+ *
+ * This reuses `shouldRecoverDeliveredStream` for the audio/clock/fps part so
+ * the confirmation and recovery decisions cannot drift apart.
  */
 export const isWarmupSignature = (evidence: ConfirmationEvidence): boolean =>
-  evidence.blackScreen !== true && shouldRecoverDeliveredStream(evidence);
+  shouldRecoverDeliveredStream(evidence) &&
+  (evidence.blackScreen !== true || didProduceFrames(evidence));
 
 /**
  * True when the re-measured picture is still below the fps floor but has
@@ -119,13 +155,21 @@ export const isRecoveringWarmup = (
 export const SLOW_BUT_ALIVE_MIN_AVG_FPS = 3;
 
 /**
- * True when the re-measured picture is still below the 24 fps floor but is
- * clearly producing frames (not collapsed to near-zero). This covers the flat
- * slow-ramp case that {@link isRecoveringWarmup} misses: the encoder is alive
- * and advancing the clock, yet its average fps is not improving fast enough to
- * cross the gain threshold. Restarting would put it back at the start of the
- * same ramp, so the next cycle decides. A near-zero / black / silent /
- * clock-stalled picture is not "alive" and still reports at once.
+ * True when the re-measured picture is still below the 24 fps floor but was
+ * seen drawing frames. That covers two flat slow-ramp cases
+ * {@link isRecoveringWarmup} misses:
+ *
+ * - the encoder is alive, clock advancing and no bucket is completely still,
+ *   but the averages are not improving fast enough to cross the gain threshold
+ *   (issue #1826, averages >= 3 fps);
+ * - the check flagged a black screen because a one-second bucket had no
+ *   changes, yet the window as a whole saw changes in both regions (issue
+ *   #1828, averages 1.2 / 0.9 fps).
+ *
+ * Restarting either picture puts the encoder back at the start of the same
+ * ramp, so the next cycle decides. A picture with no measured changes, or one
+ * that is silent / clock-stalled, is collapsed rather than alive and still
+ * reports at once.
  */
 export const isSlowButAliveWarmup = (
   evidence: ConfirmationEvidence,
@@ -143,12 +187,18 @@ export const isSlowButAliveWarmup = (
   ) {
     return false;
   }
-  return (
-    videoMin > 0 &&
-    gameMin > 0 &&
-    videoAvg >= SLOW_BUT_ALIVE_MIN_AVG_FPS &&
-    gameAvg >= SLOW_BUT_ALIVE_MIN_AVG_FPS
-  );
+  if (!didProduceFrames(evidence)) return false;
+  if (videoMin > 0 && gameMin > 0) {
+    return (
+      videoAvg >= SLOW_BUT_ALIVE_MIN_AVG_FPS &&
+      gameAvg >= SLOW_BUT_ALIVE_MIN_AVG_FPS
+    );
+  }
+  // A zero bucket means one second of the window had no changes, not that the
+  // picture was collapsed. Both regions still averaged changed frames above
+  // the noise floor over the window, so an empty bucket alone is not grounds
+  // for resetting the encoder ramp (with or without the check's black flag).
+  return true;
 };
 
 /** Outcome of the second `check-stream.ts` run used for confirmation. */
