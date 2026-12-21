@@ -480,6 +480,13 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   平均 fps が読めない / 0 近傍に崩れた測定は改善でも生存でもないので
   即報告する（fail-open）。再測定が結果を書き直さなかったときは、元の結果を
   二手目として読まない（元のファイルは報告用に残す）。
+  2026-12-20 03:21 の #1828 は `blackScreen=true` だったが、最小 fps が 0 なだけで
+  平均は 1.2 / 0.9 fps で両領域ともフレームの変化が測れていた（真っ黒なら平均も
+  0）。`check-stream.ts` の `blackScreen` は 1 秒バケットの最小値から付くフラグで
+  輝度の測定ではないため、`streamHealthConfirmation.ts` の
+  `isWarmupSignature` / `isSlowButAliveWarmup` が「平均 0.5 fps 以上の変化が両領域
+  で測れている」場合だけ暖機として再測定へ回す。再測定で回復／まだ描画があるなら
+  `skip=true` で延期し、平均が 0 に崩れた本当の黒画面は即報告する。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
