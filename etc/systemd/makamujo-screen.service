@@ -9,6 +9,10 @@ After=makamujo-xvfb.service makamujo-pipewire.service
 Wants=makamujo-xvfb.service
 Requires=makamujo-pipewire.service
 PartOf=makamujo-pipewire.service
+# Must recover unattended; a default start-limit burst would leave the
+# unit inactive after quick crashes (reported as service-down by health check).
+# RestartSec already throttles the loop.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -27,7 +31,7 @@ Environment=NICONAMA_COMMENT_SOURCE_ENABLED=1
 ExecStart=/root/.bun/bin/bun start
 StandardOutput=journal
 StandardError=journal
-Restart=on-failure
+Restart=always
 RestartSec=5
 KillMode=control-group
 TimeoutStopSec=30
