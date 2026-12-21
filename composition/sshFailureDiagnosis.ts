@@ -150,12 +150,19 @@ export const parseTailnetPeer = (
   }
 };
 
+const guidanceFor = (kind: SshFailureKind, peer?: TailnetPeerState): string => {
+  if (kind === "tcp-timeout" && peer?.online === true) {
+    return "no answer on port 22, but the tailnet peer is online: check sshd, firewall rules, and the host console; the tailnet route may also be stale.";
+  }
+  return SSH_FAILURE_GUIDANCE[kind];
+};
+
 /** Extra alert lines that tell the operator what to check first. */
 export const formatSshDiagnosis = (
   kind: SshFailureKind,
   peer?: TailnetPeerState,
 ): string => {
-  const lines = [`Diagnosis: ${kind}: ${SSH_FAILURE_GUIDANCE[kind]}`];
+  const lines = [`Diagnosis: ${kind}: ${guidanceFor(kind, peer)}`];
   if (peer !== undefined) {
     const seen =
       peer.lastSeen === undefined || peer.lastSeen === TAILNET_ZERO_LAST_SEEN
