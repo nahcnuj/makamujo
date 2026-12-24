@@ -450,9 +450,13 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   が進む「暖機中の低 fps」になる（2026-12-18 01:50 の #1815 は CD が unit を
   起動して 25 秒後に測った 9〜14 fps を異常と誤検知し、そのまま再起動を重ねた）。
   `composition/restartWarmup.ts` が unit の `ActiveEnterTimestamp` を SSH で読み、
-  全 unit が active かつ直近 3 分以内に起動していれば健診の検知を報告も回復も
-  せず次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
+  全 unit が active かつ直近 3 分以内に起動していて、かつ測定結果が暖機
+  シグネチャ（`isWarmupSignature`）のときだけ健診の検知を報告も回復もせず
+  次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
   `.github/workflows/stream-health.yml` が report / recover を抑止する）。
+  黒画面・無音・再生位置停止は unit が再起動直後でも暖機ではないので延期
+  しない（2026-12-24 12:11 の #1836 は watchdog の再起動で unit の起動時刻が
+  更新され続け、0/0 の真っ黒な画面が暖機として延期され続けた）。
   読み取りに失敗したときは `defer` を書かず従来どおり報告する（本当の異常を
   隠さない）。ただし workflow 定義は run が作られた時点の default branch から
   固定的に読まれるので、マージ直前に作られた scheduled run にはこの step が

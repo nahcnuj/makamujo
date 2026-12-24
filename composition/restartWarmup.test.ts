@@ -25,6 +25,37 @@ const activeStack = (restartedAtMs: number) =>
       restartedAtMs - (WARMUP_SERVICE_UNITS.length - 1 - index) * 1_000,
   }));
 
+/** A measured 5 fps warm-up failure: audio and clock advancing, frames drawn. */
+const warmupFailure = {
+  audioPlaying: true,
+  videoPlaying: false,
+  gameScreenPlaying: false,
+  videoCurrentTimeStart: 21.836314,
+  videoCurrentTimeEnd: 31.86425,
+  videoMinFps: 5,
+  gameMinFps: 5,
+  videoAvgFps: 6.6,
+  gameAvgFps: 6.7,
+  blackScreen: false,
+};
+
+/**
+ * The 12:11 collapsed black screen from issue #1836: audio and clock advanced
+ * but no frames changed at all.
+ */
+const collapsedBlackScreenFailure = {
+  audioPlaying: true,
+  videoPlaying: false,
+  gameScreenPlaying: false,
+  videoCurrentTimeStart: 24.108427,
+  videoCurrentTimeEnd: 34.140403,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 0,
+  gameAvgFps: 0,
+  blackScreen: true,
+};
+
 describe("shouldDeferStreamCheck", () => {
   it("defers while a freshly restarted stack is still warming up", () => {
     // 2026-12-18 01:50 JST (#1815): CD started the app units at 16:50:11 and
@@ -33,8 +64,41 @@ describe("shouldDeferStreamCheck", () => {
       shouldDeferStreamCheck({
         nowMs,
         units: activeStack(nowMs - 50_000),
+        failure: warmupFailure,
       }),
     ).toBe(true);
+  });
+
+  it("does not defer a collapsed 0-fps black screen even after a fresh restart (issue #1836)", () => {
+    // Repeated watchdog restarts kept the unit timestamps fresh while the
+    // delivered picture stayed black; deferring here hid a real outage.
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        failure: collapsedBlackScreenFailure,
+      }),
+    ).toBe(false);
+  });
+
+  it("does not defer silence or a stalled media clock after a fresh restart", () => {
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        failure: { ...warmupFailure, audioPlaying: false },
+      }),
+    ).toBe(false);
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        failure: {
+          ...warmupFailure,
+          videoCurrentTimeEnd: warmupFailure.videoCurrentTimeStart,
+        },
+      }),
+    ).toBe(false);
   });
 
   it("does not defer once the warm-up window has elapsed", () => {

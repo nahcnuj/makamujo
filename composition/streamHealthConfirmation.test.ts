@@ -61,9 +61,31 @@ const incident1828 = {
   gameAvgFps: 0.9,
 };
 
+/**
+ * The 12:11 picture from issue #1836: a genuinely collapsed black screen.
+ * Audio and the media clock kept advancing but no frames changed at all, so
+ * the confirmation must not defer it as warm-up and recovery must act.
+ */
+const incident1836 = {
+  audioPlaying: true,
+  videoPlaying: false,
+  gameScreenPlaying: false,
+  videoCurrentTimeStart: 24.108427,
+  videoCurrentTimeEnd: 34.140403,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 0,
+  gameAvgFps: 0,
+  blackScreen: true,
+};
+
 describe("isWarmupSignature", () => {
   it("recognises the 5 fps picture measured right after CD restarted the units", () => {
     expect(isWarmupSignature(incident1820)).toBe(true);
+  });
+
+  it("does not defer the collapsed 0-fps black screen from issue #1836", () => {
+    expect(isWarmupSignature(incident1836)).toBe(false);
   });
 
   it("does not defer a collapsed black screen with no measured frames", () => {

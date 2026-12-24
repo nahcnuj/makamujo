@@ -20,6 +20,10 @@
 import { execFile } from "node:child_process";
 import type { RemoteCommand } from "./remoteHealthCheck";
 import { buildSshArgs } from "./remoteHealthCheck";
+import {
+  type ConfirmationEvidence,
+  isWarmupSignature,
+} from "./streamHealthConfirmation";
 
 /**
  * How long after the most recent app-unit (re)start a delivered-picture
@@ -49,11 +53,21 @@ export interface AppUnitRestartState {
 export interface RestartWarmupEvidence {
   nowMs: number;
   units: readonly AppUnitRestartState[];
+  /**
+   * Details of the failed delivered-picture measurement. When present, only a
+   * warm-up signature is eligible for deferral: a collapsed black screen,
+   * silence or a stalled media clock is a real incident even right after a
+   * restart (issue #1836, where repeated watchdog restarts kept the unit
+   * timestamps fresh and the guard deferred a 0/0 black screen forever).
+   */
+  failure?: ConfirmationEvidence;
 }
 
 /**
- * True only when the whole app stack is active again and at least one unit
- * entered active inside the warm-up window.
+ * True only when the whole app stack is active again, at least one unit
+ * entered active inside the warm-up window, and the measured failure has the
+ * warm-up signature (audio and clock advancing, picture still drawing frames
+ * below the fps floor).
  *
  * An inactive unit is not warm-up: that is a `service-down` incident and must
  * stay reportable. A missing activation time is unknown, not a fresh restart,
@@ -64,6 +78,9 @@ export const shouldDeferStreamCheck = (
   evidence: RestartWarmupEvidence,
   warmupWindowMs: number = RESTART_WARMUP_WINDOW_MS,
 ): boolean => {
+  if (evidence.failure !== undefined && !isWarmupSignature(evidence.failure)) {
+    return false;
+  }
   if (evidence.units.length === 0) return false;
   let latestRestartMs = Number.NEGATIVE_INFINITY;
   for (const unit of evidence.units) {

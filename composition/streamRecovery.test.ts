@@ -34,9 +34,26 @@ const frozenProgram = {
   gameMinFps: 0,
 };
 
+/** The 2026-12-24 stream-unhealthy incident (#1836): a collapsed black screen. */
+const collapsedBlackScreen1836 = {
+  audioPlaying: true,
+  videoPlaying: false,
+  gameScreenPlaying: false,
+  videoCurrentTimeStart: 24.108427,
+  videoCurrentTimeEnd: 34.140403,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 0,
+  gameAvgFps: 0,
+};
+
 describe("shouldRecoverDeliveredStream", () => {
   it("recovers a measured freeze while audio and the media clock advance", () => {
     expect(shouldRecoverDeliveredStream(frozenProgram)).toBe(true);
+  });
+
+  it("recovers a collapsed 0-fps black screen while audio and clock advance (issue #1836)", () => {
+    expect(shouldRecoverDeliveredStream(collapsedBlackScreen1836)).toBe(true);
   });
 
   it("recovers a degraded non-black picture when playback is unhealthy but advancing", () => {
