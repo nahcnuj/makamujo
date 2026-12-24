@@ -61,17 +61,75 @@ const writeOutput = (key: string, value: string): void => {
   appendFileSync(outputPath, `${key}=${value}\n`, "utf8");
 };
 
+const asBoolean = (value: unknown): boolean | undefined => {
+  if (value === true) return true;
+  if (value === false) return false;
+  return undefined;
+};
+
+const asFiniteNumber = (value: unknown): number | undefined => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Number(value);
+};
+
 const readFailureEvidence = (): ConfirmationEvidence | undefined => {
   if (!existsSync(resultPath)) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(resultPath, "utf8")) as {
-      details?: ConfirmationEvidence;
+    const parsed = JSON.parse(readFileSync(resultPath, "utf8")) as unknown;
+    if (parsed === null || typeof parsed !== "object") return undefined;
+    const details = (parsed as Record<string, unknown>).details;
+    if (details === null || typeof details !== "object") return undefined;
+    const record = details as Record<string, unknown>;
+
+    // Rebuild from validated primitives so the warm-up decision is based only
+    // on values that pass explicit type/range checks, not on untrusted JSON
+    // structure (CodeQL js/user-controlled-bypass).
+    const audioPlaying = asBoolean(record.audioPlaying);
+    const videoCurrentTimeStart = asFiniteNumber(record.videoCurrentTimeStart);
+    const videoCurrentTimeEnd = asFiniteNumber(record.videoCurrentTimeEnd);
+    const videoMinFps = asFiniteNumber(record.videoMinFps);
+    const gameMinFps = asFiniteNumber(record.gameMinFps);
+    if (
+      audioPlaying === undefined ||
+      videoCurrentTimeStart === undefined ||
+      videoCurrentTimeEnd === undefined ||
+      videoMinFps === undefined ||
+      gameMinFps === undefined
+    ) {
+      return undefined;
+    }
+
+    const evidence: ConfirmationEvidence = {
+      audioPlaying,
+      videoCurrentTimeStart,
+      videoCurrentTimeEnd,
+      videoMinFps,
+      gameMinFps,
     };
-    return parsed.details;
+    const videoPlaying = asBoolean(record.videoPlaying);
+    if (videoPlaying !== undefined) evidence.videoPlaying = videoPlaying;
+    const gameScreenPlaying = asBoolean(record.gameScreenPlaying);
+    if (gameScreenPlaying !== undefined) {
+      evidence.gameScreenPlaying = gameScreenPlaying;
+    }
+    const videoAvgFps = asFiniteNumber(record.videoAvgFps);
+    if (videoAvgFps !== undefined) evidence.videoAvgFps = videoAvgFps;
+    const gameAvgFps = asFiniteNumber(record.gameAvgFps);
+    if (gameAvgFps !== undefined) evidence.gameAvgFps = gameAvgFps;
+    const blackScreen = asBoolean(record.blackScreen);
+    if (blackScreen !== undefined) evidence.blackScreen = blackScreen;
+    return evidence;
   } catch {
     return undefined;
   }
 };
+
+if (host === undefined || host.trim().length === 0) {
+  console.error(
+    "[ERROR] VPS_SSH_HOST is not set; cannot tell whether the stack is warming up",
+  );
+  process.exit(1);
+}
 
 const failure = readFailureEvidence();
 if (failure === undefined) {
@@ -82,11 +140,6 @@ if (failure === undefined) {
   console.log(
     "[INFO] the measured failure is not a warm-up signature; keeping the delivered-stream incident",
   );
-} else if (host === undefined || host.trim().length === 0) {
-  console.error(
-    "[ERROR] VPS_SSH_HOST is not set; cannot tell whether the stack is warming up",
-  );
-  process.exit(1);
 } else {
   const readUnitRestartStates = createRemoteUnitRestartReader({
     host,
