@@ -11,12 +11,15 @@ import {
   isInAdContainer,
   isMeasurementUnusable,
   isOverallOk,
+  isProgramNotOnAir,
   isVideoReady,
   type MotionSample,
   type MotionSamples,
   measurementFailurePhenomenon,
   measurementRetryReason,
   type PlaybackMeasurement,
+  PROGRAM_START_SKEW_TOLERANCE_MS,
+  parseScheduledStartJst,
   shouldReMeasure,
   summarizeFps,
   toErrorResult,
@@ -931,6 +934,89 @@ describe("isInAdContainer", () => {
     expect(isInAdContainer("___video___mddiR")).toBe(false);
     expect(isInAdContainer(null)).toBe(false);
     expect(isInAdContainer(undefined)).toBe(false);
+  });
+});
+
+describe("parseScheduledStartJst", () => {
+  it("parses the scheduled start from the issue #1843 watch page title", () => {
+    expect(
+      parseScheduledStartJst(
+        "【Mathch-Three】滅茶苦茶なゲーム実況【自作ゲーム】 - 2026/12/26(土) 4:30開始 - ニコニコ生放送",
+      ),
+    ).toBe(Date.parse("2026-12-25T19:30:00.000Z"));
+  });
+
+  it("accepts single-digit and zero-padded hours", () => {
+    expect(
+      parseScheduledStartJst("昼 - 2026/12/20(日) 0:00開始 - ニコニコ生放送"),
+    ).toBe(Date.parse("2026-12-19T15:00:00.000Z"));
+    expect(parseScheduledStartJst("夜 - 2026/01/02(金) 23:05開始")).toBe(
+      Date.parse("2026-01-02T14:05:00.000Z"),
+    );
+  });
+
+  it("returns undefined when the title has no valid scheduled start", () => {
+    expect(parseScheduledStartJst("some other title")).toBeUndefined();
+    expect(parseScheduledStartJst("2026/13/01(木) 4:30開始")).toBeUndefined();
+    expect(parseScheduledStartJst("2026/12/26(土) 25:00開始")).toBeUndefined();
+  });
+});
+
+describe("isProgramNotOnAir", () => {
+  const startMs = Date.parse("2026-12-25T19:30:00.000Z"); // 2026-12-26 04:30 JST
+  const checkedAtMs = Date.parse("2026-12-25T19:20:21.000Z"); // 04:20:21 JST
+  const title1843 =
+    "【Mathch-Three】滅茶苦茶なゲーム実況【自作ゲーム】 - 2026/12/26(土) 4:30開始 - ニコニコ生放送";
+
+  it("recognises the pre-start window from issue #1843", () => {
+    expect(isProgramNotOnAir({ pageTitle: title1843 }, checkedAtMs)).toBe(true);
+  });
+
+  it("recognises a future start from embedded program data", () => {
+    expect(isProgramNotOnAir({ startTimeMs: startMs }, checkedAtMs)).toBe(true);
+  });
+
+  it("trusts an explicit non-ON_AIR status", () => {
+    expect(isProgramNotOnAir({ status: "STANDBY" }, checkedAtMs)).toBe(true);
+    expect(isProgramNotOnAir({ status: "ENDED" }, checkedAtMs)).toBe(true);
+  });
+
+  it("does not skip a program that is ON_AIR even before its scheduled start", () => {
+    expect(
+      isProgramNotOnAir(
+        {
+          status: "ON_AIR",
+          pageTitle: title1843,
+          startTimeMs: startMs,
+        },
+        checkedAtMs,
+      ),
+    ).toBe(false);
+  });
+
+  it("does not skip once the scheduled start has passed", () => {
+    expect(
+      isProgramNotOnAir(
+        { pageTitle: title1843 },
+        startMs + PROGRAM_START_SKEW_TOLERANCE_MS + 1,
+      ),
+    ).toBe(false);
+  });
+
+  it("allows clock skew around the scheduled start", () => {
+    expect(
+      isProgramNotOnAir(
+        { pageTitle: title1843 },
+        startMs - PROGRAM_START_SKEW_TOLERANCE_MS,
+      ),
+    ).toBe(false);
+  });
+
+  it("fails closed when no on-air signal is available", () => {
+    expect(isProgramNotOnAir({}, checkedAtMs)).toBe(false);
+    expect(
+      isProgramNotOnAir({ pageTitle: "no schedule in title" }, checkedAtMs),
+    ).toBe(false);
   });
 });
 
