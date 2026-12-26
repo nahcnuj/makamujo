@@ -19,6 +19,7 @@ export type SshFailureKind =
   | "dns-failure"
   | "authentication"
   | "host-key"
+  | "tailnet-policy"
   | "unknown";
 
 /** One concrete next step per failure class, for the human-facing alert. */
@@ -35,6 +36,8 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
     "the host answered SSH but rejected the deploy credentials: check VPS_SSH_USER and VPS_SSH_PRIVATE_KEY.",
   "host-key":
     "the host key changed: check the provider console / Tailscale device list before accepting a new key.",
+  "tailnet-policy":
+    "Tailscale SSH denied the connection: check the tailnet SSH ACL/policy grants for the CI identity and the target node, then confirm the node still advertises Tailscale SSH.",
   unknown: "unclassified SSH failure; inspect the raw error below.",
 };
 
@@ -51,6 +54,12 @@ export const classifySshFailure = (error: string): SshFailureKind => {
     text.includes("temporary failure in name resolution")
   ) {
     return "dns-failure";
+  }
+  if (
+    text.includes("tailnet policy does not permit") ||
+    (text.includes("tailscale:") && text.includes("not permit"))
+  ) {
+    return "tailnet-policy";
   }
   if (
     text.includes("permission denied") ||
