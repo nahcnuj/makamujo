@@ -12,8 +12,13 @@ import {
   DELIVERED_STREAM_RECOVERY_SERVICES,
   type DeliveredStreamEvidence,
   defaultSshKeyPath,
+  formatRemoteRecoveryDiagnosis,
   shouldRecoverDeliveredStream,
 } from "../composition/streamRecovery";
+import {
+  createHealthIssueCommenter,
+  HEALTH_ISSUE_MARKER_PREFIX,
+} from "../lib/application/healthIssueNotifier";
 
 const env = process.env;
 const resultPath = join(process.cwd(), "stream-check-result.json");
@@ -61,9 +66,30 @@ try {
   await recover();
   console.log("[INFO] the delivered broadcast stack was restarted");
 } catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
   console.error(
     "[ERROR] failed to restart the delivered broadcast stack:",
-    error instanceof Error ? error.message : String(error),
+    message,
   );
+  // The incident issue is created before recovery runs, so a blocked SSH
+  // recovery has to attach its diagnosis to that issue (issue #1847).
+  const diagnosis = formatRemoteRecoveryDiagnosis(error);
+  if (diagnosis !== undefined) {
+    console.error(`[ERROR] ${diagnosis}`);
+    const commenter = createHealthIssueCommenter({
+      marker: `${HEALTH_ISSUE_MARKER_PREFIX} stream-unhealthy -->`,
+    });
+    await commenter(
+      [
+        "Remote recovery could not restart the delivered broadcast stack.",
+        "",
+        "```text",
+        diagnosis,
+        "```",
+        "",
+        "Tailnet / SSH access has to be fixed before the next 15-minute health check can recover this stream.",
+      ].join("\n"),
+    );
+  }
   process.exitCode = 1;
 }

@@ -210,6 +210,11 @@ jobs:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
           VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
           VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        # A blocked recovery (e.g. a Tailscale SSH policy denial) comments its
+        # diagnosis on the incident issue so the real blocker is not buried in
+        # the workflow log (issue #1847).
         run: bun bin/remote-recover-stream.ts
 
       - name: Dispatch auto-drive for a new health issue

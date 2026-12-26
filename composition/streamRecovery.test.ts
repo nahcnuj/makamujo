@@ -4,6 +4,8 @@ import {
   buildRemoteRestartCommand,
   createRemoteStreamRecovery,
   DELIVERED_STREAM_RECOVERY_SERVICES,
+  formatRemoteRecoveryDiagnosis,
+  isPermanentSshFailure,
   shouldRecoverDeliveredStream,
 } from "./streamRecovery";
 
@@ -195,5 +197,79 @@ describe("createRemoteStreamRecovery", () => {
 
     await expect(recover()).rejects.toThrow("Unit not found");
     expect(calls).toHaveLength(DELIVERED_STREAM_RECOVERY_SERVICES.length);
+  });
+
+  it("stops after the first tailnet policy denial instead of retrying every unit", async () => {
+    // Observed on 2026-12-27 04:36 JST (issue #1847): all four systemctl
+    // restarts failed with the same tailnet policy rejection, producing eight
+    // doomed SSH connections and an unclassified wall of raw stderr.
+    const calls: string[] = [];
+    const sleeps: number[] = [];
+    const recover = createRemoteStreamRecovery({
+      host: "streaming.example.ts.net",
+      command: async (_command, args) => {
+        calls.push(args.at(-1) ?? "");
+        throw new Error(
+          "Warning: Permanently added 'streaming.example.ts.net' (ED25519) to the list of known hosts.\n" +
+            "tailscale: tailnet policy does not permit you to SSH to this node\n" +
+            "Connection closed by 100.115.123.122 port 22",
+        );
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    await expect(recover()).rejects.toThrow("tailnet policy does not permit");
+    expect(calls).toEqual([
+      `systemctl restart ${DELIVERED_STREAM_RECOVERY_SERVICES[0]}`,
+    ]);
+    expect(sleeps).toEqual([]);
+  });
+});
+
+describe("isPermanentSshFailure", () => {
+  it("flags SSH access denials that repeat for every unit", () => {
+    expect(
+      isPermanentSshFailure(
+        new Error("tailscale: tailnet policy does not permit you to SSH"),
+      ),
+    ).toBe(true);
+    expect(isPermanentSshFailure("Permission denied (publickey)")).toBe(true);
+    expect(isPermanentSshFailure("Host key verification failed.")).toBe(true);
+    expect(isPermanentSshFailure("could not resolve hostname")).toBe(true);
+  });
+
+  it("does not flag transient or non-SSH failures", () => {
+    expect(isPermanentSshFailure("Unit not found")).toBe(false);
+    expect(isPermanentSshFailure("Connection timed out")).toBe(false);
+    // Remote systemctl can print "Permission denied" without an SSH-layer
+    // rejection; the next unit may still be restartable.
+    expect(
+      isPermanentSshFailure("Failed to restart obs.service: Permission denied"),
+    ).toBe(false);
+  });
+});
+
+describe("formatRemoteRecoveryDiagnosis", () => {
+  it("classifies the tailnet policy denial with actionable guidance", () => {
+    const diagnosis = formatRemoteRecoveryDiagnosis(
+      new Error(
+        "tailscale: tailnet policy does not permit you to SSH to this node",
+      ),
+    );
+    expect(diagnosis).toContain("tailnet-policy");
+    expect(diagnosis).toContain("tailnet SSH ACL/policy grants");
+  });
+
+  it("returns undefined for non-SSH errors", () => {
+    expect(formatRemoteRecoveryDiagnosis(new Error("Unit not found"))).toBe(
+      undefined,
+    );
+    expect(
+      formatRemoteRecoveryDiagnosis(
+        new Error("Failed to restart obs.service: Permission denied"),
+      ),
+    ).toBe(undefined);
   });
 });
