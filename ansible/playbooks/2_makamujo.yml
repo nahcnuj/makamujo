@@ -7,6 +7,12 @@
   environment:
     PATH: "/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   tasks:
+    # CD runs only this playbook. Enforce sshd key auth before anything else so
+    # a re-enabled Tailscale SSH cannot keep blocking the next deploy (issues
+    # #1851, #1853).
+    - name: Keep Tailscale SSH disabled so sshd handles key-based CI access
+      ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_off.yml
+
     - name: Ensure parent directory exists
       ansible.builtin.file:
         path: /opt/src

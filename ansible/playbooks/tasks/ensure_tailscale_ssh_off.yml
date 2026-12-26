@@ -1,0 +1,17 @@
+---
+# Tailscale SSH intercepts port 22 on the tailnet interface, ignores the
+# Ansible deploy key, and rejects CI with "tailnet policy does not permit you
+# to SSH to this node" (issues #1851, #1853). Keep native sshd in charge of
+# key-based CI access on every deploy so the host cannot drift back.
+- name: Check whether tailscale is installed
+  ansible.builtin.command: command -v tailscale
+  register: tailscale_binary
+  changed_when: false
+  failed_when: false
+
+- name: Keep Tailscale SSH disabled so sshd handles key-based CI access
+  ansible.builtin.command: tailscale set --ssh=false
+  when: tailscale_binary.rc == 0
+  register: tailscale_ssh
+  changed_when: false
+  failed_when: tailscale_ssh.rc != 0
