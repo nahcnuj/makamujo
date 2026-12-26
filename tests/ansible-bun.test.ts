@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 const read = (path: string): string => readFileSync(path, "utf-8");
-const MINIMUM_BUN_VERSION = "1.4.5";
+const MINIMUM_BUN_VERSION = "1.5.0";
 
-test("Bun provisioning upgrades runtimes that cannot attach over CDP", () => {
+test("Bun provisioning upgrades runtimes that cannot run Playwright and jsdom", () => {
   const tasks = read("ansible/playbooks/tasks/ensure_bun.yml");
 
   // Playwright's connectOverCDP needs node:http's client `upgrade` event on a
-  // 101. Bun releases before 1.4.x close the socket after the handshake.
+  // 101, and jsdom 31.1+ needs undici.interceptors.decompress for unit tests.
   expect(tasks).toContain("bun.sh/install");
   expect(tasks).toContain(`version('${MINIMUM_BUN_VERSION}', '<')`);
   expect(tasks).toContain(`version('${MINIMUM_BUN_VERSION}', '>=')`);
