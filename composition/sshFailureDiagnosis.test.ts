@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   classifySshFailure,
   formatSshDiagnosis,
+  isPermanentSshFailure,
   parseTailnetPeer,
 } from "./sshFailureDiagnosis";
 
@@ -133,5 +134,47 @@ describe("formatSshDiagnosis", () => {
     expect(line).toContain("sshd");
     expect(line).toContain("Tailnet peer vps.example: online");
     expect(line).not.toContain("check the host power state");
+  });
+
+  it("gives CI-specific remedies for a tailnet policy denial on an online peer", () => {
+    const line = formatSshDiagnosis("tailnet-policy", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: tailnet-policy:");
+    expect(line).toContain("tailnet peer is online");
+    expect(line).toContain("tag:ci");
+    expect(line).toContain("tailscale set --ssh=false");
+    expect(line).toContain("VPS_SSH_PRIVATE_KEY");
+  });
+});
+
+describe("isPermanentSshFailure", () => {
+  const policyDenial =
+    "Warning: Permanently added 'x162-43-32-60.tailc6ec6a.ts.net' (ED25519) to the list of known hosts.\r\ntailscale: tailnet policy does not permit you to SSH to this node\nConnection closed by 100.115.123.122 port 22";
+
+  it("flags SSH-layer access denials that cannot be retried usefully", () => {
+    expect(isPermanentSshFailure(policyDenial)).toBe(true);
+    expect(
+      isPermanentSshFailure("root@vps: Permission denied (publickey)."),
+    ).toBe(true);
+    expect(isPermanentSshFailure("Host key verification failed.")).toBe(true);
+    expect(
+      isPermanentSshFailure(
+        "ssh: Could not resolve hostname vps: Name or service not known",
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves transient network errors and host-side systemctl errors retryable", () => {
+    expect(
+      isPermanentSshFailure("Connection timed out during banner exchange"),
+    ).toBe(false);
+    expect(
+      isPermanentSshFailure(
+        "ssh: connect to host vps port 22: Connection timed out",
+      ),
+    ).toBe(false);
+    expect(isPermanentSshFailure("systemctl: Permission denied")).toBe(false);
   });
 });

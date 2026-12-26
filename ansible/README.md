@@ -88,7 +88,7 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 | 順  | ファイル             | 役割                                               |
 | --- | -------------------- | -------------------------------------------------- |
 | 0   | `0_bootstrap.yml`    | ベース                                             |
-| 0   | `0_tailscale.yml`    | Tailscale のインストールと SSH 有効化              |
+| 0   | `0_tailscale.yml`    | Tailscale のインストール（SSH は sshd の鍵認証）   |
 | 0   | `0_ssh_honeypot.yml` | 旧 SSH honeypot/ban の後始末（削除後に 1 回流す）  |
 | 0   | `0_desktop.yml`      | 配信用 Xvfb `:10` / ログイン用 `:11` / VNC / noVNC |
 | 0   | `0_obs.yml`          | OBS Flatpak                                        |

@@ -17,6 +17,7 @@ import type {
 import {
   classifySshFailure,
   formatSshDiagnosis,
+  isPermanentSshFailure,
   type SshFailureKind,
   type TailnetPeerState,
 } from "./sshFailureDiagnosis";
@@ -205,6 +206,15 @@ export const runRemoteHealthCheck = async (
       return { ok: true, kind: undefined, lastResult };
     }
     if (attempt + 1 < attempts) {
+      // A Tailscale policy denial, bad key, changed host key or unresolvable
+      // tailnet name repeats on every attempt over the same SSH path. Retrying
+      // only delays the alert and duplicates the same raw error (issue #1851).
+      if (isPermanentSshFailure(lastResult.error ?? "")) {
+        log.warn?.(
+          `[WARN] non-transient SSH failure on attempt ${attempt + 1}/${attempts}; skipping retries`,
+        );
+        break;
+      }
       log.warn?.(
         `[WARN] remote health probe failed (attempt ${attempt + 1}/${attempts}); retrying`,
       );
