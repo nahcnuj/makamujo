@@ -83,6 +83,35 @@ describe("parseTailnetPeer", () => {
     );
   });
 
+  it("reads whether the peer advertises Tailscale SSH", () => {
+    const withSsh = JSON.stringify({
+      Peer: {
+        "nodekey:target": {
+          HostName: "x162-43-32-60",
+          DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+          Online: true,
+          SSH: true,
+        },
+      },
+    });
+    const withoutSsh = JSON.stringify({
+      Peer: {
+        "nodekey:target": {
+          HostName: "x162-43-32-60",
+          DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+          Online: true,
+          SSH: false,
+        },
+      },
+    });
+    expect(
+      parseTailnetPeer(withSsh, "x162-43-32-60.tailc6ec6a.ts.net")?.ssh,
+    ).toBe(true);
+    expect(
+      parseTailnetPeer(withoutSsh, "x162-43-32-60.tailc6ec6a.ts.net")?.ssh,
+    ).toBe(false);
+  });
+
   it("omits the epoch zero last seen value", () => {
     const zeroSeen = JSON.stringify({
       Peer: {
@@ -146,6 +175,28 @@ describe("formatSshDiagnosis", () => {
     expect(line).toContain("tag:ci");
     expect(line).toContain("tailscale set --ssh=false");
     expect(line).toContain("VPS_SSH_PRIVATE_KEY");
+    expect(line).toContain("0_tailscale.yml");
+    expect(line).not.toContain("still advertises Tailscale SSH");
+  });
+
+  it("reports the node's Tailscale SSH advertisement in the diagnosis", () => {
+    const on = formatSshDiagnosis("tailnet-policy", {
+      host: "vps.example",
+      online: true,
+      ssh: true,
+    });
+    expect(on).toContain("still advertises Tailscale SSH");
+    expect(on).toContain("Tailnet peer vps.example: online (Tailscale SSH on)");
+
+    const off = formatSshDiagnosis("tailnet-policy", {
+      host: "vps.example",
+      online: true,
+      ssh: false,
+    });
+    expect(off).toContain("no longer advertises Tailscale SSH");
+    expect(off).toContain(
+      "Tailnet peer vps.example: online (Tailscale SSH off)",
+    );
   });
 });
 

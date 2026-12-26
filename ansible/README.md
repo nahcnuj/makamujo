@@ -96,6 +96,18 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 | 1   | `1_bun.yml`          | Bun（`tasks/ensure_bun.yml` で 1.5.0 以上を保証）  |
 | 2   | `2_makamujo.yml`     | アプリ clone / 依存 / TLS / key 再適用             |
 
+### Tailscale SSH による CI 拒否の復旧
+
+Tailscale SSH が有効なノードは port 22 を乗っ取り `-i` のデプロイ鍵を
+無視するため、CI（`tag:ci`）が
+`tailscale: tailnet policy does not permit you to SSH to this node`
+で拒否され、CD からこの playbook を流せなくなる（#1851 / #1853）。
+最初の一手はホストコンソール（VPS のコンソール / noVNC）で
+`tailscale set --ssh=false` を実行するか、Tailscale 管理画面の ACL で
+`tag:ci` に SSH を許可すること。その後 SSH が通れば CD
+（`2_makamujo.yml`）が毎回 `tasks/ensure_tailscale_ssh_off.yml` を適用し、
+sshd の鍵認証を維持する。
+
 ## Bun
 
 `playbooks/tasks/ensure_bun.yml` は Bun 1.5.0 以上を要求し、初期構築

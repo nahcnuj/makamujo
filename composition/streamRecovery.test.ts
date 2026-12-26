@@ -259,7 +259,8 @@ describe("formatRemoteRecoveryDiagnosis", () => {
       ),
     );
     expect(diagnosis).toContain("tailnet-policy");
-    expect(diagnosis).toContain("tailnet SSH ACL/policy grants");
+    expect(diagnosis).toContain("tailnet SSH ACL/policy");
+    expect(diagnosis).toContain("tag:ci");
   });
 
   it("returns undefined for non-SSH errors", () => {

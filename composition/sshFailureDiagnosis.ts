@@ -37,7 +37,7 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
   "host-key":
     "the host key changed: check the provider console / Tailscale device list before accepting a new key.",
   "tailnet-policy":
-    "Tailscale SSH denied the connection: check the tailnet SSH ACL/policy grants for the CI identity (tag:ci) - Tailscale SSH ignores the -i deploy key - or run `tailscale set --ssh=false` on the host console so sshd authenticates with VPS_SSH_PRIVATE_KEY; then confirm the node still advertises Tailscale SSH.",
+    "Tailscale SSH denied the connection: Tailscale SSH ignores the -i deploy key. Either grant the CI identity (tag:ci) in the tailnet SSH ACL/policy, or run `tailscale set --ssh=false` from the host console so sshd authenticates with VPS_SSH_PRIVATE_KEY (CD cannot apply 0_tailscale.yml until SSH is restored).",
   unknown: "unclassified SSH failure; inspect the raw error below.",
 };
 
@@ -120,6 +120,8 @@ export interface TailnetPeerState {
   online: boolean;
   lastSeen?: string;
   os?: string;
+  /** Whether the node advertises Tailscale SSH (`tailscale status --json` `SSH`). */
+  ssh?: boolean;
 }
 
 /**
@@ -177,11 +179,13 @@ export const parseTailnetPeer = (
         ? peer.LastSeen
         : undefined;
     const os = typeof peer.OS === "string" ? peer.OS : undefined;
+    const ssh = typeof peer.SSH === "boolean" ? peer.SSH : undefined;
     return {
       host: name,
       online: peer.Online === true,
       ...(lastSeen === undefined ? {} : { lastSeen }),
       ...(os === undefined ? {} : { os }),
+      ...(ssh === undefined ? {} : { ssh }),
     };
   } catch {
     return undefined;
@@ -193,7 +197,13 @@ const guidanceFor = (kind: SshFailureKind, peer?: TailnetPeerState): string => {
     return "no answer on port 22, but the tailnet peer is online: check sshd, firewall rules, and the host console; the tailnet route may also be stale.";
   }
   if (kind === "tailnet-policy" && peer?.online === true) {
-    return `the tailnet peer is online, so the host is up and this is an SSH ACL/identity denial rather than a power or network failure: ${SSH_FAILURE_GUIDANCE["tailnet-policy"]}`;
+    const state =
+      peer.ssh === true
+        ? "the node still advertises Tailscale SSH, so the tailnet ACL is denying tag:ci"
+        : peer.ssh === false
+          ? "the node no longer advertises Tailscale SSH, so check that sshd accepts VPS_SSH_PRIVATE_KEY over the tailnet"
+          : "the tailnet peer is online, so the host is up and this is an SSH ACL/identity denial rather than a power or network failure";
+    return `${state}: ${SSH_FAILURE_GUIDANCE["tailnet-policy"]}`;
   }
   return SSH_FAILURE_GUIDANCE[kind];
 };
@@ -209,8 +219,14 @@ export const formatSshDiagnosis = (
       peer.lastSeen === undefined || peer.lastSeen === TAILNET_ZERO_LAST_SEEN
         ? ""
         : ` (last seen ${peer.lastSeen})`;
+    const ssh =
+      peer.ssh === undefined
+        ? ""
+        : peer.ssh
+          ? " (Tailscale SSH on)"
+          : " (Tailscale SSH off)";
     lines.push(
-      `Tailnet peer ${peer.host}: ${peer.online ? "online" : "offline"}${seen}`,
+      `Tailnet peer ${peer.host}: ${peer.online ? "online" : "offline"}${seen}${ssh}`,
     );
   }
   return lines.join("\n");

@@ -230,6 +230,33 @@ describe("runRemoteHealthCheck", () => {
     );
   });
 
+  it("includes the peer's Tailscale SSH state in a policy denial alert", async () => {
+    const alerts: HealthAlert[] = [];
+    const result = await runRemoteHealthCheck({
+      host: "x162-43-32-60.tailc6ec6a.ts.net",
+      attempts: 1,
+      probe: async () => ({
+        reachable: false,
+        error:
+          "tailscale: tailnet policy does not permit you to SSH to this node",
+        inactiveServices: [],
+      }),
+      tailnetPeer: {
+        host: "x162-43-32-60.tailc6ec6a.ts.net.",
+        online: true,
+        ssh: true,
+      },
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+      log: silentLog,
+    });
+
+    expect(result.kind).toBe("ssh-unreachable");
+    expect(alerts[0]?.detail).toContain("still advertises Tailscale SSH");
+    expect(alerts[0]?.detail).toContain("(Tailscale SSH on)");
+  });
+
   it("reports inactive app units even though SSH works", async () => {
     const alerts: HealthAlert[] = [];
     const result = await runRemoteHealthCheck({
