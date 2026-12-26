@@ -231,7 +231,7 @@ export const runRemoteHealthCheck = async (
       }
     : {
         kind: "ssh-unreachable",
-        summary: `SSH to the streaming host ${host} timed out`,
+        summary: `SSH to the streaming host ${host} is unreachable`,
         detail: [
           `last error: ${result.error ?? "unknown"}`,
           "CD cannot deploy and remote recovery is impossible; check the host console / power state directly.",

@@ -40,6 +40,14 @@ describe("classifySshFailure", () => {
     );
   });
 
+  it("classifies a Tailscale SSH policy rejection", () => {
+    expect(
+      classifySshFailure(
+        "Warning: Permanently added 'x162-43-32-60.tailc6ec6a.ts.net' (ED25519) to the list of known hosts.\r\ntailscale: tailnet policy does not permit you to SSH to this node\nConnection closed by 100.115.123.122 port 22",
+      ),
+    ).toBe("tailnet-policy");
+  });
+
   it("leaves unrelated errors unclassified", () => {
     expect(classifySshFailure("runner exploded")).toBe("unknown");
   });
