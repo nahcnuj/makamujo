@@ -16,9 +16,10 @@ import type { CommentBrowserCdpEndpoint } from "./commentBrowserEndpoint";
  * The first Bun release whose `node:http` client emits `upgrade` for a 101
  * response. Playwright bundles `ws`, which waits for that event when
  * `connectOverCDP` attaches; older Bun releases close the socket right after
- * the handshake (https://github.com/oven-sh/bun/issues/32526). This matches the
- * runtime pinned by `package.json` and enforced by
- * `ansible/playbooks/tasks/ensure_bun.yml`.
+ * the handshake (https://github.com/oven-sh/bun/issues/32526). It is the
+ * CDP-specific floor; `package.json` and
+ * `ansible/playbooks/tasks/ensure_bun.yml` pin a higher runtime (1.5.0) for
+ * jsdom's `undici.interceptors.decompress` requirement.
  */
 export const MINIMUM_CDP_ATTACH_BUN_VERSION = "1.4.5" as const;
 
