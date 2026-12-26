@@ -23,9 +23,15 @@ import type { RemoteCommand } from "./remoteHealthCheck";
 import {
   classifySshFailure,
   formatSshDiagnosis,
-  type SshFailureKind,
+  isPermanentSshFailure,
+  looksLikeSshFailure,
 } from "./sshFailureDiagnosis";
 import { CLOCK_ADVANCE_MIN_SECONDS } from "./watchPageBrowser";
+
+export {
+  isPermanentSshFailure,
+  PERMANENT_SSH_FAILURE_KINDS,
+} from "./sshFailureDiagnosis";
 
 /**
  * Units a frozen composite needs to be redrawn from scratch: the same list as
@@ -186,35 +192,6 @@ export const createRemoteStreamRecovery = (
 /** SSH key path used when the workflow does not provide one. */
 export const defaultSshKeyPath = (): string =>
   join(homedir(), ".ssh", "id_deploy");
-
-/**
- * SSH failures that no subsequent `systemctl restart` can work around: every
- * unit goes over the same SSH identity and host, so a Tailscale policy denial,
- * bad credentials, changed host key, or unresolvable tailnet name repeats for
- * each one. Stopping after the first denial keeps the diagnosis short and
- * avoids burning the recovery step's time budget.
- */
-export const PERMANENT_SSH_FAILURE_KINDS: ReadonlySet<SshFailureKind> = new Set(
-  ["tailnet-policy", "authentication", "host-key", "dns-failure"],
-);
-
-/**
- * True when an error carries an SSH-layer signature, as opposed to stderr
- * from `systemctl` on the host (which can also mention "Permission denied").
- */
-const looksLikeSshFailure = (message: string): boolean =>
-  /ssh:|tailscale:|known hosts|host key|could not resolve hostname|permission denied \(/i.test(
-    message,
-  );
-
-/** True when a recovery error is a non-transient SSH access failure. */
-export const isPermanentSshFailure = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    looksLikeSshFailure(message) &&
-    PERMANENT_SSH_FAILURE_KINDS.has(classifySshFailure(message))
-  );
-};
 
 /**
  * Actionable diagnosis for a failed remote recovery, or `undefined` when the

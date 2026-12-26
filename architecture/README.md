@@ -426,6 +426,14 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `host-key` / `tailnet-policy` を分類して、次に確認すべきことを alert detail
   に添える。workflow が `tailscale status --json` を best effort で拾い、
   peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
+  `tailnet-policy` は CI が `tag:ci` で参加し `-i` のデプロイ鍵を
+  Tailscale SSH が無視するため、tailnet ACL で `tag:ci` を許可するか
+  ホスト側で `tailscale set --ssh=false` にして sshd の鍵認証へ戻す案を出す
+  （2026-12-26 の #1851 で再発）。恒久的な SSH 認証拒否
+  （`tailnet-policy` / `authentication` / `host-key` / `dns-failure`）は
+  `composition/sshFailureDiagnosis.ts` の `isPermanentSshFailure` で
+  初回で打ち切り、同じエラーを 3 回試行しない。`ansible/playbooks/0_tailscale.yml`
+  も Tailscale SSH を有効化せず、tailnet 越しの sshd 鍵認証に統一する。
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も

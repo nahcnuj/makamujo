@@ -37,8 +37,37 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
   "host-key":
     "the host key changed: check the provider console / Tailscale device list before accepting a new key.",
   "tailnet-policy":
-    "Tailscale SSH denied the connection: check the tailnet SSH ACL/policy grants for the CI identity and the target node, then confirm the node still advertises Tailscale SSH.",
+    "Tailscale SSH denied the connection: check the tailnet SSH ACL/policy grants for the CI identity (tag:ci) - Tailscale SSH ignores the -i deploy key - or run `tailscale set --ssh=false` on the host console so sshd authenticates with VPS_SSH_PRIVATE_KEY; then confirm the node still advertises Tailscale SSH.",
   unknown: "unclassified SSH failure; inspect the raw error below.",
+};
+
+/**
+ * SSH failures that no subsequent connection attempt can work around: every
+ * probe / `systemctl restart` goes over the same SSH identity and host, so a
+ * Tailscale policy denial, bad credentials, changed host key, or unresolvable
+ * tailnet name repeats identically. Stopping after the first denial keeps the
+ * diagnosis short and avoids burning the workflow's time budget.
+ */
+export const PERMANENT_SSH_FAILURE_KINDS: ReadonlySet<SshFailureKind> = new Set(
+  ["tailnet-policy", "authentication", "host-key", "dns-failure"],
+);
+
+/**
+ * True when an error carries an SSH-layer signature, as opposed to stderr
+ * from `systemctl` on the host (which can also mention "Permission denied").
+ */
+export const looksLikeSshFailure = (message: string): boolean =>
+  /ssh:|tailscale:|known hosts|host key|could not resolve hostname|permission denied \(/i.test(
+    message,
+  );
+
+/** True when an error is a non-transient SSH access failure. */
+export const isPermanentSshFailure = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    looksLikeSshFailure(message) &&
+    PERMANENT_SSH_FAILURE_KINDS.has(classifySshFailure(message))
+  );
 };
 
 /**
@@ -162,6 +191,9 @@ export const parseTailnetPeer = (
 const guidanceFor = (kind: SshFailureKind, peer?: TailnetPeerState): string => {
   if (kind === "tcp-timeout" && peer?.online === true) {
     return "no answer on port 22, but the tailnet peer is online: check sshd, firewall rules, and the host console; the tailnet route may also be stale.";
+  }
+  if (kind === "tailnet-policy" && peer?.online === true) {
+    return `the tailnet peer is online, so the host is up and this is an SSH ACL/identity denial rather than a power or network failure: ${SSH_FAILURE_GUIDANCE["tailnet-policy"]}`;
   }
   return SSH_FAILURE_GUIDANCE[kind];
 };

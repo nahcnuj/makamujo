@@ -1,5 +1,12 @@
 ---
-# Install and configure Tailscale on the VPS, including Tailscale SSH.
+# Install and configure Tailscale on the VPS for private-network SSH.
+#
+# Tailscale SSH is deliberately kept off: CD and the health checks join the
+# tailnet as tag:ci and authenticate with VPS_SSH_PRIVATE_KEY via sshd. When
+# Tailscale SSH is enabled on the node it intercepts port 22, ignores the
+# deploy key, and rejects CI with "tailnet policy does not permit you to SSH
+# to this node" unless the tailnet ACL grants tag:ci (issue #1851). Leaving
+# native sshd in charge keeps key-based access working over the tailnet.
 #
 #   ansible-playbook playbooks/0_tailscale.yml
 - name: Install and configure Tailscale
@@ -16,12 +23,11 @@
         executable: /bin/bash
         creates: /usr/bin/tailscale
 
-    - name: Bring Tailscale up with SSH enabled
+    - name: Bring Tailscale up
       ansible.builtin.command:
         argv:
           - tailscale
           - up
-          - --ssh
       environment:
         TS_AUTHKEY: "{{ tailscale_authkey }}"
       when: tailscale_authkey | length > 0
@@ -30,8 +36,8 @@
       failed_when: tailscale_up.rc != 0
       no_log: true
 
-    - name: Enable Tailscale SSH
-      ansible.builtin.command: tailscale set --ssh
+    - name: Keep Tailscale SSH disabled so sshd handles key-based CI access
+      ansible.builtin.command: tailscale set --ssh=false
       register: tailscale_ssh
       changed_when: tailscale_ssh.rc == 0
       failed_when: tailscale_ssh.rc != 0
