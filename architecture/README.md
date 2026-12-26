@@ -248,9 +248,11 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - CDP 接続は Playwright 同梱の `ws` が `node:http` の client `upgrade`
   イベントに依存するため、Bun 1.4.5 以上を要求する。1.4.5 未満は 101 の
   直後にソケットを閉じる（[oven-sh/bun#32526](https://github.com/oven-sh/bun/issues/32526)）。
-  デプロイは `ansible/playbooks/tasks/ensure_bun.yml` で初期構築と CD の
-  両方からこの下限を検証し、`bin/x/reserve.ts` も古い Bun では CDP 接続を
-  試す前にアップグレードを促す（単体起動へは落ちない）。
+  さらに jsdom 31.1 以降の単体テストは Bun 1.5.0 の
+  `undici.interceptors.decompress` を要求するため、プロジェクト全体の下限は
+  Bun 1.5.0 である。デプロイは `ansible/playbooks/tasks/ensure_bun.yml` で
+  初期構築と CD の両方からこの下限を検証し、`bin/x/reserve.ts` も古い Bun
+  では CDP 接続を試す前にアップグレードを促す（単体起動へは落ちない）。
 - **noVNC の停止はビューア（x11vnc / websockify）だけに閉じる。** 表示 `:11`
   を所有する `makamujo-login-xvfb.service` に
   `PartOf=makamujo-novnc.service` を付けない。付けると reserve や
