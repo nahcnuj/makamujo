@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  createHealthIssueCommenter,
   createHealthIssueNotifier,
   formatHealthIssue,
   type GhCommand,
@@ -164,5 +165,83 @@ describe("createHealthIssueNotifier", () => {
 
     expect(created).toBeUndefined();
     expect(warnings.join("\n")).toContain("could not determine its number");
+  });
+});
+
+describe("createHealthIssueCommenter", () => {
+  const streamMarker = `${HEALTH_ISSUE_MARKER_PREFIX} stream-unhealthy -->`;
+
+  it("comments on the open issue carrying the alert marker", async () => {
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") {
+        return {
+          stdout: JSON.stringify([
+            {
+              number: 9,
+              body: `${HEALTH_ISSUE_MARKER_PREFIX} ssh-unreachable -->`,
+            },
+            { number: 1847, body: `old\n${streamMarker}` },
+          ]),
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+    const commenter = createHealthIssueCommenter({
+      repo: "nahcnuj/makamujo",
+      marker: streamMarker,
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    await commenter("Diagnosis: tailnet-policy");
+
+    expect(calls[1]?.slice(0, 3)).toEqual(["issue", "comment", "1847"]);
+    expect(calls[1]).toContain("Diagnosis: tailnet-policy");
+  });
+
+  it("warns without throwing when no matching open issue exists", async () => {
+    const warnings: string[] = [];
+    const commenter = createHealthIssueCommenter({
+      repo: "nahcnuj/makamujo",
+      marker: streamMarker,
+      gh: async (args) =>
+        args[1] === "list"
+          ? { stdout: "[]", stderr: "" }
+          : { stdout: "", stderr: "" },
+      log: {
+        log: () => {},
+        warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+        error: () => {},
+      },
+    });
+
+    await expect(
+      commenter("Diagnosis: tailnet-policy"),
+    ).resolves.toBeUndefined();
+    expect(warnings.join("\n")).toContain("no open health issue found");
+  });
+
+  it("logs a gh failure without throwing", async () => {
+    const errors: string[] = [];
+    const commenter = createHealthIssueCommenter({
+      repo: "nahcnuj/makamujo",
+      marker: streamMarker,
+      gh: async () => {
+        throw new Error("gh: not authenticated");
+      },
+      log: {
+        log: () => {},
+        warn: () => {},
+        error: (...args: unknown[]) => errors.push(args.join(" ")),
+      },
+    });
+
+    await expect(
+      commenter("Diagnosis: tailnet-policy"),
+    ).resolves.toBeUndefined();
+    expect(errors.join("\n")).toContain("not authenticated");
   });
 });

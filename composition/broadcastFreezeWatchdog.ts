@@ -192,12 +192,16 @@ export const createSystemdRecovery =
  * 束ねていて、古い / 存在しない unit 名が 1 つ混じるだけで「より深い回復が
  * 何もしない」状態に陥る（実際に `xorg10.service` で起きていた）。試行後に
  * まとめて失敗を報告し、呼び出し側のログに残す。
+ *
+ * `shouldAbort` は SSH の認可拒否のように「同じ経路の次の unit でも必ず失敗する」
+ * 障害だけを早期終了させるための差し替え口（既定は最後まで試行する）。
  */
 export const restartServices = async (
   services: readonly string[],
   restart: (service: string) => Promise<void>,
   settleMs: number,
   sleep: (ms: number) => Promise<void>,
+  shouldAbort?: (error: unknown) => boolean,
 ): Promise<void> => {
   const failures: string[] = [];
   for (const index of services.keys()) {
@@ -207,6 +211,7 @@ export const restartServices = async (
       await restart(service);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
+      if (shouldAbort?.(error) === true) break;
     }
     if (index + 1 < services.length) {
       await sleep(settleMs);

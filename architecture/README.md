@@ -421,8 +421,8 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `ssh-unreachable` は raw error だけでは「電源か Tailscale か sshd か」を
   切り分けられないので、`composition/sshFailureDiagnosis.ts` が
   `banner-timeout` / `tcp-timeout` / `dns-failure` / `authentication` /
-  `host-key` を分類して、次に確認すべきことを alert detail に添える。
-  workflow が `tailscale status --json` を best effort で拾い、
+  `host-key` / `tailnet-policy` を分類して、次に確認すべきことを alert detail
+  に添える。workflow が `tailscale status --json` を best effort で拾い、
   peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
@@ -445,7 +445,13 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   だけを即時の回復に使う。unit 列は watchdog の deepest rung と同じで、
   `composition/streamRecovery.ts` が判定と SSH コマンドの組み立てを純関数にする。
   配信サーバは末尾（watchdog は自プロセス内なので最後にしか触れないが、SSH 経路
-  では安全に再起動できる）。ただし CD や回復でアプリ unit を起動し直した直後は
+  では安全に再起動できる）。SSH の認可拒否（`tailnet-policy` /
+  `authentication` / `host-key` / `dns-failure`）はどの unit でも同じ経路で
+  繰り返されるため最初の拒否で打ち切り、`composition/sshFailureDiagnosis.ts`
+  と同じ分類で回復ログと `stream-unhealthy` の issue へ診断をコメントする
+  （2026-12-27 04:36 の #1847 では黒画面の検知は正しかったが、外部回復が
+  Tailscale SSH の ACL 拒否で止まっていた）。ただし CD や回復でアプリ unit を
+  起動し直した直後は
   新しい OBS / ブラウザが立ち上がる途中で 24 fps に届かず、音声と media clock だけ
   が進む「暖機中の低 fps」になる（2026-12-18 01:50 の #1815 は CD が unit を
   起動して 25 秒後に測った 9〜14 fps を異常と誤検知し、そのまま再起動を重ねた）。

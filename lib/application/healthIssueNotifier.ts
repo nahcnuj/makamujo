@@ -98,6 +98,27 @@ const parseIssueNumber = (output: string): number | undefined => {
   return Number.isFinite(number) ? number : undefined;
 };
 
+const findOpenIssueWithMarker = async (
+  gh: GhCommand,
+  repo: string,
+  marker: string,
+): Promise<number | undefined> => {
+  const listed = await gh([
+    "issue",
+    "list",
+    "--repo",
+    repo,
+    "--state",
+    "open",
+    "--limit",
+    "100",
+    "--json",
+    "number,body",
+  ]);
+  const issues = JSON.parse(listed.stdout) as ListedIssue[];
+  return issues.find((issue) => (issue.body ?? "").includes(marker))?.number;
+};
+
 /**
  * Build a notifier that reuses an open issue for the same alert kind. Failures
  * are logged, not thrown: the probe result is the source of truth and a broken
@@ -117,34 +138,19 @@ export const createHealthIssueNotifier = (
   return async (alert: HealthAlert): Promise<number | undefined> => {
     const { marker, title, body } = formatHealthIssue(alert, { runUrl });
     try {
-      const listed = await gh([
-        "issue",
-        "list",
-        "--repo",
-        repo,
-        "--state",
-        "open",
-        "--limit",
-        "100",
-        "--json",
-        "number,body",
-      ]);
-      const issues = JSON.parse(listed.stdout) as ListedIssue[];
-      const existing = issues.find((issue) =>
-        (issue.body ?? "").includes(marker),
-      );
-      if (existing?.number !== undefined) {
+      const existingNumber = await findOpenIssueWithMarker(gh, repo, marker);
+      if (existingNumber !== undefined) {
         await gh([
           "issue",
           "comment",
-          String(existing.number),
+          String(existingNumber),
           "--repo",
           repo,
           "--body",
           body,
         ]);
         log.log?.(
-          `[INFO] commented on the existing health issue #${existing.number}`,
+          `[INFO] commented on the existing health issue #${existingNumber}`,
         );
         return undefined;
       }
@@ -174,6 +180,63 @@ export const createHealthIssueNotifier = (
         error instanceof Error ? error.message : String(error),
       );
       return undefined;
+    }
+  };
+};
+
+export interface HealthIssueCommenterOptions {
+  repo?: string;
+  /** Marker of the alert kind whose open issue should receive the comment. */
+  marker: string;
+  gh?: GhCommand;
+  log?: Pick<Console, "log" | "warn" | "error">;
+}
+
+/**
+ * Attach a follow-up note to the open health issue carrying `marker`.
+ *
+ * Used when remote recovery fails after the incident issue has been opened
+ * (issue #1847): the diagnosis has to land on the incident itself, otherwise
+ * an operator or auto-drive only sees a raw SSH error in the workflow log.
+ * Failures are logged, not thrown, so a broken notification path never masks
+ * the recovery error.
+ */
+export const createHealthIssueCommenter = (
+  options: HealthIssueCommenterOptions,
+): ((body: string) => Promise<void>) => {
+  const repo = options.repo ?? process.env.GH_REPO ?? "";
+  const gh = options.gh ?? defaultGh;
+  const log = options.log ?? console;
+  return async (body: string): Promise<void> => {
+    try {
+      const issueNumber = await findOpenIssueWithMarker(
+        gh,
+        repo,
+        options.marker,
+      );
+      if (issueNumber === undefined) {
+        log.warn?.(
+          "[WARN] no open health issue found for the recovery diagnosis",
+        );
+        return;
+      }
+      await gh([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        body,
+      ]);
+      log.log?.(
+        `[INFO] commented the recovery diagnosis on health issue #${issueNumber}`,
+      );
+    } catch (error) {
+      log.error?.(
+        "[ERROR] failed to comment on the health issue:",
+        error instanceof Error ? error.message : String(error),
+      );
     }
   };
 };
