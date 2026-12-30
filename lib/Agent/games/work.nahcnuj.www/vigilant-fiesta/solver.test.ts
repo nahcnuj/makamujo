@@ -14,6 +14,7 @@ import {
 afterEach(() => {
   delete process.env.VIGILANT_FIESTA_HOME_URL;
   delete process.env.VIGILANT_FIESTA_FREE_TALK_MS;
+  delete process.env.VIGILANT_FIESTA_TITLE_DWELL_MS;
   delete process.env.VIGILANT_FIESTA_VRT_FREEZE;
 });
 
@@ -63,12 +64,138 @@ describe("vigilant-fiesta stepInitialize", () => {
     expect(out.action).toEqual(Action.open("http://fixture.test/"));
   });
 
-  it("clicks start after open succeeds", () => {
+  it("requests consent sight after open succeeds", () => {
     const afterOpen = stepInitialize(
       States.initialize(),
       ok(Action.open(getGameHomeUrl())),
     );
-    expect(afterOpen.state).toEqual({ type: "initialize", phase: "start" });
+    expect(afterOpen.state).toEqual({ type: "initialize", phase: "consent" });
+    expect(afterOpen.action).toBeUndefined();
+
+    const sightStep = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      undefined,
+    );
+    expect(sightStep.state).toEqual({
+      type: "initialize",
+      phase: "consent",
+    });
+    expect(sightStep.action).toEqual(Action.noop);
+  });
+
+  it("clicks 同意する before start when consent is required", () => {
+    const consentClick = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      idleAt("title", { consentRequired: true }),
+    );
+    expect(consentClick.action).toEqual(
+      Action.clickByElementId("consent-accept"),
+    );
+    expect(consentClick.state).toEqual({
+      type: "initialize",
+      phase: "consent",
+    });
+
+    const afterConsent = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      ok(Action.clickByElementId("consent-accept")),
+    );
+    expect(afterConsent.state).toEqual({
+      type: "initialize",
+      phase: "start",
+    });
+    expect(afterConsent.action).toBeUndefined();
+
+    const startClick = stepInitialize(
+      { type: "initialize", phase: "start" },
+      undefined,
+    );
+    expect(startClick.action).toEqual(Action.clickByElementId("btn-start"));
+  });
+
+  it("starts without clicking consent when consent is already granted or button absent", () => {
+    const alreadyGranted = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      idleAt("title", { consentRequired: false }),
+    );
+    expect(alreadyGranted.action).toBeUndefined();
+    expect(alreadyGranted.state).toEqual({
+      type: "initialize",
+      phase: "start",
+    });
+    expect(
+      stepInitialize({ type: "initialize", phase: "start" }, undefined).action,
+    ).toEqual(Action.clickByElementId("btn-start"));
+
+    const noButton = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      idleAt("title"),
+    );
+    expect(noButton.action).toBeUndefined();
+    expect(noButton.state).toEqual({ type: "initialize", phase: "start" });
+  });
+
+  it("re-sights instead of starting right away when consent click fails", () => {
+    const failed = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      {
+        name: "result",
+        succeeded: false,
+        action: Action.clickByElementId("consent-accept"),
+      },
+    );
+    expect(failed.action).toBeUndefined();
+    expect(failed.state).toEqual({
+      type: "initialize",
+      phase: "consent",
+    });
+  });
+
+  it("reopens from consent phase when navigated away from home", () => {
+    const out = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      {
+        name: "idle",
+        url: "https://example.com/",
+        state: { screen: "title", consentRequired: true },
+      },
+    );
+    expect(out.state).toEqual(States.initialize());
+    expect(out.action).toBeUndefined();
+  });
+
+  it("holds title dwell after consent before clicking start", () => {
+    process.env.VIGILANT_FIESTA_TITLE_DWELL_MS = "5000";
+    const now = 10_000;
+    const afterConsent = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      ok(Action.clickByElementId("consent-accept")),
+      now,
+    );
+    expect(afterConsent.state).toEqual({
+      type: "initialize",
+      phase: "start",
+      dwellUntil: now + 5000,
+    });
+    const startState = {
+      type: "initialize",
+      phase: "start",
+      dwellUntil: now + 5000,
+    } as const;
+    expect(stepInitialize(startState, undefined, now + 4_999).action).toEqual(
+      Action.noop,
+    );
+    expect(stepInitialize(startState, undefined, now + 5_000).action).toEqual(
+      Action.clickByElementId("btn-start"),
+    );
+  });
+
+  it("clicks start after consent phase completes", () => {
+    const afterOpen = stepInitialize(
+      States.initialize(),
+      ok(Action.open(getGameHomeUrl())),
+    );
+    expect(afterOpen.state).toEqual({ type: "initialize", phase: "consent" });
 
     const startClick = stepInitialize(
       { type: "initialize", phase: "start" },
@@ -110,6 +237,34 @@ describe("vigilant-fiesta stepIdle", () => {
       idleAt("title") as any,
     );
     expect(out.action).toEqual(Action.clickByElementId("btn-start"));
+  });
+
+  it("clicks consent before start on title screen when consent is required", () => {
+    const consentOut = stepIdle(
+      { type: "idle", phase: "sight" },
+      idleAt("title", { consentRequired: true }),
+    );
+    expect(consentOut.action).toEqual(
+      Action.clickByElementId("consent-accept"),
+    );
+    expect(consentOut.state).toEqual({ type: "idle", phase: "act" });
+
+    const backToSight = stepIdle(
+      { type: "idle", phase: "act" },
+      ok(Action.clickByElementId("consent-accept")),
+    );
+    expect(backToSight.state).toEqual({
+      type: "idle",
+      phase: "sight",
+      freeTalkUntil: undefined,
+    });
+    expect(backToSight.action).toBeUndefined();
+
+    const startOut = stepIdle(
+      { type: "idle", phase: "sight" },
+      idleAt("title", { consentRequired: false }),
+    );
+    expect(startOut.action).toEqual(Action.clickByElementId("btn-start"));
   });
 
   it("enters free-talk on result instead of immediate retry", () => {
@@ -281,6 +436,43 @@ describe("vigilant-fiesta solver — silence (休憩)", () => {
 });
 
 describe("vigilant-fiesta solver generator — full play cycle", () => {
+  it("open → start without consent click when already granted", () => {
+    const gen = solver({ type: "initialize" });
+    expect(gen.next().value).toEqual(Action.open(getGameHomeUrl()));
+    expect(gen.next(ok(Action.open(getGameHomeUrl()))).value).toEqual(
+      Action.noop,
+    );
+    expect(gen.next(idleAt("title", { consentRequired: false })).value).toEqual(
+      Action.clickByElementId("btn-start"),
+    );
+  });
+
+  it("retries consent sight after a failed consent click and then starts", () => {
+    const gen = solver({ type: "initialize" });
+    expect(gen.next().value).toEqual(Action.open(getGameHomeUrl()));
+    expect(gen.next(ok(Action.open(getGameHomeUrl()))).value).toEqual(
+      Action.noop,
+    );
+    const consentAction = Action.clickByElementId("consent-accept");
+    expect(gen.next(idleAt("title", { consentRequired: true })).value).toEqual(
+      consentAction,
+    );
+    // Failed click → outer loop re-sights via noop rather than starting early.
+    expect(
+      gen.next({
+        name: "result",
+        succeeded: false,
+        action: consentAction,
+      }).value,
+    ).toEqual(Action.noop);
+    expect(gen.next(idleAt("title", { consentRequired: true })).value).toEqual(
+      consentAction,
+    );
+    expect(gen.next(ok(consentAction)).value).toEqual(
+      Action.clickByElementId("btn-start"),
+    );
+  });
+
   it("open → start → play keys → free-talk → retry → play again", () => {
     process.env.VIGILANT_FIESTA_FREE_TALK_MS = "1000";
     const home = DEFAULT_GAME_HOME_URL;
@@ -304,6 +496,12 @@ describe("vigilant-fiesta solver generator — full play cycle", () => {
       let r = step();
       expect(r.value).toEqual(Action.open(home));
       r = step(ok(Action.open(home)));
+
+      // consent sight → 同意する → start
+      expect(r.value).toEqual(Action.noop);
+      r = step(idleAt("title", { consentRequired: true }));
+      expect(r.value).toEqual(Action.clickByElementId("consent-accept"));
+      r = step(ok(Action.clickByElementId("consent-accept")));
 
       // start
       expect(r.value).toEqual(Action.clickByElementId("btn-start"));
@@ -350,6 +548,16 @@ describe("vigilant-fiesta solver generator — full play cycle", () => {
       expect(r.value).toEqual(Action.noop);
       r = step(idleAt("playing", { score: 0, level: 1 }));
       expect(r.value?.name).toBe("press");
+
+      // Consent click must happen before the first start click
+      const clickedId = (a: Action.Action): string | undefined =>
+        a.name === "click" && a.target.type === "id" ? a.target.id : undefined;
+      const consentIndex = actions.findIndex(
+        (a) => clickedId(a) === "consent-accept",
+      );
+      const startIndex = actions.findIndex((a) => clickedId(a) === "btn-start");
+      expect(consentIndex).toBeGreaterThanOrEqual(0);
+      expect(startIndex).toBeGreaterThan(consentIndex);
 
       // Must have: open, start, at least one press, retry
       expect(actions.some((a) => a.name === "open")).toBe(true);

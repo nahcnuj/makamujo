@@ -15,6 +15,7 @@ type StubGame = {
   level: number;
   drops: number;
   opened: boolean;
+  consentRequired: boolean;
 };
 
 const createStub = (): StubGame => ({
@@ -23,6 +24,7 @@ const createStub = (): StubGame => ({
   level: 1,
   drops: 0,
   opened: false,
+  consentRequired: true,
 });
 
 const sightOf = (game: StubGame, url: string) => ({
@@ -35,6 +37,7 @@ const sightOf = (game: StubGame, url: string) => ({
   title: "落ち物パズルゲーム・蘇 (stub)",
   selectedText: "",
   timestamp: Date.now(),
+  consentRequired: game.consentRequired,
 });
 
 const applyToStub = (
@@ -52,8 +55,16 @@ const applyToStub = (
       return true;
     case "click": {
       if (action.target.type !== "id") return false;
+      if (action.target.id === "consent-accept") {
+        // Like the real page, consent is only clickable while visible.
+        if (!game.consentRequired) return false;
+        game.consentRequired = false;
+        return true;
+      }
       if (action.target.id === "btn-start") {
         if (game.screen !== "title") return false;
+        // Game must not start before GA consent is given.
+        if (game.consentRequired) return false;
         game.screen = "playing";
         game.score = 0;
         game.drops = 0;
@@ -111,6 +122,7 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
       // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
       let event: any;
       let sawOpen = false;
+      let sawConsent = false;
       let sawStart = false;
       let sawPress = false;
       let sawResult = false;
@@ -127,8 +139,17 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
         if (
           action.name === "click" &&
           action.target.type === "id" &&
+          action.target.id === "consent-accept"
+        ) {
+          expect(sawStart).toBe(false);
+          sawConsent = true;
+        }
+        if (
+          action.name === "click" &&
+          action.target.type === "id" &&
           action.target.id === "btn-start"
         ) {
+          expect(game.consentRequired).toBe(false);
           sawStart = true;
         }
         if (action.name === "press") {
@@ -166,6 +187,7 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
       }
 
       expect(sawOpen).toBe(true);
+      expect(sawConsent).toBe(true);
       expect(sawStart).toBe(true);
       expect(sawPress).toBe(true);
       expect(sawResult).toBe(true);
@@ -182,12 +204,28 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
     const home = getGameHomeUrl();
     const gen = solver({ type: "initialize" });
 
-    // open + start to reach idle loop
+    // open + consent + start to reach idle loop
     let r = gen.next();
     expect(r.value).toMatchObject({ name: "open" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
     r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
-    expect(r.value).toMatchObject({ name: "click" });
+    // consent sight noop
+    expect(r.value).toMatchObject({ name: "noop" });
+    r = gen.next({
+      name: "idle",
+      url: home,
+      state: { screen: "title", score: 0, level: 1, consentRequired: true },
+    });
+    expect(r.value).toMatchObject({
+      name: "click",
+      target: { type: "id", id: "consent-accept" },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+    r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
+    expect(r.value).toMatchObject({
+      name: "click",
+      target: { type: "id", id: "btn-start" },
+    });
     // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
     r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
     // noop sight
@@ -200,5 +238,30 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
     } as any);
     // should re-open home
     expect(r.value).toEqual({ name: "open", url: home });
+  });
+
+  it("skips the hidden consent button after a reload once consent was already given", () => {
+    process.env.VIGILANT_FIESTA_HOME_URL = "http://stub.local/vigilant-fiesta/";
+    const home = getGameHomeUrl();
+    const game = createStub();
+    game.consentRequired = false; // persisted consent in localStorage
+
+    const gen = solver({ type: "initialize" });
+    let r = gen.next();
+    expect(r.value).toMatchObject({ name: "open" });
+    // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+    r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
+    expect(r.value).toMatchObject({ name: "noop" });
+    r = gen.next({
+      name: "idle",
+      url: home,
+      state: sightOf(game, home),
+    });
+    expect(r.value).toEqual(
+      expect.objectContaining({
+        name: "click",
+        target: { type: "id", id: "btn-start" },
+      }),
+    );
   });
 });

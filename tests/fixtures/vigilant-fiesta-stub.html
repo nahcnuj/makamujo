@@ -17,6 +17,9 @@
     <p id="result-score">Score: 0</p>
     <button type="button" id="btn-retry">もう一度</button>
   </div>
+  <footer id="site-footer">
+    <button type="button" id="consent-accept">同意する</button>
+  </footer>
   <script>
     (() => {
       let score = 0;
@@ -26,9 +29,21 @@
       const result = document.getElementById("result-overlay");
       const scoreEl = document.getElementById("score");
       const resultScore = document.getElementById("result-score");
+      const accept = document.getElementById("consent-accept");
 
       const show = (el) => { el.hidden = false; el.removeAttribute("hidden"); };
       const hide = (el) => { el.hidden = true; el.setAttribute("hidden", ""); };
+
+      try {
+        if (window.localStorage.getItem("analytics_consent") === "granted") {
+          hide(accept);
+        }
+      } catch {}
+
+      accept.addEventListener("click", () => {
+        try { window.localStorage.setItem("analytics_consent", "granted"); } catch {}
+        hide(accept);
+      });
 
       document.getElementById("btn-start").addEventListener("click", () => {
         hide(title);

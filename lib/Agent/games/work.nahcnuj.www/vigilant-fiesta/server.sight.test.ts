@@ -90,4 +90,39 @@ describe("vigilant-fiesta sight (DOM)", () => {
     `);
     expect(sight().screen).toBe("unknown");
   });
+
+  it("reports consentRequired=true while #consent-accept is visible", () => {
+    installDom(`
+      <section id="screen-title">
+        <button id="btn-start">スタート</button>
+      </section>
+      <footer id="site-footer">
+        <button id="consent-accept">同意する</button>
+      </footer>
+    `);
+    const s = sight();
+    expect(s.screen).toBe("title");
+    expect(s.consentRequired).toBe(true);
+  });
+
+  it("reports consentRequired=false when #consent-accept is hidden after consent", () => {
+    installDom(`
+      <section id="screen-title">
+        <button id="btn-start">スタート</button>
+      </section>
+      <footer id="site-footer">
+        <button id="consent-accept" hidden>同意する</button>
+      </footer>
+    `);
+    expect(sight().consentRequired).toBe(false);
+  });
+
+  it("reports consentRequired=false when the consent button is absent", () => {
+    installDom(`
+      <section id="screen-title">
+        <button id="btn-start">スタート</button>
+      </section>
+    `);
+    expect(sight().consentRequired).toBe(false);
+  });
 });

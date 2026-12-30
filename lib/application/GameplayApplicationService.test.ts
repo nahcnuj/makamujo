@@ -31,6 +31,41 @@ const createHarness = () => {
 };
 
 const openAction = { name: "open", url: getGameHomeUrl() } as const;
+const startAction = {
+  name: "click",
+  target: { type: "id", id: "btn-start" },
+} as const;
+
+/** Drive the post-open consent sight → 同意する → start sequence. */
+const advanceThroughConsentAndStart = (
+  solve: Solve,
+  opened: Action.Action,
+): Action.Action => {
+  const consentSight = solve({
+    name: "result",
+    succeeded: true,
+    action: opened,
+  });
+  expect(consentSight).toEqual({ name: "noop" });
+
+  const consentClick = solve({
+    name: "idle",
+    url: getGameHomeUrl(),
+    state: { screen: "title", score: 0, level: 1, consentRequired: true },
+  });
+  expect(consentClick).toEqual({
+    name: "click",
+    target: { type: "id", id: "consent-accept" },
+  });
+
+  const started = solve({
+    name: "result",
+    succeeded: true,
+    action: consentClick,
+  });
+  expect(started).toEqual(startAction);
+  return started;
+};
 
 describe("GameplayApplicationService browser session restarts", () => {
   it("opens the game when the browser session connects", () => {
@@ -45,12 +80,8 @@ describe("GameplayApplicationService browser session restarts", () => {
     const opened = solve({ name: "initialized" });
     expect(opened).toEqual(openAction);
 
-    // The page opened: the round starts.
-    const started = solve({ name: "result", succeeded: true, action: opened });
-    expect(started).toEqual({
-      name: "click",
-      target: { type: "id", id: "btn-start" },
-    });
+    // The page opened: consent first, then the round starts.
+    const started = advanceThroughConsentAndStart(solve, opened);
 
     // The round is playing: the solver presses keys.
     solve({ name: "result", succeeded: true, action: started });
@@ -85,10 +116,6 @@ describe("GameplayApplicationService browser session restarts", () => {
 
     // ...and the re-opened page is started again, so the round continues
     // instead of leaving the display blank.
-    const started = solve({ name: "result", succeeded: true, action: opened });
-    expect(started).toEqual({
-      name: "click",
-      target: { type: "id", id: "btn-start" },
-    });
+    advanceThroughConsentAndStart(solve, opened);
   });
 });
