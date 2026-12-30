@@ -118,4 +118,25 @@ describe("GameplayApplicationService browser session restarts", () => {
     // instead of leaving the display blank.
     advanceThroughConsentAndStart(solve, opened);
   });
+
+  it("enriches sight with exact rational best scores", () => {
+    const { session, solve } = createHarness();
+    solve({ name: "initialized" });
+    const opened = solve({ name: "initialized" });
+    const started = advanceThroughConsentAndStart(solve, opened);
+    solve({ name: "result", succeeded: true, action: started });
+
+    solve({
+      name: "idle",
+      url: getGameHomeUrl(),
+      state: {
+        screen: "playing",
+        score: 1 / 3,
+        scoreRational: "1/3",
+        level: 1,
+      },
+    });
+    expect(session.playing?.state.sessionBest).toBe("1/3");
+    expect(session.playing?.state.allTimeBest).toBeDefined();
+  });
 });

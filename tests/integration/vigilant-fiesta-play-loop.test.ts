@@ -147,6 +147,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         let sawConsent = false;
         let consentBeforeStart = false;
         let sawResultScreen = false;
+        let resultScoreRational: string | undefined;
         let returnedToPlayingAfterRetry = false;
         let sawOpen = false;
 
@@ -181,7 +182,10 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
           if (action.name === "noop") {
             await applyAction(page, action);
             const state = await readScreenState(page);
-            if (state.screen === "result") sawResultScreen = true;
+            if (state.screen === "result") {
+              sawResultScreen = true;
+              resultScoreRational = state.scoreRational;
+            }
             if (sawRetry && state.screen === "playing") {
               returnedToPlayingAfterRetry = true;
             }
@@ -209,6 +213,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         expect(sawStart).toBe(true);
         expect(sawPress).toBe(true);
         expect(sawResultScreen).toBe(true);
+        expect(resultScoreRational).toBe("3/4");
         expect(sawRetry).toBe(true);
         expect(returnedToPlayingAfterRetry).toBe(true);
         expect(await page.locator("#consent-accept").isHidden()).toBe(true);
