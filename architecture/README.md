@@ -464,6 +464,11 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `.github/workflows/stream-health.yml` がその出力を見て
   `gh workflow run auto-drive.yml` で auto-drive を起動する。既存 issue への
   コメントだけのときは番号を出さないので dispatch しない（同じ障害で重複起動しない）。
+  健診が pass したときは `bin/resolve-health-issues.ts`（`healthIssueNotifier.ts` の
+  `createHealthIssueResolver`）が、`<!-- makamujo-health-alert: <kind> -->` マーカーを
+  持つ open issue だけをコメント付きで close する（stream-health が作った issue 以外は
+  閉じない）。reachability pass では `ssh-unreachable` / `service-down`、
+  `stream-check` pass または再測定で回復（`recovered=true`）では `stream-unhealthy` を閉じる。
   `bin/remote-recover-stream.ts` は外部健診が `stream-check` で異常を検知した
   たびに走る（新規 issue のときだけではない）。いちどの再起動で戻らない停止も
   次の 15 分周期で再度回復を試みられる。スクリプト自身が、音声と media clock

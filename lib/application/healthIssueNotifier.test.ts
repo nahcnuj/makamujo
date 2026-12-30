@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   createHealthIssueCommenter,
   createHealthIssueNotifier,
+  createHealthIssueResolver,
   formatHealthIssue,
   type GhCommand,
   HEALTH_ISSUE_MARKER_PREFIX,
@@ -242,6 +243,90 @@ describe("createHealthIssueCommenter", () => {
     await expect(
       commenter("Diagnosis: tailnet-policy"),
     ).resolves.toBeUndefined();
+    expect(errors.join("\n")).toContain("not authenticated");
+  });
+});
+
+describe("createHealthIssueResolver", () => {
+  it("closes only open health issues carrying the alert marker", async () => {
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") {
+        return {
+          stdout: JSON.stringify([
+            {
+              number: 10,
+              body: "<!-- makamujo-health-alert: stream-unhealthy -->",
+            },
+            { number: 11, body: "unrelated issue" },
+            {
+              number: 12,
+              body: "<!-- makamujo-health-alert: stream-unhealthy -->",
+            },
+            {
+              number: 13,
+              body: "<!-- makamujo-health-alert: ssh-unreachable -->",
+            },
+          ]),
+          stderr: "",
+        };
+      }
+      return { stdout: "", stderr: "" };
+    };
+
+    const resolve = createHealthIssueResolver({
+      repo: "nahcnuj/makamujo",
+      runUrl: "https://example/run/9",
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    const closed = await resolve("stream-unhealthy");
+
+    expect(closed).toEqual([10, 12]);
+    expect(calls.filter((c) => c[1] === "close").map((c) => c[2])).toEqual([
+      "10",
+      "12",
+    ]);
+    const closeCall = calls.find((c) => c[2] === "10");
+    expect(closeCall).toContain("--comment");
+    expect(closeCall?.join("\n")).toContain("passed for `stream-unhealthy`");
+    expect(closeCall?.join("\n")).toContain("https://example/run/9");
+  });
+
+  it("does nothing when there is no matching open issue", async () => {
+    const calls: string[][] = [];
+    const gh: GhCommand = async (args) => {
+      calls.push([...args]);
+      if (args[1] === "list") return { stdout: "[]", stderr: "" };
+      return { stdout: "", stderr: "" };
+    };
+    const resolve = createHealthIssueResolver({
+      repo: "nahcnuj/makamujo",
+      gh,
+      log: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    await expect(resolve("service-down")).resolves.toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("logs a gh failure without throwing", async () => {
+    const errors: string[] = [];
+    const resolve = createHealthIssueResolver({
+      repo: "nahcnuj/makamujo",
+      gh: async () => {
+        throw new Error("gh: not authenticated");
+      },
+      log: {
+        log: () => {},
+        warn: () => {},
+        error: (...args: unknown[]) => errors.push(args.join(" ")),
+      },
+    });
+
+    await expect(resolve("ssh-unreachable")).resolves.toEqual([]);
     expect(errors.join("\n")).toContain("not authenticated");
   });
 });

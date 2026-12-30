@@ -90,6 +90,15 @@ jobs:
           REMOTE_RECOVERY_SERVICES: ${{ steps.probe.outputs.inactive_services }}
         run: bun bin/remote-restart-units.ts
 
+      - name: Close resolved reachability health issues
+        if: steps.probe.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          HEALTH_RESOLVE_KINDS: ssh-unreachable,service-down
+        run: bun bin/resolve-health-issues.ts
+
       - name: Dispatch auto-drive for a new health issue
         if: steps.probe.outputs.issue_number != ''
         continue-on-error: true
@@ -196,6 +205,15 @@ jobs:
         # confirmation writes nothing, so the incident is still reported.
         timeout-minutes: 7
         run: bun bin/confirm-stream-health.ts
+
+      - name: Close resolved stream-unhealthy issues
+        if: steps.stream-check.outcome != 'failure' || steps.confirm.outputs.recovered == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          HEALTH_RESOLVE_KINDS: stream-unhealthy
+        run: bun bin/resolve-health-issues.ts
 
       - name: Report an unhealthy stream to humans
         id: report
