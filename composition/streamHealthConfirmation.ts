@@ -33,6 +33,15 @@
  * the encoder when it is producing frames only puts it back at the start of the
  * same ramp. A collapsed picture with no measured frame changes is reported at
  * once.
+ *
+ * Issue #1869: a picture that averages ~18 changed fps yet drops to 0 changed
+ * frames for a whole one-second bucket in *both* regions is not a slow ramp —
+ * it is an intermittently vanishing composite. The 15:49 check on 2026-12-30
+ * measured exactly that on its confirmation pass and deferred it as "measurably
+ * alive/recovering", leaving 21 minutes for the picture to collapse to a full
+ * black screen. {@link isIntermittentCollapse} keeps that signature out of the
+ * deferral predicates so the next 15-minute cycle is not spent on a known
+ * unstable composite.
  */
 
 import type { DeliveredStreamEvidence } from "./streamRecovery";
@@ -127,6 +136,7 @@ export const isRecoveringWarmup = (
   after: ConfirmationEvidence,
 ): boolean => {
   if (!isWarmupSignature(before) || !isWarmupSignature(after)) return false;
+  if (isIntermittentCollapse(after)) return false;
   const beforeVideo = before.videoAvgFps;
   const afterVideo = after.videoAvgFps;
   const beforeGame = before.gameAvgFps;
@@ -175,6 +185,7 @@ export const isSlowButAliveWarmup = (
   evidence: ConfirmationEvidence,
 ): boolean => {
   if (!isWarmupSignature(evidence)) return false;
+  if (isIntermittentCollapse(evidence)) return false;
   const videoAvg = evidence.videoAvgFps;
   const gameAvg = evidence.gameAvgFps;
   const videoMin = evidence.videoMinFps;
@@ -199,6 +210,47 @@ export const isSlowButAliveWarmup = (
   // the noise floor over the window, so an empty bucket alone is not grounds
   // for resetting the encoder ramp (with or without the check's black flag).
   return true;
+};
+
+/**
+ * Minimum average changed fps, on both regions, that separates an
+ * intermittently vanishing composite from a slow encoder ramp.
+ *
+ * A warm-up ramp (issues #1820, #1822, #1826, #1828) produces few changed
+ * frames across the whole window: its minimum and average fps rise together.
+ * A picture averaging at least this many changed fps while at least one
+ * one-second bucket in *both* regions recorded zero changes is different: the
+ * composite is losing the entire picture for a second at a time between healthy
+ * bursts, which is the signature that preceded the full black collapse in
+ * #1869 (15:49 confirmation: `videoMinFps=0, videoAvgFps=18.3,
+ * gameMinFps=0, gameAvgFps=18.7, blackScreen=true`).
+ */
+export const INTERMITTENT_COLLAPSE_MIN_AVG_FPS = 10;
+
+/**
+ * True when a measurement shows the whole picture intermittently disappearing
+ * rather than ramping up slowly.
+ *
+ * Both regions must have a zero one-second bucket (`minFps === 0`) *and* a high
+ * window average. A low average with a zero bucket is the slow/low-avg picture
+ * already covered by {@link isSlowButAliveWarmup}; missing or negative values
+ * fail closed (return false) so only this measured signature is excluded.
+ */
+export const isIntermittentCollapse = (
+  evidence: ConfirmationEvidence,
+): boolean => {
+  const videoMin = evidence.videoMinFps;
+  const gameMin = evidence.gameMinFps;
+  const videoAvg = evidence.videoAvgFps;
+  const gameAvg = evidence.gameAvgFps;
+  return (
+    videoMin === 0 &&
+    gameMin === 0 &&
+    typeof videoAvg === "number" &&
+    typeof gameAvg === "number" &&
+    videoAvg >= INTERMITTENT_COLLAPSE_MIN_AVG_FPS &&
+    gameAvg >= INTERMITTENT_COLLAPSE_MIN_AVG_FPS
+  );
 };
 
 /** Outcome of the second `check-stream.ts` run used for confirmation. */

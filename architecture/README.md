@@ -521,6 +521,15 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `isWarmupSignature` / `isSlowButAliveWarmup` が「平均 0.5 fps 以上の変化が両領域
   で測れている」場合だけ暖機として再測定へ回す。再測定で回復／まだ描画があるなら
   `skip=true` で延期し、平均が 0 に崩れた本当の黒画面は即報告する。
+  ただし「平均が読める」こと自体は生存の証拠にならない（2026-12-30 の #1869）。
+  15:49 回の再測定は両領域とも最小 0 / 平均 18.3・18.7 fps
+  （`blackScreen=true`）で、1 秒まるごと絵が消える瞬間が健全なフレームの間に
+  混じっていたのに、平均が上がっていたため「改善中」として 15 分延期され、
+  21 分後に真っ黒へ崩れた。暖機のランプは最小と平均が一緒に上がるのに対し、
+  高平均かつ両領域の最小が 0 の窓は composite が間欠的に消えている故障である。
+  `isIntermittentCollapse`（両領域の最小 0 かつ平均 10 fps 以上）に当たる再測定は
+  `isRecoveringWarmup` / `isSlowButAliveWarmup` の延期対象から外し、即報告と
+  外部回復へ回す。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
