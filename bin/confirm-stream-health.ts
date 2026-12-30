@@ -122,6 +122,9 @@ if (evidence === undefined) {
       "[INFO] the failure is not a warm-up signature; reporting without a confirmation wait",
     );
   }
+  if (result.recovered) {
+    writeOutput("recovered", "true");
+  }
   if (result.recovered || result.recovering) {
     // Leave `skip` unset on any other path so an absent/failed step still
     // reports a real incident (the workflow gates on `skip != 'true'`).

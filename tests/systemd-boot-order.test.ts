@@ -151,4 +151,12 @@ describe("scheduled external health check", () => {
     expect(workflow).toContain("GH_REPO: ");
     expect(workflow).toContain("github.repository");
   });
+
+  it("closes stream-health issues when the corresponding check passes", () => {
+    expect(workflow).toContain("bun bin/resolve-health-issues.ts");
+    expect(workflow).toContain(
+      "HEALTH_RESOLVE_KINDS: ssh-unreachable,service-down",
+    );
+    expect(workflow).toContain("HEALTH_RESOLVE_KINDS: stream-unhealthy");
+  });
 });
