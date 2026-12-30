@@ -493,7 +493,14 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   せず次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
   `.github/workflows/stream-health.yml` が report / recover を抑止する）。
   読み取りに失敗したときは `defer` を書かず従来どおり報告する（本当の異常を
-  隠さない）。ただし workflow 定義は run が作られた時点の default branch から
+  隠さない）。ただし 2026-12-30 の #1880 では、プロセス内 watchdog が壊れた
+  合成を 30 秒ごとに再起動し続けたため unit の起動時刻がつねに 3 分以内に
+  更新され、両領域とも 0/0.1 fps の真っ黒な配信なのに 2 時間以上 `defer=true`
+  で外部への報告と回復が止まった。`shouldDeferStreamCheck` は failed check の
+  測定値も受け取り、`isWarmupSignature` が暖機でないと判定する崩壊・無音・
+  再生位置停止・測定不能なら直近再起動があっても延期しない（結果が読めない
+  ときも報告側へ倒す）。暖機の低 fps（#1815 / #1828）は従来どおり延期する。
+  ただし workflow 定義は run が作られた時点の default branch から
   固定的に読まれるので、マージ直前に作られた scheduled run にはこの step が
   入らない。2026-12-18 19:09 の #1820 は d96e1f7 のマージ 14 秒前に作られた
   run が、CD で起動し直した直後の 5 fps（音声と media clock は進行）を測って
