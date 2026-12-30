@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { isCapturableMediaSource } from "../scripts/check-stream";
 import {
+  AMBIGUOUS_STILL_MAX_CHANGED_FPS,
   CLOCK_ADVANCE_MIN_SECONDS,
   isAmbiguousStaticPicture,
   isAnyPlayerAdvertisementPlaying,
+  isDegradedPictureMotion,
   isOnAirFromClock,
   isPictureBlack,
   isPlayerAdvertisement,
@@ -698,6 +700,34 @@ describe("isAmbiguousStaticPicture", () => {
     ).toBe(true);
   });
 
+  it("does not treat a slowly animating, non-black picture as ambiguous", () => {
+    // 2026-12-30 (#1863): 2〜23 fps でゆっくり動く劣化映像はメニュー静止ではなく
+    // 崩れかけの配信。回復ラングへ渡せるよう「曖昧」から外す。
+    expect(AMBIGUOUS_STILL_MAX_CHANGED_FPS).toBe(2);
+    expect(
+      isAmbiguousStaticPicture(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 15, // 5 fps
+          sampledFrames: 60,
+          blackFrames: 0,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isAmbiguousStaticPicture(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 69, // 23 fps（健全な 24 fps 未満）
+          sampledFrames: 60,
+          blackFrames: 0,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("does not treat a black still window as ambiguous (real failure)", () => {
     expect(
       isAmbiguousStaticPicture(
@@ -731,5 +761,48 @@ describe("isAmbiguousStaticPicture", () => {
       false,
     );
     expect(isAmbiguousStaticPicture(motion({ tainted: true }))).toBe(false);
+  });
+});
+
+describe("isDegradedPictureMotion", () => {
+  it("flags a non-black picture that is visibly animating below 24 fps", () => {
+    expect(
+      isDegradedPictureMotion(
+        motion({
+          comparedFrames: 60,
+          changedFrames: 15, // 5 fps
+          sampledFrames: 60,
+          blackFrames: 0,
+          clockAdvancedSeconds: 3,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not flag a genuinely static menu, a black picture, or a healthy picture", () => {
+    const base = {
+      comparedFrames: 60,
+      sampledFrames: 60,
+      blackFrames: 0,
+      clockAdvancedSeconds: 3,
+    };
+    expect(isDegradedPictureMotion(motion({ ...base, changedFrames: 0 }))).toBe(
+      false,
+    );
+    expect(isDegradedPictureMotion(motion({ ...base, changedFrames: 1 }))).toBe(
+      false,
+    );
+    expect(
+      isDegradedPictureMotion(
+        motion({
+          ...base,
+          changedFrames: 60, // 20 fps but mostly black
+          blackFrames: 60,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isDegradedPictureMotion(motion({ ...base, changedFrames: 80 })),
+    ).toBe(false);
   });
 });
