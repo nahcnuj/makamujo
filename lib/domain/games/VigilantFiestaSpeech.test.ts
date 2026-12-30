@@ -50,4 +50,31 @@ describe("planVigilantFiestaSpeeches", () => {
     );
     expect(lines).toEqual([]);
   });
+
+  it("announces fractional game-over score as a decimal", () => {
+    const lines = planVigilantFiestaSpeeches(
+      { screen: "playing", score: 1 / 3, scoreRational: "1/3", level: 1 },
+      { screen: "result", score: 1 / 3, scoreRational: "1/3", level: 1 },
+    );
+    expect(lines[0]).toBe("ゲームオーバー！スコアは0.33点でした。");
+  });
+
+  it("uses exact rational comparison for milestones", () => {
+    const lines = planVigilantFiestaSpeeches(
+      {
+        screen: "playing",
+        score: 99.999,
+        scoreRational: "99999/1000",
+        level: 1,
+      },
+      { screen: "playing", score: 100, scoreRational: "100", level: 1 },
+    );
+    expect(lines.some((l) => l.includes("100"))).toBe(true);
+    expect(
+      planVigilantFiestaSpeeches(
+        { screen: "playing", score: 100, scoreRational: "100", level: 1 },
+        { screen: "playing", score: 100, scoreRational: "100", level: 1 },
+      ),
+    ).toEqual([]);
+  });
 });

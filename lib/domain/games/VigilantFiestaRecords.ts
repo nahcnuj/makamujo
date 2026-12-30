@@ -1,23 +1,26 @@
 /**
  * Session (枠内) vs all-time (通算) high-score bookkeeping for vigilant-fiesta.
  * Slot bests are keyed by stream URL + start so process restarts keep 枠内 display.
+ * Scores are canonical fraction strings ("a/b" or "a") so fractional scores from
+ * division are exact; integer scores stay numbers in JSON for backwards compatibility.
  */
+import { maxRationalString, Rational } from "./Rational";
 
 export type ScoreRecords = {
   /** Best score in the current stream slot (枠内). */
-  sessionBest: number;
+  sessionBest: string;
   /** Best score across all slots / restarts (通算). */
-  allTimeBest: number;
+  allTimeBest: string;
 };
 
 export type SlotScoreEntry = {
-  sessionBest: number;
+  sessionBest: string;
   /** Unix ms when this slot entry was last updated. */
   updatedAt: number;
 };
 
 export type StoredHighscores = {
-  allTimeBest: number;
+  allTimeBest: string;
   /** Keyed by {@link buildSlotKey}. */
   slots: Record<string, SlotScoreEntry>;
 };
@@ -26,12 +29,12 @@ export type StoredHighscores = {
 export const MAX_STORED_SLOTS = 32;
 
 export const emptyScoreRecords = (): ScoreRecords => ({
-  sessionBest: 0,
-  allTimeBest: 0,
+  sessionBest: "0",
+  allTimeBest: "0",
 });
 
 export const emptyStoredHighscores = (): StoredHighscores => ({
-  allTimeBest: 0,
+  allTimeBest: "0",
   slots: {},
 });
 
@@ -53,6 +56,23 @@ const asNonNegInt = (value: unknown): number | undefined => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
     return undefined;
   return Math.trunc(value);
+};
+
+const asNonNegRational = (value: unknown): string | undefined => {
+  const parsed = Rational.fromJSON(value);
+  if (!parsed || parsed.isNegative()) return undefined;
+  return parsed.toFractionString();
+};
+
+/** Integer scores remain JSON numbers; fractions are stored as exact strings. */
+const toStoredScore = (value: string): number | string => {
+  const parsed = Rational.parse(value);
+  if (!parsed) return 0;
+  if (parsed.isInteger()) {
+    const asNumber = parsed.toNumber();
+    if (Number.isSafeInteger(asNumber)) return asNumber;
+  }
+  return parsed.toFractionString();
 };
 
 /** Reject prototype-polluting keys from untrusted JSON slot maps. */
@@ -82,7 +102,7 @@ export const parseStoredHighscores = (raw: string): StoredHighscores => {
       slots?: unknown;
       // legacy single-field file from earlier version
     };
-    const allTimeBest = asNonNegInt(parsed.allTimeBest) ?? 0;
+    const allTimeBest = asNonNegRational(parsed.allTimeBest) ?? "0";
     const slotEntries: Array<[string, SlotScoreEntry]> = [];
     if (
       parsed.slots !== null &&
@@ -94,7 +114,7 @@ export const parseStoredHighscores = (raw: string): StoredHighscores => {
       )) {
         if (!key || entry === null || typeof entry !== "object") continue;
         const e = entry as { sessionBest?: unknown; updatedAt?: unknown };
-        const sessionBest = asNonNegInt(e.sessionBest);
+        const sessionBest = asNonNegRational(e.sessionBest);
         const updatedAt = asNonNegInt(e.updatedAt) ?? 0;
         if (sessionBest === undefined) continue;
         slotEntries.push([key, { sessionBest, updatedAt }]);
@@ -107,8 +127,10 @@ export const parseStoredHighscores = (raw: string): StoredHighscores => {
 };
 
 /** @deprecated Use parseStoredHighscores; kept for call-site clarity in tests. */
-export const parseStoredAllTimeBest = (raw: string): number =>
-  parseStoredHighscores(raw).allTimeBest;
+export const parseStoredAllTimeBest = (raw: string): number => {
+  const score = Rational.parse(parseStoredHighscores(raw).allTimeBest);
+  return score ? Math.trunc(score.toNumber()) : 0;
+};
 
 export const pruneSlots = (
   slots: Record<string, SlotScoreEntry>,
@@ -139,29 +161,36 @@ export const serializeStoredHighscores = (
 ): string => {
   const slots = pruneSlots(stored.slots, MAX_STORED_SLOTS, keepKey);
   return JSON.stringify({
-    allTimeBest: Math.max(0, Math.trunc(stored.allTimeBest)),
-    slots,
+    allTimeBest: toStoredScore(stored.allTimeBest),
+    slots: Object.fromEntries(
+      Object.entries(slots).map(([key, entry]) => [
+        key,
+        {
+          sessionBest: toStoredScore(entry.sessionBest),
+          updatedAt: entry.updatedAt,
+        },
+      ]),
+    ),
   });
 };
 
 /** @deprecated Prefer serializeStoredHighscores. */
 export const serializeAllTimeBest = (allTimeBest: number): string =>
-  serializeStoredHighscores({ allTimeBest, slots: {} });
+  serializeStoredHighscores({ allTimeBest: String(allTimeBest), slots: {} });
 
 /**
- * Raise session / all-time bests when `score` is a finite improvement.
+ * Raise session / all-time bests when `score` is a finite non-negative improvement.
+ * Accepts exact fraction strings as well as numbers.
  * Returns same object reference when nothing changes.
  */
 export const updateScoreRecords = (
   records: ScoreRecords,
   score: unknown,
 ): ScoreRecords => {
-  if (typeof score !== "number" || !Number.isFinite(score) || score < 0) {
-    return records;
-  }
-  const value = Math.trunc(score);
-  const sessionBest = Math.max(records.sessionBest, value);
-  const allTimeBest = Math.max(records.allTimeBest, value);
+  const parsed = asNonNegRational(score);
+  if (parsed === undefined) return records;
+  const sessionBest = maxRationalString(records.sessionBest, parsed);
+  const allTimeBest = maxRationalString(records.allTimeBest, parsed);
   if (
     sessionBest === records.sessionBest &&
     allTimeBest === records.allTimeBest
@@ -178,7 +207,10 @@ export const mergeRecordsIntoStored = (
   slotKey: string | undefined,
   nowMs: number = Date.now(),
 ): StoredHighscores => {
-  const allTimeBest = Math.max(stored.allTimeBest, records.allTimeBest);
+  const allTimeBest = maxRationalString(
+    stored.allTimeBest,
+    records.allTimeBest,
+  );
   if (!slotKey) {
     if (allTimeBest === stored.allTimeBest) return stored;
     return { ...stored, allTimeBest };
@@ -188,7 +220,10 @@ export const mergeRecordsIntoStored = (
     return { ...stored, allTimeBest };
   }
   const prev = stored.slots[slotKey];
-  const sessionBest = Math.max(prev?.sessionBest ?? 0, records.sessionBest);
+  const sessionBest = maxRationalString(
+    prev?.sessionBest ?? "0",
+    records.sessionBest,
+  );
   const unchanged =
     allTimeBest === stored.allTimeBest &&
     prev !== undefined &&
@@ -208,5 +243,5 @@ export const recordsForSlot = (
   slotKey: string | undefined,
 ): ScoreRecords => ({
   allTimeBest: stored.allTimeBest,
-  sessionBest: slotKey ? (stored.slots[slotKey]?.sessionBest ?? 0) : 0,
+  sessionBest: slotKey ? (stored.slots[slotKey]?.sessionBest ?? "0") : "0",
 });
