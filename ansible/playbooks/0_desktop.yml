@@ -246,10 +246,10 @@
           After=network.target makamujo-xvfb.service
           Wants=makamujo-xvfb.service
           # Keep in sync with etc/systemd/makamujo-pipewire.service
-          # Restarting every 5s forever only buries the real cause under a wall
-          # of identical log lines, so cap it and let a broken stack settle.
-          StartLimitIntervalSec=300
-          StartLimitBurst=5
+          # All three watched app units have Requires=/PartOf= on this unit:
+          # a start-limit burst leaves them inactive until external recovery
+          # (issue #1874), so keep retrying with the RestartSec throttle.
+          StartLimitIntervalSec=0
 
           [Service]
           Type=notify

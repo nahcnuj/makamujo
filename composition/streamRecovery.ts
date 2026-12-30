@@ -19,7 +19,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { RECOVERY_SERVICES, restartServices } from "./broadcastFreezeWatchdog";
-import type { RemoteCommand } from "./remoteHealthCheck";
+import { buildSshArgs, type RemoteCommand } from "./remoteHealthCheck";
 import {
   classifySshFailure,
   formatSshDiagnosis,
@@ -100,35 +100,70 @@ export const shouldRecoverDeliveredStream = (
   );
 };
 
-export interface RemoteRestartCommandOptions {
+export interface RemoteStreamHostOptions {
   host: string;
   user?: string;
   keyPath?: string;
-  service: string;
   sshTimeoutMs?: number;
 }
+
+export interface RemoteRestartCommandOptions extends RemoteStreamHostOptions {
+  service: string;
+}
+
+/** Shared display / audio prerequisites of the three watched app units. */
+export const SERVICE_DOWN_INFRA_UNITS = [
+  "makamujo-xvfb.service",
+  "makamujo-pipewire.service",
+] as const;
+
+/** Watched app units in boot / restart dependency order. */
+export const SERVICE_DOWN_APP_UNITS = [
+  "makamujo-screen.service",
+  "makamujo-browser.service",
+  "makamujo-obs.service",
+] as const;
+
+export const ALLOWED_SERVICE_DOWN_UNITS = new Set<string>([
+  ...SERVICE_DOWN_INFRA_UNITS,
+  ...SERVICE_DOWN_APP_UNITS,
+]);
 
 /** Build the SSH command that restarts one systemd unit on the streaming host. */
 export const buildRemoteRestartCommand = (
   options: RemoteRestartCommandOptions,
+): { command: string; args: string[] } => ({
+  command: "ssh",
+  args: [
+    ...buildSshArgs({
+      host: options.host,
+      user: options.user,
+      keyPath: options.keyPath,
+      sshTimeoutMs: options.sshTimeoutMs ?? EXTERNAL_RECOVERY_SSH_TIMEOUT_MS,
+    }),
+    `systemctl restart ${options.service}`,
+  ],
+});
+
+/**
+ * Clear a failed state and start the shared prerequisites before restarting
+ * any app unit. `systemctl start` is a no-op on an active unit, unlike
+ * `restart`, which would stop the app units through PartOf=.
+ */
+export const buildServiceDownPrerequisitesCommand = (
+  options: RemoteStreamHostOptions,
 ): { command: string; args: string[] } => {
-  const user = options.user?.trim() || "root";
-  const keyPath = options.keyPath ?? "";
-  const sshTimeoutMs = options.sshTimeoutMs ?? EXTERNAL_RECOVERY_SSH_TIMEOUT_MS;
+  const units = SERVICE_DOWN_INFRA_UNITS.join(" ");
   return {
     command: "ssh",
     args: [
-      ...(keyPath.length > 0 ? ["-i", keyPath] : []),
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      `ConnectTimeout=${Math.max(1, Math.round(sshTimeoutMs / 1000))}`,
-      "-o",
-      "StrictHostKeyChecking=no",
-      "-o",
-      "UserKnownHostsFile=/dev/null",
-      `${user}@${options.host}`,
-      `systemctl restart ${options.service}`,
+      ...buildSshArgs({
+        host: options.host,
+        user: options.user,
+        keyPath: options.keyPath,
+        sshTimeoutMs: options.sshTimeoutMs ?? EXTERNAL_RECOVERY_SSH_TIMEOUT_MS,
+      }),
+      `systemctl reset-failed ${units} && systemctl start ${units}`,
     ],
   };
 };
@@ -187,6 +222,48 @@ export const createRemoteStreamRecovery = (
       sleep,
       isPermanentSshFailure,
     );
+  };
+};
+
+/**
+ * Restore the watched stack after a `service-down` alert. All three app units
+ * depend on makamujo-pipewire.service (Requires=/PartOf=), so a failed audio
+ * stack takes them all down at once (issue #1874): ensure the prerequisites
+ * first, then restart the inactive app units in dependency order.
+ */
+export const createServiceDownRecovery = (
+  options: RemoteStreamRecoveryOptions,
+): (() => Promise<void>) => {
+  const run = options.command ?? defaultCommand;
+  const requested = options.services ?? SERVICE_DOWN_APP_UNITS;
+  const appServices = SERVICE_DOWN_APP_UNITS.filter((service) =>
+    requested.includes(service),
+  );
+  const restarter = createRemoteStreamRecovery({
+    ...options,
+    services: appServices,
+  });
+  return async (): Promise<void> => {
+    const failures: string[] = [];
+    const { command, args } = buildServiceDownPrerequisitesCommand(options);
+    try {
+      await run(command, args);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(message);
+      if (isPermanentSshFailure(message)) throw new Error(message);
+    }
+
+    if (appServices.length > 0) {
+      try {
+        await restarter();
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(failures.join("; "));
+    }
   };
 };
 

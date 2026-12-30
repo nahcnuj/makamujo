@@ -2,11 +2,12 @@
 Description=Makamujo PipeWire stack for headless streaming
 After=network.target makamujo-xvfb.service
 Wants=makamujo-xvfb.service
-# Restarting every 5s forever only buries the real cause under a wall of
-# identical log lines. Five tries in five minutes is enough to clear a
-# transient fault and still settles into `failed` for a broken stack.
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# All three watched app units have Requires=/PartOf= on this unit: once it
+# settles into `failed` after a start-limit burst, systemd takes screen,
+# browser and OBS down with it and they stay inactive until external recovery
+# (issue #1874). RestartSec already throttles the loop; keep retrying so a
+# transient audio fault cannot take the whole stream down unattended.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify

@@ -415,8 +415,13 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `workflow_dispatch`）。`bin/remote-health-check.ts` が Tailscale 経由で SSH と
   アプリ unit（`screen` / `browser` / `obs`）の `is-active` を調べ、
   `ssh-unreachable` / `service-down` を通知する。`service-down`（SSH は通るが
-  unit が inactive）のときは、`bin/remote-restart-units.ts` が対象 unit だけを
-  SSH 経由で `systemctl restart` し、次の 15 分周期も同じ条件なら再試行する。
+  unit が inactive）のときは、`bin/remote-restart-units.ts` が共有前提
+  (`makamujo-xvfb.service` / `makamujo-pipewire.service`) の failed 状態を
+  消して起動してから対象の app unit だけを SSH 経由で `systemctl restart` し、
+  次の 15 分周期も同じ条件なら再試行する。アプリ三連は pipewire に
+  `Requires=` / `PartOf=` で結ばれており、pipewire が start-limit burst で
+  `failed` に落ちると三つまとめて inactive になるため（2026-12-30 の #1874）、
+  `makamujo-pipewire.service` は `StartLimitIntervalSec=0` で再試行を続ける。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
