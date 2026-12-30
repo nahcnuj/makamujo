@@ -11,10 +11,12 @@ describe("vigilant-fiesta buildSightResult", () => {
       title: "落ち物パズルゲーム・蘇",
       selectedText: "",
       timestamp: 1,
+      consentRequired: false,
     });
     expect(result.screen).toBe("playing");
     expect(result.score).toBe(1234);
     expect(result.level).toBe(5);
+    expect(result.consentRequired).toBe(false);
   });
 
   it("returns NaN when labels are missing", () => {
@@ -26,8 +28,10 @@ describe("vigilant-fiesta buildSightResult", () => {
       title: "t",
       selectedText: "",
       timestamp: 0,
+      consentRequired: true,
     });
     expect(Number.isNaN(result.score)).toBe(true);
     expect(Number.isNaN(result.level)).toBe(true);
+    expect(result.consentRequired).toBe(true);
   });
 });

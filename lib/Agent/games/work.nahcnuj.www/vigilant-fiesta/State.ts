@@ -10,6 +10,8 @@ export type State = {
   title: string;
   selectedText: string;
   timestamp: number;
+  /** Whether the GA consent button (#consent-accept) is visible and needs a tap before starting play. */
+  consentRequired: boolean;
   /** Best score in this process / stream slot (枠内). */
   sessionBest?: number;
   /** Best score across restarts (通算). */

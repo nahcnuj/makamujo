@@ -33,6 +33,7 @@ export type SightRawData = {
   title: string;
   selectedText: string;
   timestamp: number;
+  consentRequired: boolean;
 };
 
 const parseHudNumber = (text: string, label: string): number => {
@@ -51,6 +52,7 @@ export const buildSightResult = (data: SightRawData): State => ({
   title: data.title,
   selectedText: data.selectedText,
   timestamp: data.timestamp,
+  consentRequired: data.consentRequired,
 });
 
 /**
@@ -97,6 +99,10 @@ export const sight = (): State => {
       : textOf(document.getElementById("score"));
   const levelText = textOf(document.getElementById("level"));
 
+  // #consent-accept is hidden once GA consent is granted; it is visible while
+  // consent is pending (or declined) and tappable before starting the game.
+  const consentRequired = isVisible(document.getElementById("consent-accept"));
+
   const parseHudNumber = (text: string, label: string): number => {
     const matched = text.match(new RegExp(`${label}\\s*:\\s*([\\d,]+)`, "i"));
     if (!matched?.[1]) return Number.NaN;
@@ -113,6 +119,7 @@ export const sight = (): State => {
     title: document.title,
     selectedText: document.getSelection()?.toString() ?? "",
     timestamp: Date.now(),
+    consentRequired,
   };
 };
 
