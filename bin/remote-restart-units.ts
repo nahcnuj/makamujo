@@ -4,7 +4,8 @@
  * remote health workflow when SSH is reachable but app units are inactive.
  */
 import {
-  createRemoteStreamRecovery,
+  ALLOWED_SERVICE_DOWN_UNITS,
+  createServiceDownRecovery,
   defaultSshKeyPath,
 } from "../composition/streamRecovery";
 
@@ -16,16 +17,10 @@ if (host === undefined || host.trim().length === 0) {
 }
 
 const raw = env.REMOTE_RECOVERY_SERVICES ?? "";
-const ALLOWED = new Set([
-  "makamujo-screen.service",
-  "makamujo-browser.service",
-  "makamujo-obs.service",
-  "makamujo-xvfb.service",
-]);
 const services = raw
   .split(",")
   .map((s) => s.trim())
-  .filter((s) => s.length > 0 && ALLOWED.has(s));
+  .filter((s) => s.length > 0 && ALLOWED_SERVICE_DOWN_UNITS.has(s));
 
 if (services.length === 0) {
   console.log("[INFO] no inactive services to restart");
@@ -33,10 +28,10 @@ if (services.length === 0) {
 }
 
 console.log(
-  `[INFO] restarting inactive services over SSH: ${services.join(", ")}`,
+  `[INFO] ensuring shared prerequisites and restarting inactive services over SSH: ${services.join(", ")}`,
 );
 
-const recover = createRemoteStreamRecovery({
+const recover = createServiceDownRecovery({
   host,
   user: env.VPS_SSH_USER,
   keyPath: env.VPS_SSH_KEY_PATH ?? defaultSshKeyPath(),

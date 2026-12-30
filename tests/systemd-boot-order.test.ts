@@ -64,6 +64,26 @@ describe("automatic start after a server reboot", () => {
       expect(unitDirectives(unit, "Restart")).toContain("always");
     }
   });
+  it("lets the shared PipeWire unit retry unattended instead of settling into failed", () => {
+    // All three watched app units have Requires=/PartOf= on makamujo-pipewire.
+    // A start-limit burst leaves pipewire in `failed` and takes the whole app
+    // stack down with it (issue #1874); RestartSec already throttles the loop.
+    const pipewireUnit = readFileSync(
+      "etc/systemd/makamujo-pipewire.service",
+      "utf-8",
+    );
+    const desktopPlaybook = readFileSync(
+      "ansible/playbooks/0_desktop.yml",
+      "utf-8",
+    );
+    for (const unit of [pipewireUnit, desktopPlaybook]) {
+      expect(unitDirectives(unit, "StartLimitIntervalSec")).toContain("0");
+      expect(unitDirectives(unit, "StartLimitBurst")).toEqual([]);
+      expect(unitDirectives(unit, "Restart")).toContain("on-failure");
+      expect(unitDirectives(unit, "RestartSec")).toContain("5");
+    }
+  });
+
   it("keeps the freeze watchdog's unit out of restart propagation", () => {
     // Requires= propagates explicit restarts: restarting xvfb in the recovery
     // ladder would restart the server (the watchdog's own process) first and
