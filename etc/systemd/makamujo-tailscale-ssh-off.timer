@@ -1,0 +1,10 @@
+[Unit]
+Description=Enforce Tailscale SSH off so sshd handles CI deploy keys
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Unit=makamujo-tailscale-ssh-off.service
+
+[Install]
+WantedBy=timers.target

@@ -263,6 +263,20 @@ describe("formatRemoteRecoveryDiagnosis", () => {
     expect(diagnosis).toContain("tag:ci");
   });
 
+  it("includes the tailnet peer state when the workflow captured it", () => {
+    const diagnosis = formatRemoteRecoveryDiagnosis(
+      new Error(
+        "tailscale: tailnet policy does not permit you to SSH to this node",
+      ),
+      { host: "vps.example.ts.net.", online: true, ssh: true },
+    );
+    expect(diagnosis).toContain("still advertises Tailscale SSH");
+    expect(diagnosis).toContain(
+      "Tailnet peer vps.example.ts.net.: online (Tailscale SSH on)",
+    );
+    expect(diagnosis).toContain("makamujo-tailscale-ssh-off.timer");
+  });
+
   it("returns undefined for non-SSH errors", () => {
     expect(formatRemoteRecoveryDiagnosis(new Error("Unit not found"))).toBe(
       undefined,

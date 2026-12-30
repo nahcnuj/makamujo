@@ -176,6 +176,7 @@ describe("formatSshDiagnosis", () => {
     expect(line).toContain("tailscale set --ssh=false");
     expect(line).toContain("VPS_SSH_PRIVATE_KEY");
     expect(line).toContain("0_tailscale.yml");
+    expect(line).toContain("makamujo-tailscale-ssh-off.timer");
     expect(line).not.toContain("still advertises Tailscale SSH");
   });
 

@@ -37,7 +37,7 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
   "host-key":
     "the host key changed: check the provider console / Tailscale device list before accepting a new key.",
   "tailnet-policy":
-    "Tailscale SSH denied the connection: Tailscale SSH ignores the -i deploy key. Either grant the CI identity (tag:ci) in the tailnet SSH ACL/policy, or run `tailscale set --ssh=false` from the host console so sshd authenticates with VPS_SSH_PRIVATE_KEY (CD cannot apply 0_tailscale.yml until SSH is restored).",
+    "Tailscale SSH denied the connection: Tailscale SSH ignores the -i deploy key. Either grant the CI identity (tag:ci) in the tailnet SSH ACL/policy, or run `tailscale set --ssh=false` from the host console so sshd authenticates with VPS_SSH_PRIVATE_KEY (CD cannot apply 0_tailscale.yml until SSH is restored). Once SSH works again, `makamujo-tailscale-ssh-off.timer` keeps Tailscale SSH disabled locally so the lockout cannot recur.",
   unknown: "unclassified SSH failure; inspect the raw error below.",
 };
 
