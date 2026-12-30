@@ -106,7 +106,12 @@ Tailscale SSH が有効なノードは port 22 を乗っ取り `-i` のデプロ
 `tailscale set --ssh=false` を実行するか、Tailscale 管理画面の ACL で
 `tag:ci` に SSH を許可すること。その後 SSH が通れば CD
 （`2_makamujo.yml`）が毎回 `tasks/ensure_tailscale_ssh_off.yml` を適用し、
-sshd の鍵認証を維持する。
+sshd の鍵認証を維持する（`ansible.builtin.command` では `command -v`
+が使えず全 task が飛んでいたため、導入確認は `tailscale version`）。
+CD は SSH が塞がっている間は流せないため
+（#1851 / #1853 / #1861）、同じ task が
+`etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備して
+ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を適用する。
 
 ## Bun
 
