@@ -1,11 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { RECOVERY_SERVICES } from "./broadcastFreezeWatchdog";
 import {
+  ALLOWED_SERVICE_DOWN_UNITS,
   buildRemoteRestartCommand,
+  buildServiceDownPrerequisitesCommand,
   createRemoteStreamRecovery,
+  createServiceDownRecovery,
   DELIVERED_STREAM_RECOVERY_SERVICES,
   formatRemoteRecoveryDiagnosis,
   isPermanentSshFailure,
+  SERVICE_DOWN_APP_UNITS,
+  SERVICE_DOWN_INFRA_UNITS,
   shouldRecoverDeliveredStream,
 } from "./streamRecovery";
 
@@ -225,6 +230,111 @@ describe("createRemoteStreamRecovery", () => {
       `systemctl restart ${DELIVERED_STREAM_RECOVERY_SERVICES[0]}`,
     ]);
     expect(sleeps).toEqual([]);
+  });
+});
+
+describe("service-down recovery", () => {
+  it("allows only the shared infrastructure and watched app units", () => {
+    expect([...ALLOWED_SERVICE_DOWN_UNITS]).toEqual([
+      ...SERVICE_DOWN_INFRA_UNITS,
+      ...SERVICE_DOWN_APP_UNITS,
+    ]);
+  });
+
+  it("clears failed state and starts prerequisites with the deploy key", () => {
+    const { command, args } = buildServiceDownPrerequisitesCommand({
+      host: "streaming.example.ts.net",
+      user: "  root  ",
+      keyPath: "/home/runner/.ssh/id_deploy",
+      sshTimeoutMs: 10_000,
+    });
+    expect(command).toBe("ssh");
+    expect(args).toEqual([
+      "-i",
+      "/home/runner/.ssh/id_deploy",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=10",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "root@streaming.example.ts.net",
+      "systemctl reset-failed makamujo-xvfb.service makamujo-pipewire.service && systemctl start makamujo-xvfb.service makamujo-pipewire.service",
+    ]);
+  });
+
+  it("ensures prerequisites before restarting inactive app units in boot order", async () => {
+    const calls: string[] = [];
+    const sleeps: number[] = [];
+    const recover = createServiceDownRecovery({
+      host: "streaming.example.ts.net",
+      services: [
+        "makamujo-obs.service",
+        "makamujo-screen.service",
+        "makamujo-pipewire.service",
+      ],
+      command: async (_command, args) => {
+        calls.push(args.at(-1) ?? "");
+        return { stdout: "", stderr: "" };
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    await recover();
+
+    expect(calls).toEqual([
+      "systemctl reset-failed makamujo-xvfb.service makamujo-pipewire.service && systemctl start makamujo-xvfb.service makamujo-pipewire.service",
+      "systemctl restart makamujo-screen.service",
+      "systemctl restart makamujo-obs.service",
+    ]);
+    expect(sleeps).toEqual([3_000]);
+  });
+
+  it("still restarts app units when prerequisites hit a non-SSH error", async () => {
+    const calls: string[] = [];
+    const recover = createServiceDownRecovery({
+      host: "streaming.example.ts.net",
+      services: ["makamujo-screen.service"],
+      command: async (_command, args) => {
+        const remote = args.at(-1) ?? "";
+        calls.push(remote);
+        if (remote.startsWith("systemctl reset-failed")) {
+          throw new Error("Failed to start makamujo-pipewire.service");
+        }
+        return { stdout: "", stderr: "" };
+      },
+      sleep: async () => {},
+    });
+
+    await expect(recover()).rejects.toThrow(
+      "Failed to start makamujo-pipewire.service",
+    );
+    expect(calls).toEqual([
+      "systemctl reset-failed makamujo-xvfb.service makamujo-pipewire.service && systemctl start makamujo-xvfb.service makamujo-pipewire.service",
+      "systemctl restart makamujo-screen.service",
+    ]);
+  });
+
+  it("aborts before app restarts on a permanent SSH denial", async () => {
+    const calls: string[] = [];
+    const recover = createServiceDownRecovery({
+      host: "streaming.example.ts.net",
+      services: ["makamujo-screen.service"],
+      command: async (_command, args) => {
+        calls.push(args.at(-1) ?? "");
+        throw new Error("tailscale: tailnet policy does not permit you to SSH");
+      },
+      sleep: async () => {},
+    });
+
+    await expect(recover()).rejects.toThrow("tailnet policy does not permit");
+    expect(calls).toEqual([
+      "systemctl reset-failed makamujo-xvfb.service makamujo-pipewire.service && systemctl start makamujo-xvfb.service makamujo-pipewire.service",
+    ]);
   });
 });
 
