@@ -10,6 +10,12 @@ test("Tailscale SSH stays disabled so sshd handles CI deploy keys", () => {
   expect(task).not.toContain("command -v tailscale");
   expect(task).toContain("tailscale set --ssh=false");
   expect(task).toContain("when: tailscale_binary.rc == 0");
+  // Running this over a Tailscale SSH session makes `tailscale set` refuse to
+  // disable SSH to avoid dropping the current session. That refusal must not
+  // fail the deploy; the host-local timer disables SSH out-of-band.
+  expect(task).toContain("lose-ssh");
+  expect(task).toContain("aborted, no changes made");
+  expect(task).toContain("failed_when:");
 });
 
 test("both initial Tailscale setup and CD enforce Tailscale SSH off", () => {
