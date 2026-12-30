@@ -80,6 +80,89 @@ describe("shouldDeferStreamCheck", () => {
       }),
     ).toBe(false);
   });
+
+  /**
+   * The 06:21 JST measurement on 2026-12-31 (issue #1880). The in-process
+   * watchdog had restarted the stack moments earlier, so every unit was inside
+   * the 3-minute warm-up window, yet the delivered picture was a total 0/0.1
+   * fps black screen.
+   */
+  const incident1880 = {
+    audioPlaying: true,
+    videoPlaying: false,
+    gameScreenPlaying: false,
+    videoCurrentTimeStart: 19.070808,
+    videoCurrentTimeEnd: 30.241095,
+    videoMinFps: 0,
+    videoAvgFps: 0.1,
+    gameMinFps: 0,
+    gameAvgFps: 0.1,
+    blackScreen: true,
+  };
+
+  it("does not defer a collapsed black screen during a watchdog restart loop (issue #1880)", () => {
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        checkEvidence: incident1880,
+      }),
+    ).toBe(false);
+  });
+
+  it("does not defer silence, a stalled clock or unreadable picture evidence after a restart", () => {
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        checkEvidence: { ...incident1880, audioPlaying: false },
+      }),
+    ).toBe(false);
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        checkEvidence: { ...incident1880, videoCurrentTimeEnd: 19.5 },
+      }),
+    ).toBe(false);
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        checkEvidence: {},
+      }),
+    ).toBe(false);
+  });
+
+  it("still defers a warm-up picture right after a restart", () => {
+    // #1815: 9-14 fps after CD restarted the units.
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 50_000),
+        checkEvidence: {
+          ...incident1880,
+          videoMinFps: 5,
+          videoAvgFps: 6.6,
+          gameMinFps: 5,
+          gameAvgFps: 6.7,
+          blackScreen: false,
+        },
+      }),
+    ).toBe(true);
+    // #1828: blackScreen flag from one empty bucket, but frames still changed.
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 50_000),
+        checkEvidence: {
+          ...incident1880,
+          videoAvgFps: 1.2,
+          gameAvgFps: 0.9,
+        },
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("parseUnitRestartStates", () => {
