@@ -25,7 +25,6 @@ import {
   formatSshDiagnosis,
   isPermanentSshFailure,
   looksLikeSshFailure,
-  type TailnetPeerState,
 } from "./sshFailureDiagnosis";
 import { CLOCK_ADVANCE_MIN_SECONDS } from "./watchPageBrowser";
 
@@ -202,10 +201,9 @@ export const defaultSshKeyPath = (): string =>
  */
 export const formatRemoteRecoveryDiagnosis = (
   error: unknown,
-  tailnetPeer?: TailnetPeerState,
 ): string | undefined => {
   const message = error instanceof Error ? error.message : String(error);
   if (!looksLikeSshFailure(message)) return undefined;
   const kind = classifySshFailure(message);
-  return kind === "unknown" ? undefined : formatSshDiagnosis(kind, tailnetPeer);
+  return kind === "unknown" ? undefined : formatSshDiagnosis(kind);
 };

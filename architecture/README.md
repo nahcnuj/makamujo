@@ -436,17 +436,7 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   ホストコンソールか tailnet ACL の変更で行い、復旧後は
   `ansible/playbooks/tasks/ensure_tailscale_ssh_off.yml` を
   `0_tailscale.yml` と CD の `2_makamujo.yml` の両方で実行して
-  Tailscale SSH が再び有効化されないようにする（導入確認は
-  `ansible.builtin.command` がシェル builtin の `command -v` を実行できず
-  全 task を黙って飛ばしていたため `tailscale version` に修正）。CD だけでは SSH が拒否
-  されている間の再有効化を防げない（鶏と卵）ため、同じ task が
-  `etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備し、
-  ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を掛けて
-  外部回復が再び塞がらないようにする（2026-12-30 の #1861 は
-  黒画面の外部回復がこの遮断で止まった）。`delivered-stream` job も
-  `tailscale status --json` を best effort で拾い、
-  `composition/tailnetPeer.ts` 経由で回復失敗コメントに peer 状態を添える。
-  恒久的な SSH 認証拒否
+  Tailscale SSH が再び有効化されないようにする。恒久的な SSH 認証拒否
   （`tailnet-policy` / `authentication` / `host-key` / `dns-failure`）は
   `composition/sshFailureDiagnosis.ts` の `isPermanentSshFailure` で
   初回で打ち切り、同じエラーを 3 回試行しない。
@@ -476,9 +466,7 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   繰り返されるため最初の拒否で打ち切り、`composition/sshFailureDiagnosis.ts`
   と同じ分類で回復ログと `stream-unhealthy` の issue へ診断をコメントする
   （2026-12-27 04:36 の #1847 では黒画面の検知は正しかったが、外部回復が
-  Tailscale SSH の ACL 拒否で止まっていた）。`delivered-stream` job でも
-  `tailscale status --json` を best effort で取得し、拒否時のコメントに
-  peer の online / Tailscale SSH 広告状態を添える。ただし CD や回復でアプリ unit を
+  Tailscale SSH の ACL 拒否で止まっていた）。ただし CD や回復でアプリ unit を
   起動し直した直後は
   新しい OBS / ブラウザが立ち上がる途中で 24 fps に届かず、音声と media clock だけ
   が進む「暖機中の低 fps」になる（2026-12-18 01:50 の #1815 は CD が unit を

@@ -15,7 +15,6 @@ import {
   formatRemoteRecoveryDiagnosis,
   shouldRecoverDeliveredStream,
 } from "../composition/streamRecovery";
-import { readTailnetPeerStatus } from "../composition/tailnetPeer";
 import {
   createHealthIssueCommenter,
   HEALTH_ISSUE_MARKER_PREFIX,
@@ -74,10 +73,7 @@ try {
   );
   // The incident issue is created before recovery runs, so a blocked SSH
   // recovery has to attach its diagnosis to that issue (issue #1847).
-  const diagnosis = formatRemoteRecoveryDiagnosis(
-    error,
-    readTailnetPeerStatus(env, host, undefined, console),
-  );
+  const diagnosis = formatRemoteRecoveryDiagnosis(error);
   if (diagnosis !== undefined) {
     console.error(`[ERROR] ${diagnosis}`);
     const commenter = createHealthIssueCommenter({
