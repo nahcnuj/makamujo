@@ -431,7 +431,14 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   と同じ SSH 往復でこのマーカーを読み、直近 10 分以内の deploy 窓では
   `service-down` を報告せず復旧も走らせない。マーカーが読めない／古い場合は
   従来どおり報告する（fail-open）。`/run` は tmpfs なので再起動で stale な
-  マーカーは残らない。
+  マーカーは残らない。ただし CD 自身が途中で失敗すると、停止したままの
+  アプリ三連が外部復旧まで真っ黒になり得る（2026-12-31 の #1908 は
+  Flatpak OBS の Pulse ソケット検証が `PULSE_SERVER` 未設定で
+  `test -S ""` となり 12 回連続で失敗し、停止したアプリが戻らなかった）。
+  検証タスクには `makamujo-obs.service` と同じ
+  `PULSE_SERVER=unix:/run/user/0/pulse/native` / `XDG_RUNTIME_DIR=/run/user/0`
+  を渡し、失敗しても `always` でアプリ三連を `started` に戻してから
+  deploy マーカーを消す（既に起動中の unit は no-op）。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。

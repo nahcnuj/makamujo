@@ -204,11 +204,18 @@
           delay: 2
           until: pactl_info.rc == 0
 
+        # Match the PULSE_SERVER / XDG_RUNTIME_DIR that makamujo-obs.service
+        # passes to Flatpak. Without PULSE_SERVER here, `${PULSE_SERVER#unix:}`
+        # expands to an empty string and `test -S ""` always fails, aborting CD
+        # after it has already stopped the app units (2026-12-31, issue #1908).
         - name: Verify OBS Flatpak can access the Pulse socket
           ansible.builtin.command:
             cmd: >-
               flatpak run --system --command=sh com.obsproject.Studio
               -c 'test -S "${PULSE_SERVER#unix:}"'
+          environment:
+            XDG_RUNTIME_DIR: /run/user/0
+            PULSE_SERVER: unix:/run/user/0/pulse/native
           changed_when: false
 
         - name: Install makamujo units from repo
@@ -233,6 +240,23 @@
             - makamujo-browser.service
             - makamujo-obs.service
       always:
+        # CD stops the app units before restarting the shared display / audio
+        # infra. If any later task fails, bring them back before releasing the
+        # deploy marker so a failed deploy never leaves the delivered stream
+        # black until the next external health check (issue #1908). Already
+        # running units are a no-op.
+        - name: Restore makamujo app units after a failed deploy
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: started
+            daemon_reload: true
+          loop:
+            - makamujo-screen.service
+            - makamujo-browser.service
+            - makamujo-obs.service
+          failed_when: false
+
         - name: Clear CD deploy window marker
           ansible.builtin.file:
             path: /run/makamujo-deploy-in-progress

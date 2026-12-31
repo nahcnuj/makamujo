@@ -98,3 +98,61 @@ test("Flatpak OBS uses the standard Pulse socket without conflicting binds", () 
   expect(wrapperContent).not.toContain("--env=PULSE_SERVER=");
   expect(wrapperContent).not.toContain("--env=PULSE_RUNTIME_PATH=");
 });
+
+test("Flatpak Pulse verification passes the same Pulse env as the OBS unit", () => {
+  const playbookContent = readFileSync(
+    "ansible/playbooks/2_makamujo.yml",
+    "utf-8",
+  );
+  const obsUnitContent = readFileSync(
+    "etc/systemd/makamujo-obs.service",
+    "utf-8",
+  );
+  const verifyIndex = playbookContent.indexOf(
+    "- name: Verify OBS Flatpak can access the Pulse socket",
+  );
+  expect(verifyIndex).toBeGreaterThanOrEqual(0);
+  const nextTaskIndex = playbookContent.indexOf(
+    "\n        - name:",
+    verifyIndex + 1,
+  );
+  const verifyTask = playbookContent.slice(verifyIndex, nextTaskIndex);
+
+  // Without PULSE_SERVER on the task, `${PULSE_SERVER#unix:}` expands to an
+  // empty string inside `sh -c` and `test -S ""` fails, aborting CD after it
+  // stopped the app units (issue #1908).
+  expect(verifyTask).toContain("XDG_RUNTIME_DIR: /run/user/0");
+  expect(verifyTask).toContain("PULSE_SERVER: unix:/run/user/0/pulse/native");
+  expect(obsUnitContent).toContain(
+    "Environment=PULSE_SERVER=unix:/run/user/0/pulse/native",
+  );
+  expect(obsUnitContent).toContain("Environment=XDG_RUNTIME_DIR=/run/user/0");
+});
+
+test("a failed CD deploy restores app units before releasing the deploy marker", () => {
+  const playbookContent = readFileSync(
+    "ansible/playbooks/2_makamujo.yml",
+    "utf-8",
+  );
+  const alwaysIndex = playbookContent.indexOf("      always:");
+  expect(alwaysIndex).toBeGreaterThanOrEqual(0);
+  const alwaysBlock = playbookContent.slice(alwaysIndex);
+  const restoreIndex = alwaysBlock.indexOf(
+    "- name: Restore makamujo app units after a failed deploy",
+  );
+  const clearIndex = alwaysBlock.indexOf(
+    "- name: Clear CD deploy window marker",
+  );
+  expect(restoreIndex).toBeGreaterThanOrEqual(0);
+  expect(clearIndex).toBeGreaterThan(restoreIndex);
+
+  const restoreTask = alwaysBlock.slice(restoreIndex, clearIndex);
+  expect(restoreTask).toContain("state: started");
+  for (const unit of [
+    "makamujo-screen.service",
+    "makamujo-browser.service",
+    "makamujo-obs.service",
+  ]) {
+    expect(restoreTask).toContain(unit);
+  }
+});
