@@ -442,6 +442,12 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `service-down` を報告せず復旧も走らせない。マーカーが読めない／古い場合は
   従来どおり報告する（fail-open）。`/run` は tmpfs なので再起動で stale な
   マーカーは残らない。
+  さらに、失敗した CD を `cd-rerun-failed.yml` が同じ `head_sha` で延々と
+  再実行すると、main に修正が入った後も古い playbook でアプリ三連を停止し
+  直すため、2026-12-31 15:49 の #1910 のように `service-down` が繰り返し
+  発生する。`cd-rerun-failed.yml` と `cd.yml` の deploy は実行前に
+  `main` の HEAD と run の SHA を比較し、古いコミットなら再実行もデプロイも
+  行わず静かに抜ける。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。

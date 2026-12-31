@@ -153,6 +153,22 @@ jobs:
           umask 077
           printf '%s\n' "$ANSIBLE_VAULT_PASSWORD" > ansible/.vault_pass
 
+      - name: Skip deploy for a superseded commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Queued / retried CD runs keep the SHA they were created for. An
+          # obsolete playbook can stop the app units without the deploy marker
+          # or always-restore that main already has, so never let it touch the
+          # host after main has advanced (issue #1910).
+          main_sha="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
+          if [ "${GITHUB_SHA}" != "${main_sha}" ]; then
+            echo "[INFO] skipping deploy for ${GITHUB_SHA:0:7}; main is ${main_sha:0:7}"
+            exit 0
+          fi
+
       - name: Deploy with Ansible
         env:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
