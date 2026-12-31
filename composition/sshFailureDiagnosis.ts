@@ -16,6 +16,7 @@ export type SshFailureKind =
   | "banner-timeout"
   | "tcp-timeout"
   | "connection-refused"
+  | "connection-closed"
   | "dns-failure"
   | "authentication"
   | "host-key"
@@ -30,6 +31,8 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
     "no answer on port 22: check the host power state and its last seen time in the Tailscale admin console.",
   "connection-refused":
     "the host answered on the network but refused port 22: check that sshd is running, that it listens on port 22, and that no firewall is rejecting the connection.",
+  "connection-closed":
+    "the SSH connection was closed before authentication completed (for example, during key exchange): check sshd / tailscaled health and host load; if it repeats, inspect the host console.",
   "dns-failure":
     "the tailnet name did not resolve: check tailscaled on the host and the Tailscale admin console before retrying.",
   authentication:
@@ -104,6 +107,14 @@ export const classifySshFailure = (error: string): SshFailureKind => {
     return "host-key";
   }
   if (text.includes("connection refused")) return "connection-refused";
+  if (
+    text.includes("connection closed") ||
+    text.includes("connection reset") ||
+    text.includes("kex_exchange") ||
+    text.includes("broken pipe")
+  ) {
+    return "connection-closed";
+  }
   if (
     text.includes("connection timed out") ||
     text.includes("no route to host") ||
@@ -195,6 +206,9 @@ export const parseTailnetPeer = (
 const guidanceFor = (kind: SshFailureKind, peer?: TailnetPeerState): string => {
   if (kind === "tcp-timeout" && peer?.online === true) {
     return "no answer on port 22, but the tailnet peer is online: check sshd, firewall rules, and the host console; the tailnet route may also be stale.";
+  }
+  if (kind === "connection-closed" && peer?.online === true) {
+    return "the SSH connection dropped before authentication completed, but the tailnet peer is online: check sshd / tailscaled health and host load; if it repeats, inspect the host console.";
   }
   if (kind === "tailnet-policy" && peer?.online === true) {
     const state =

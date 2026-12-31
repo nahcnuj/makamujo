@@ -27,6 +27,20 @@ describe("classifySshFailure", () => {
     ).toBe("connection-refused");
   });
 
+  it("classifies a connection closed/reset before auth as connection-closed", () => {
+    expect(
+      classifySshFailure("Connection closed by 100.115.123.122 port 22"),
+    ).toBe("connection-closed");
+    expect(
+      classifySshFailure(
+        "kex_exchange_identification: Connection closed by remote host",
+      ),
+    ).toBe("connection-closed");
+    expect(
+      classifySshFailure("Connection reset by 100.115.123.122 port 22"),
+    ).toBe("connection-closed");
+  });
+
   it("classifies DNS, credential and host-key failures", () => {
     expect(
       classifySshFailure(
@@ -163,6 +177,17 @@ describe("formatSshDiagnosis", () => {
     expect(line).toContain("sshd");
     expect(line).toContain("Tailnet peer vps.example: online");
     expect(line).not.toContain("check the host power state");
+  });
+
+  it("tempers connection-closed guidance when the tailnet peer is online", () => {
+    const line = formatSshDiagnosis("connection-closed", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: connection-closed:");
+    expect(line).toContain("tailnet peer is online");
+    expect(line).toContain("sshd");
+    expect(line).toContain("Tailnet peer vps.example: online");
   });
 
   it("gives CI-specific remedies for a tailnet policy denial on an online peer", () => {
