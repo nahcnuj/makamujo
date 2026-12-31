@@ -110,6 +110,32 @@ describe("shouldDeferStreamCheck", () => {
     ).toBe(false);
   });
 
+  it("does not defer an intermittent total collapse during a restart loop (issue #1886)", () => {
+    // The 08:53 JST measurement on 2026-12-31 (issue #1886): audio/clock alive,
+    // but the whole picture dropped to 0 changed frames for a bucket while
+    // averaging 12.7/15.9 fps in both regions. The confirmer refuses to defer
+    // this signature; the restart gate must not hide it just because a
+    // watchdog restart happened moments earlier.
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        checkEvidence: {
+          audioPlaying: true,
+          videoPlaying: false,
+          gameScreenPlaying: false,
+          videoCurrentTimeStart: 23.740084,
+          videoCurrentTimeEnd: 33.759461,
+          videoMinFps: 0,
+          videoAvgFps: 12.7,
+          gameMinFps: 0,
+          gameAvgFps: 15.9,
+          blackScreen: true,
+        },
+      }),
+    ).toBe(false);
+  });
+
   it("does not defer silence, a stalled clock or unreadable picture evidence after a restart", () => {
     expect(
       shouldDeferStreamCheck({
