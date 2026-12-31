@@ -18,17 +18,7 @@
   when: tailscale_binary.rc == 0
   register: tailscale_ssh
   changed_when: false
-  # When this task itself runs over a Tailscale SSH session, `tailscale set`
-  # refuses to disable SSH to avoid cutting off the current session. Treat that
-  # specific refusal as non-fatal: the host-local systemd timer (installed
-  # below) disables Tailscale SSH out-of-band, which unblocks future deploys
-  # without dropping the active session mid-run.
-  failed_when: >-
-    tailscale_ssh.rc != 0 and
-    not (
-      'aborted, no changes made' in ((tailscale_ssh.stderr | default('')) ~ (tailscale_ssh.stdout | default(''))) and
-      'lose-ssh' in ((tailscale_ssh.stdout | default('')) ~ (tailscale_ssh.stderr | default('')))
-    )
+  failed_when: tailscale_ssh.rc != 0
 
 - name: Install Tailscale SSH enforcement units
   ansible.builtin.copy:
