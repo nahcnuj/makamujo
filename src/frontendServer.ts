@@ -5,13 +5,16 @@ import { compileTailwindCss } from "../lib/tailwind";
 const MAIN_BUILD_PATH = resolve(process.cwd(), "var/main/build");
 const MAIN_SOURCE_HTML_PATH = resolve(process.cwd(), "src/index.html");
 
-/** Browser bundle へ差し込むビルド時設定（未設定なら Live2D 外部接続は無効） */
+/** Browser bundle へ差し込むビルド時設定（未設定なら Live2D 外部接続/モーションは無効） */
 export function frontendDefine(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   return {
     "process.env.LIVE2D_VTS_WS_URL": JSON.stringify(
       env.LIVE2D_VTS_WS_URL ?? "",
+    ),
+    "process.env.LIVE2D_MOTION_ENABLED": JSON.stringify(
+      env.LIVE2D_MOTION_ENABLED ?? "",
     ),
   };
 }

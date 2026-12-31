@@ -62,7 +62,6 @@ export type VtubeStudioSenderOptions = {
 
 export function buildAuthenticationRequest(input: {
   requestID: string;
-  authenticationToken?: string;
   pluginName?: string;
   pluginDeveloper?: string;
 }): VtsMessage {
@@ -74,9 +73,6 @@ export function buildAuthenticationRequest(input: {
     data: {
       pluginName: input.pluginName ?? VTS_PLUGIN_NAME,
       pluginDeveloper: input.pluginDeveloper ?? VTS_PLUGIN_DEVELOPER,
-      ...(input.authenticationToken
-        ? { authenticationToken: input.authenticationToken }
-        : {}),
     },
   };
 }
@@ -156,6 +152,21 @@ export function createVtubeStudioSender(
   const nextRequestID = () =>
     `${prefix}-${Date.now().toString(36)}-${++requestCounter}`;
 
+  const isAllowedWsUrl = (url: string): boolean => {
+    try {
+      const parsed = new URL(url);
+      const isWs = parsed.protocol === "ws:" || parsed.protocol === "wss:";
+      const isLoopback =
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "::1" ||
+        parsed.hostname === "[::1]";
+      return isWs && isLoopback;
+    } catch {
+      return false;
+    }
+  };
+
   const ensureSocket = () => {
     if (closed) return;
     if (
@@ -164,22 +175,25 @@ export function createVtubeStudioSender(
     ) {
       return;
     }
+    if (!isAllowedWsUrl(options.wsUrl)) {
+      options.logger?.warn("[Live2D] invalid VTube Studio WebSocket URL");
+      closed = true;
+      return;
+    }
     try {
       socket = webSocketFactory(options.wsUrl);
-    } catch (error) {
-      options.logger?.warn(
-        `[Live2D] failed to open VTube Studio socket: ${String(error)}`,
-      );
+    } catch {
+      options.logger?.warn("[Live2D] failed to open VTube Studio socket");
       return;
     }
     const activeSocket = socket;
     activeSocket.addEventListener("open", () => {
-      const token = storage?.getItem(VTS_AUTH_TOKEN_STORAGE_KEY) ?? undefined;
+      // Token is never sent: VTube Studio's WebSocket API accepts localhost
+      // connections without auth; we avoid storing/forwarding credentials.
       activeSocket.send(
         JSON.stringify(
           buildAuthenticationRequest({
             requestID: nextRequestID(),
-            authenticationToken: token || undefined,
           }),
         ),
       );
@@ -189,13 +203,8 @@ export function createVtubeStudioSender(
       const result = parseAuthenticationResponse(event.data);
       if (!result) return;
       authenticated = result.authenticated;
-      if (result.authenticationToken && storage) {
-        storage.setItem(VTS_AUTH_TOKEN_STORAGE_KEY, result.authenticationToken);
-      }
       if (!authenticated) {
-        options.logger?.warn(
-          `[Live2D] VTube Studio authentication required${result.message ? `: ${result.message}` : ""}`,
-        );
+        options.logger?.warn("[Live2D] VTube Studio authentication required");
       }
     });
     activeSocket.addEventListener("error", () => {

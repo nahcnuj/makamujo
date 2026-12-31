@@ -62,7 +62,7 @@ function memoryStorage(): StorageLike & { values: Map<string, string> } {
 }
 
 describe("buildAuthenticationRequest", () => {
-  it("uses the VTube Studio API envelope without a token when absent", () => {
+  it("uses the VTube Studio API envelope without credentials", () => {
     const message = buildAuthenticationRequest({ requestID: "req-1" });
     expect(message).toEqual({
       apiName: VTS_API_NAME,
@@ -74,14 +74,7 @@ describe("buildAuthenticationRequest", () => {
         pluginDeveloper: "nahcnuj",
       },
     });
-  });
-
-  it("includes a stored authentication token when provided", () => {
-    const message = buildAuthenticationRequest({
-      requestID: "req-2",
-      authenticationToken: "saved-token",
-    });
-    expect(message.data?.authenticationToken).toBe("saved-token");
+    expect(message.data?.authenticationToken).toBeUndefined();
   });
 });
 
@@ -124,7 +117,7 @@ describe("parseAuthenticationResponse", () => {
 });
 
 describe("createVtubeStudioSender", () => {
-  it("authenticates with the saved token and sends throttled parameters", () => {
+  it("authenticates and sends throttled parameters without forwarding credentials", () => {
     FakeWebSocket.instances = [];
     const storage = memoryStorage();
     storage.setItem(VTS_AUTH_TOKEN_STORAGE_KEY, "saved-token");
@@ -146,15 +139,16 @@ describe("createVtubeStudioSender", () => {
     socket?.open();
     const auth = JSON.parse(socket?.sent[0] ?? "{}");
     expect(auth.messageType).toBe("AuthenticationRequest");
-    expect(auth.data.authenticationToken).toBe("saved-token");
+    expect(auth.data.authenticationToken).toBeUndefined();
 
     socket?.emit("message", {
       data: JSON.stringify({
         messageType: "AuthenticationResponse",
-        data: { authenticated: true, authenticationToken: "rotated-token" },
+        data: { authenticated: true },
       }),
     });
-    expect(storage.getItem(VTS_AUTH_TOKEN_STORAGE_KEY)).toBe("rotated-token");
+    // Never persists tokens from responses.
+    expect(storage.getItem(VTS_AUTH_TOKEN_STORAGE_KEY)).toBe("saved-token");
 
     sender.send({ ParamMouthOpenY: 0.3 }, 1_000);
     expect(socket?.sent).toHaveLength(2);
@@ -197,8 +191,23 @@ describe("createVtubeStudioSender", () => {
     });
     expect(socket?.sent).toHaveLength(1);
     expect(warnings).toEqual([
-      "[Live2D] VTube Studio authentication required: Plugin Approval Required",
+      "[Live2D] VTube Studio authentication required",
     ]);
+    sender.close();
+  });
+
+  it("rejects non-loopback websocket URLs", () => {
+    FakeWebSocket.instances = [];
+    const warnings: string[] = [];
+    const sender = createVtubeStudioSender({
+      wsUrl: "wss://evil.example/socket",
+      webSocketFactory: (url) => new FakeWebSocket(url),
+      storage: null,
+      logger: { warn: (message) => warnings.push(message) },
+    });
+    sender.send({ ParamMouthOpenY: 0.9 }, 5_000);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(warnings).toEqual(["[Live2D] invalid VTube Studio WebSocket URL"]);
     sender.close();
   });
 });
