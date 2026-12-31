@@ -80,9 +80,10 @@ test("Flatpak OBS uses the standard Pulse socket without conflicting binds", () 
   const resetIndex = playbookContent.indexOf(
     "flatpak override com.obsproject.Studio --system --reset",
   );
-  const configureIndex = playbookContent.indexOf(
-    "flatpak override com.obsproject.Studio\n          --system\n          --socket=pulseaudio",
+  const configureMatch = playbookContent.match(
+    /flatpak override com\.obsproject\.Studio\s*\n\s*--system\s*\n\s*--socket=pulseaudio/,
   );
+  const configureIndex = configureMatch?.index ?? -1;
   const verifyIndex = playbookContent.indexOf(
     `test -S "\${PULSE_SERVER#unix:}"`,
   );

@@ -30,7 +30,26 @@ export interface RemoteProbeResult {
   failureKind?: SshFailureKind;
   /** Units that did not answer `is-active` while SSH was reachable. */
   inactiveServices: string[];
+  /**
+   * True when CD explicitly marked a deploy window on the host: the app units
+   * are stopped on purpose while the shared streaming infra is restarted, so
+   * an inactive state right then is not a `service-down` incident.
+   */
+  deployInProgress?: boolean;
 }
+
+/**
+ * Marker written by the CD playbook (2_makamujo.yml) before it stops the app
+ * units and removed after it starts them again. `/run` is tmpfs, so a reboot
+ * cannot leave a stale marker behind.
+ */
+export const DEPLOY_MARKER_PATH = "/run/makamujo-deploy-in-progress";
+/** Line prefix emitted by {@link buildServiceStateScript} for the marker. */
+export const DEPLOY_MARKER_PREFIX = "DEPLOY_IN_PROGRESS";
+/** Bound a stale marker left by a crashed deploy so real outages stay visible. */
+export const DEPLOY_MARKER_MAX_AGE_MS = 10 * 60_000;
+/** Tolerate a small clock skew between the runner and the streaming host. */
+export const DEPLOY_MARKER_CLOCK_SKEW_MS = 60_000;
 
 export type RemoteCommand = (
   command: string,
@@ -72,9 +91,12 @@ export interface SshProbeOptions {
   keyPath?: string;
   /** Units expected to be active after boot / a recovery. */
   serviceUnits?: readonly string[];
+  /** Path of the CD deploy marker on the streaming host. */
+  deployMarkerPath?: string;
   commandTimeoutMs?: number;
   sshTimeoutMs?: number;
   command?: RemoteCommand;
+  now?: () => number;
 }
 
 export const DEFAULT_REMOTE_SERVICE_UNITS = [
@@ -102,16 +124,66 @@ const defaultCommand: RemoteCommand = (command, args) =>
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+const shellQuote = (value: string): string =>
+  `'${value.replaceAll("'", "'\\''")}'`;
+
+/**
+ * Read the app units' `is-active` state and the CD deploy marker in one SSH
+ * round trip, so a unit stopped by CD is never observed without its marker.
+ * A missing or unreadable marker yields an empty timestamp and fails open.
+ */
+export const buildServiceStateScript = (
+  serviceUnits: readonly string[] = DEFAULT_REMOTE_SERVICE_UNITS,
+  deployMarkerPath: string = DEPLOY_MARKER_PATH,
+): string =>
+  `for unit in ${serviceUnits.join(" ")}; do systemctl is-active --quiet "$unit" || echo "$unit"; done; ` +
+  `printf '${DEPLOY_MARKER_PREFIX} %s\\n' "$(cat ${shellQuote(deployMarkerPath)} 2>/dev/null || true)"`;
+
+export interface DeployMarkerState {
+  /** True only when the marker holds a fresh CD deploy start timestamp. */
+  active: boolean;
+  /** Epoch milliseconds recorded in the marker, if readable. */
+  startedAtMs: number | undefined;
+}
+
+/** Parse the `DEPLOY_IN_PROGRESS <epoch>` line from {@link buildServiceStateScript}. */
+export const parseDeployMarker = (
+  stdout: string,
+  nowMs: number,
+  maxAgeMs: number = DEPLOY_MARKER_MAX_AGE_MS,
+): DeployMarkerState => {
+  for (const rawLine of stdout.split("\n")) {
+    const line = rawLine.trim();
+    if (!line.startsWith(`${DEPLOY_MARKER_PREFIX} `)) continue;
+    const epochSeconds = Number.parseInt(
+      line.slice(DEPLOY_MARKER_PREFIX.length + 1).trim(),
+      10,
+    );
+    if (!Number.isFinite(epochSeconds) || epochSeconds <= 0) {
+      return { active: false, startedAtMs: undefined };
+    }
+    const startedAtMs = epochSeconds * 1_000;
+    const ageMs = nowMs - startedAtMs;
+    return {
+      active: ageMs >= -DEPLOY_MARKER_CLOCK_SKEW_MS && ageMs < maxAgeMs,
+      startedAtMs,
+    };
+  }
+  return { active: false, startedAtMs: undefined };
+};
+
 /**
  * Probe SSH first, then ask the host which app units are inactive. A host that
  * answers SSH but has no OBS/browser/screen is just as unusable as an
- * unreachable one, and is reported as `service-down`.
+ * unreachable one, and is reported as `service-down` — unless CD has marked a
+ * deploy window, in which case the units are intentionally stopped.
  */
 export const createSshProbe = (
   options: SshProbeOptions,
 ): (() => Promise<RemoteProbeResult>) => {
   const run = options.command ?? defaultCommand;
   const serviceUnits = options.serviceUnits ?? DEFAULT_REMOTE_SERVICE_UNITS;
+  const now = options.now ?? Date.now;
   const args = buildSshArgs({
     host: options.host,
     user: options.user,
@@ -129,22 +201,32 @@ export const createSshProbe = (
         error: errorText,
         failureKind: classifySshFailure(errorText),
         inactiveServices: [],
+        deployInProgress: false,
       };
     }
 
-    const script = `for unit in ${serviceUnits.join(" ")}; do systemctl is-active --quiet "$unit" || echo "$unit"; done`;
+    const script = buildServiceStateScript(
+      serviceUnits,
+      options.deployMarkerPath,
+    );
     try {
       const { stdout } = await run("ssh", [...args, script]);
       const inactiveServices = stdout
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => serviceUnits.includes(line));
-      return { reachable: true, inactiveServices };
+      const deployMarker = parseDeployMarker(stdout, now());
+      return {
+        reachable: true,
+        inactiveServices,
+        deployInProgress: deployMarker.active,
+      };
     } catch (error) {
       return {
         reachable: true,
         error: `could not read the service states: ${errorMessage(error)}`,
         inactiveServices: [...serviceUnits],
+        deployInProgress: false,
       };
     }
   };
@@ -160,7 +242,7 @@ export interface RemoteHealthCheckOptions {
   host?: string;
   /** Optional `tailscale status --json` view of the host, gathered by the CLI. */
   tailnetPeer?: TailnetPeerState;
-  log?: Pick<Console, "warn" | "error">;
+  log?: Pick<Console, "warn" | "error"> & { info?: Console["info"] };
   now?: () => number;
 }
 
@@ -200,9 +282,15 @@ export const runRemoteHealthCheck = async (
     }
     const healthy =
       lastResult.reachable &&
-      lastResult.inactiveServices.length === 0 &&
-      lastResult.error === undefined;
+      lastResult.error === undefined &&
+      (lastResult.deployInProgress === true ||
+        lastResult.inactiveServices.length === 0);
     if (healthy) {
+      if (lastResult.deployInProgress === true) {
+        log.info?.(
+          `[INFO] CD deploy window is active on ${options.host ?? "the streaming host"}; skipping service-down alert`,
+        );
+      }
       return { ok: true, kind: undefined, lastResult };
     }
     if (attempt + 1 < attempts) {
