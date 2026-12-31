@@ -34,10 +34,10 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
-import { createProgramOperationWiring } from "./composition/programOperationWiring";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
+import { createProgramOperationWiring } from "./lib/Agent";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,
@@ -205,7 +205,9 @@ const persistStreamBaseline = (): void => {
   saveStreamBaseline(streamBaselinePath, streamBaseline);
 };
 const programOperationWiring = createProgramOperationWiring({
-  webhookUrl: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+  notify: createWebhookNotifier({
+    url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+  }),
 });
 
 const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {

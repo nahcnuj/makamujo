@@ -797,17 +797,15 @@ issue が作られないように `continue-on-error` を使う）。
 `composition/` / console は MakaMujo にポートを渡すか、MakaMujo のメソッドを呼ぶ
 だけであり、番組運営の状態・判定・進行を自分では持たない。立案 → 準備 → 告知 →
 実施 → 振り返り → 完了は MakaMujo が進め、人間が関わるのは後述の承認ゲートだけ
-とする。この PR は全体設計と、所有権を担保する中核スライス（純関数と MakaMujo
-の状態・メソッド）を含む。ランタイム配線と UI はまだ行わない。
+とする。
 
-現状、`lib/Agent/index.ts` はプロジェクトの中核だが、コメント応答・配信状態・
-ゲーム進行の実際の振る舞いは `lib/application/*Service` と `AgentSession` に分散し、
-MakaMujo は薄いファサードになっている。番組運営では別サービス（`lib/application/`
-の service）を増やして責務を散らさない。状態遷移・スケジュール判定・発表文・
-報告文は `lib/domain/program/` の純関数に置き、永続化・発話・公開・通知はポートに
-閉じ、**企画レコードの所有と進行の判断は `MakaMujo` のフィールドとメソッドが持つ**。
-既存の application service 群も同じ原則で MakaMujo に所有を寄せる方向で整理する
-（この PR では既存サービスの振る舞いは変えない）。
+`lib/Agent/index.ts` はバレルではなくプロジェクトの中核実装である。コメント応答・
+配信状態・ゲーム進行・番組運営の決定と状態遷移は、このファイルの `MakaMujo`
+クラスが直接所有する（補助的な状態・キューは `AgentSession` / `SpeechQueue` に
+置く）。状態遷移・スケジュール判定・発表文・報告文は `lib/domain/program/` の
+純関数に置き、永続化・発話・公開・通知はポートに閉じる。番組運営専用の
+application service や別の manager クラスは作らず、企画レコードの所有と
+進行の判断は `MakaMujo` のフィールドとメソッドが持つ。
 
 ### 有効化と所有権
 
@@ -840,8 +838,8 @@ MakaMujo は薄いファサードになっている。番組運営では別サ�
 - 時刻・永続化・発話・画面表示・報告・承認はすべてポートに閉じる。状態遷移、
   スケジュール判定、発表文、報告文は純関数として別レイヤに置くが、それらを
   呼んで状態を進めるのは `MakaMujo` 自身のメソッドだけである。
-- 実装は段階分けし、この PR では下の「段階的な実装」のうち中核スライスまでを
-  含める。リポジトリの起動経路にはまだ接続しない。
+- 実装は段階分けし、中核・永続化ポート・ランタイム配線までをこの設計の対象とする。
+  console の承認 UI は残作業で、現時点では API と通知から承認する。
 
 ### ライフサイクルと承認ゲート
 
@@ -903,25 +901,28 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 
 ### 段階的な実装
 
-1. **この PR**: 本設計の合意と中核スライス。`lib/domain/program/` の純関数
-   （ライフサイクル、スケジュール、発表文、報告文、状態）と単体テスト、および
-   MakaMujo への組み込み。企画レコードの所有・状態遷移の適用・進行判定は
-   `MakaMujo`（`lib/Agent/index.ts`）が持ち、`tickProgramOperations` /
-   `approveProgramOperation` / `cancelProgramOperation` /
-   `getProgramOperationsSnapshot` を公開する。発話は `MakaMujo.speech()` を通す。
-   fake ポートを渡した MakaMujo に対する単体テストで承認ゲート・期限・再起動・
-   発表 TTL・報告を固定する。番組運営専用の application service は作らない。
-2. 永続化ポートのファイル実装（`var/` のアトミックファイルストア）と単体テスト。
-3. ランタイム配線。`index.ts` は既存の `MakaMujo.fromBaseline(...)` と同じ場所で
-   ポリシー（ルール・`now`・store・publish・report）を渡すだけにし、`composition/`
-   の timer は `tickProgramOperations` を呼ぶだけにする。発表は
-   `PublishedStreamPayload` → `AgentContext` → 配信画面の既存パネルへ接続し、
-   報告は `HealthNotifier` へ接続する。
-4. 承認 UI と承認 API（認証済みコンソール配下だけにマウントし、MakaMujo の
-   `approveProgramOperation` / `cancelProgramOperation` を呼ぶだけ）。
+1. **中核（済）**: `lib/domain/program/` の純関数（ライフサイクル、スケジュール、
+   発表文、報告文、状態）と単体テスト、および `MakaMujo`（`lib/Agent/index.ts`）
+   への組み込み。企画レコードの所有・状態遷移の適用・進行判定は `MakaMujo` が
+   直接持ち、`tickProgramOperations` / `approveProgramOperation` /
+   `cancelProgramOperation` / `getProgramOperationsSnapshot` を公開する。発話は
+   `MakaMujo.speech()` を通す。fake ポートを渡した MakaMujo に対する単体テストで
+   承認ゲート・期限・再起動・発表 TTL・報告を固定する。番組運営専用の
+   application service / manager は作らない。
+2. **永続化ポート（済）**: `var/` のアトミックファイルストア
+   （`createProgramOperationFileStore`）と単体テスト。実装も `lib/Agent/index.ts`
+   に置き、application 側に散らさない。
+3. **ランタイム配線（済）**: `index.ts` は既存の `MakaMujo.fromBaseline(...)` と
+   同じ場所で `createProgramOperationWiring` から得たポリシー（store・publish・
+   report）を渡すだけ。`MakaMujo.startProgramOperationTick()` の timer は
+   `tickProgramOperations` を呼ぶだけにする。発表は
+   `PublishedStreamPayload.programOperation` → `AgentContext` → 配信画面の既存
+   パネルへ接続し、報告は `HealthNotifier` へ接続する。
+4. **承認 UI（残作業）**: 認証済みコンソール配下に承認画面をマウントし、
+   `approveProgramOperation` / `cancelProgramOperation` を呼ぶだけにする。
 
-段階 2 以降は別 PR でレビューする。#1792 の年次企画とはルールの所有権を分けた
-まま、段階 3 で `ProgramScheduleRule` を通して接続する。
+#1792 の年次企画とはルールの所有権を分けたまま、`ProgramScheduleRule` を通して
+接続する。
 
 ## 実装マップ
 
@@ -940,7 +941,7 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
-| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`（配線・UI は段階 2 以降の別 PR）                                                                                                                                                                                 | 中核済み                    |
+| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`（承認 UI は残作業）                                                                                                                                                                                              | 中核・配線済み              |
 
 ## 関連
 
