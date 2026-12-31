@@ -384,7 +384,8 @@ describe("formatRemoteRecoveryDiagnosis", () => {
     expect(diagnosis).toContain(
       "Tailnet peer vps.example.ts.net.: online (Tailscale SSH on)",
     );
-    expect(diagnosis).toContain("makamujo-tailscale-ssh-off.timer");
+    expect(diagnosis).toContain("do not disable Tailscale SSH");
+    expect(diagnosis).not.toContain("tailscale set --ssh=false");
   });
 
   it("returns undefined for non-SSH errors", () => {

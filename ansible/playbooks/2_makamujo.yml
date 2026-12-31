@@ -15,7 +15,8 @@
     PULSE_RUNTIME_PATH: /run/user/0/pulse
   tasks:
     # CD runs only this playbook. Keep Tailscale SSH enabled for both CI and
-    # Yun before anything else (issues #1851, #1853, #1901).
+    # Yun before anything else, and clear the old local units that used to
+    # disable it (issues #1851, #1853, #1901, #1904).
     - name: Keep Tailscale SSH enabled for CI and Yun access
       ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_on.yml
 

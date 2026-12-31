@@ -1,12 +1,28 @@
 ---
 # Tailscale SSH is the access path for both CI (Actions, allowed by the
-# tailnet policy) and Yun. Keep it enabled on every deploy.
+# tailnet policy as tag:ci) and Yun. Keep it enabled on every deploy:
+# disabling it over an active Tailscale SSH session aborts Ansible, and it
+# also cuts off Yun's access.
 # ansible.builtin.command does not run a shell, so `command -v` (a shell
 # builtin) would always fail here and silently skip every enforcement task.
 - name: Check whether tailscale is installed
   ansible.builtin.command: tailscale version
   register: tailscale_binary
   changed_when: false
+  failed_when: false
+
+# Older deploys installed a local systemd timer that ran
+# `tailscale set --ssh=false` every 5 minutes. Stop it before enabling SSH
+# so it cannot turn Tailscale SSH off mid-deploy.
+- name: Stop and disable the old Tailscale SSH-off units
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop:
+    - makamujo-tailscale-ssh-off.timer
+    - makamujo-tailscale-ssh-off.service
+  when: tailscale_binary.rc == 0
   failed_when: false
 
 - name: Keep Tailscale SSH enabled for CI and Yun access
@@ -16,10 +32,17 @@
   changed_when: false
   failed_when: tailscale_ssh.rc != 0
 
-- name: Remove the old Tailscale SSH enforcement units
+- name: Remove the old Tailscale SSH-off unit files
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop:
+    - makamujo-tailscale-ssh-off.timer
+    - makamujo-tailscale-ssh-off.service
+  when: tailscale_binary.rc == 0
+
+- name: Reload systemd after removing the old Tailscale SSH-off units
   ansible.builtin.systemd:
-    name: makamujo-tailscale-ssh-off.timer
-    enabled: false
-    state: stopped
+    daemon_reload: true
   when: tailscale_binary.rc == 0
   failed_when: false
