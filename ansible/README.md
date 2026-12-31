@@ -98,20 +98,7 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 
 ### Tailscale SSH による CI 拒否の復旧
 
-Tailscale SSH が有効なノードは port 22 を乗っ取り `-i` のデプロイ鍵を
-無視するため、CI（`tag:ci`）が
-`tailscale: tailnet policy does not permit you to SSH to this node`
-で拒否され、CD からこの playbook を流せなくなる（#1851 / #1853）。
-最初の一手はホストコンソール（VPS のコンソール / noVNC）で
-`tailscale set --ssh=false` を実行するか、Tailscale 管理画面の ACL で
-`tag:ci` に SSH を許可すること。その後 SSH が通れば CD
-（`2_makamujo.yml`）が毎回 `tasks/ensure_tailscale_ssh_off.yml` を適用し、
-sshd の鍵認証を維持する（`ansible.builtin.command` では `command -v`
-が使えず全 task が飛んでいたため、導入確認は `tailscale version`）。
-CD は SSH が塞がっている間は流せないため
-（#1851 / #1853 / #1861）、同じ task が
-`etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備して
-ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を適用する。
+Tailscale SSH は CI（Actions、tailnet ポリシーで許可済み）とユンのアクセス経路。CD（`2_makamujo.yml`）と初期構築（`0_tailscale.yml`）が毎回 `tasks/ensure_tailscale_ssh_on.yml` を適用して有効に保つ。
 
 ## Bun
 

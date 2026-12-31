@@ -37,4 +37,4 @@
       no_log: true
 
     - name: Keep Tailscale SSH disabled so sshd handles key-based CI access
-      ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_off.yml
+      ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_on.yml
