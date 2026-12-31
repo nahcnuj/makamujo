@@ -1508,7 +1508,7 @@ export type ProgramOperationSnapshot = {
 export type ProgramOperationsPolicy = {
   /** MakaMujo asks this when deciding whether to run. Enabled by default. */
   enabled?: () => boolean;
-  /** Yearly rules owned by the feature (#1792); this PR ships no rules. */
+  /** Yearly rules owned by the feature (#1792); none are active yet. */
   rules: readonly ProgramScheduleRule[];
   now?: () => number;
   store?: ProgramOperationStore;
