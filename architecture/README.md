@@ -427,11 +427,16 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   その窓に重なると偽の `service-down` を通知し、`remote-restart-units.ts` の
   復旧が CD と競合する（2026-12-31 13:21 の #1899）。CD はアプリ停止前に
   `/run/makamujo-deploy-in-progress` へ Unix epoch を書き、起動完了後に
-  `always` で消す。`composition/remoteHealthCheck.ts` は unit の `is-active`
-  と同じ SSH 往復でこのマーカーを読み、直近 10 分以内の deploy 窓では
-  `service-down` を報告せず復旧も走らせない。マーカーが読めない／古い場合は
-  従来どおり報告する（fail-open）。`/run` は tmpfs なので再起動で stale な
-  マーカーは残らない。
+  `always` で消す。途中で失敗してアプリ三連が stopped のままになると、
+  マーカーを消す前に `always` で三つを起動し直し、CD のリトライと健診の
+  復旧が競合しないようにする（2026-12-31 14:49 の #1906）。また
+  Tailscale SSH 経由の Ansible 接続には PAM 由来の `XDG_RUNTIME_DIR` /
+  `PULSE_*` が無いため、playbook 側で明示して Flatpak OBS の Pulse
+  検証が通るようにする。`composition/remoteHealthCheck.ts` は unit の
+  `is-active` と同じ SSH 往復でこのマーカーを読み、直近 10 分以内の
+  deploy 窓では `service-down` を報告せず復旧も走らせない。マーカーが
+  読めない／古い場合は従来どおり報告する（fail-open）。`/run` は tmpfs
+  なので再起動で stale なマーカーは残らない。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
