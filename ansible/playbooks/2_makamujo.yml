@@ -7,10 +7,10 @@
   environment:
     PATH: "/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   tasks:
-    # CD runs only this playbook. Enforce sshd key auth before anything else so
-    # a re-enabled Tailscale SSH cannot keep blocking the next deploy (issues
-    # #1851, #1853).
-    - name: Keep Tailscale SSH disabled so sshd handles key-based CI access
+    # CD runs only this playbook. Keep Tailscale SSH enabled before anything
+    # else, and clear the old local units that used to disable it (issues
+    # #1851, #1853, #1904).
+    - name: Keep Tailscale SSH enabled for CI and Yun access
       ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_on.yml
 
     # Yun (the operator agent) lost SSH access when Tailscale SSH was

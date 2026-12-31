@@ -442,23 +442,20 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   に添える。workflow が `tailscale status --json` を best effort で拾い、
   peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
   `tailnet-policy` は CI が `tag:ci` で参加し `-i` のデプロイ鍵を
-  Tailscale SSH が無視するため、tailnet ACL で `tag:ci` を許可するか
-  ホスト側で `tailscale set --ssh=false` にして sshd の鍵認証へ戻す案を出す
-  （2026-12-26 の #1851、#1853 で再発）。`tailscale status --json` の
+  Tailscale SSH が無視するため、tailnet ACL で `tag:ci` を許可する案を出す
+  （2026-12-26 の #1851、#1853、2026-12-31 の #1904 で再発）。
+  ホスト側で `tailscale set --ssh=false` にして sshd の鍵認証へ戻す案は
+  出さない：Tailscale SSH 経由の Ansible では `--accept-risk=lose-ssh` が
+  無く `aborted, no changes made` で失敗し、成功しても CI のセッションと
+  ユンのアクセスが切れるため。`tailscale status --json` の
   `SSH` フィールドも peer 状態として読み、ノードが Tailscale SSH を
-  広告中かどうかと次の一手を診断に出す。SSH が拒否されている間は CD が
-  Ansible を流せない（鶏と卵）ため、初回の `tailscale set --ssh=false` は
-  ホストコンソールか tailnet ACL の変更で行い、復旧後は
-  `ansible/playbooks/tasks/ensure_tailscale_ssh_off.yml` を
-  `0_tailscale.yml` と CD の `2_makamujo.yml` の両方で実行して
-  Tailscale SSH が再び有効化されないようにする（導入確認は
-  `ansible.builtin.command` がシェル builtin の `command -v` を実行できず
-  全 task を黙って飛ばしていたため `tailscale version` に修正）。CD だけでは SSH が拒否
-  されている間の再有効化を防げない（鶏と卵）ため、同じ task が
-  `etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備し、
-  ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を掛けて
-  外部回復が再び塞がらないようにする（2026-12-30 の #1861 は
-  黒画面の外部回復がこの遮断で止まった）。`delivered-stream` job も
+  広告中かどうかと次の一手を診断に出す。`0_tailscale.yml` と CD の
+  `2_makamujo.yml` の両方が `ansible/playbooks/tasks/ensure_tailscale_ssh_on.yml`
+  を実行して `tailscale set --ssh=true --accept-risk=lose-ssh` を保ち、
+  旧来の `makamujo-tailscale-ssh-off.timer` / `.service` を停止・削除する
+  （導入確認は `ansible.builtin.command` がシェル builtin の `command -v` を
+  実行できず全 task を黙って飛ばしていたため `tailscale version` に修正）。
+  `delivered-stream` job も
   `tailscale status --json` を best effort で拾い、
   `composition/tailnetPeer.ts` 経由で回復失敗コメントに peer 状態を添える。
   恒久的な SSH 認証拒否
