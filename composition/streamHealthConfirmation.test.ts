@@ -119,6 +119,23 @@ const incident1892Confirmation = {
   blackScreen: true,
 };
 
+/**
+ * The 21:49 JST measurement on 2026-12-31 (#1896): audio and the media clock
+ * kept advancing, but both regions delivered 0 changed frames for the whole
+ * window and the picture was black. This is a total collapse, not warm-up or a
+ * slow ramp, so it must be acted on immediately.
+ */
+const incident1896 = {
+  ...incident1820,
+  videoCurrentTimeStart: 19.422065,
+  videoCurrentTimeEnd: 29.446148,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 0,
+  gameAvgFps: 0,
+  blackScreen: true,
+};
+
 describe("isWarmupSignature", () => {
   it("recognises the 5 fps picture measured right after CD restarted the units", () => {
     expect(isWarmupSignature(incident1820)).toBe(true);
@@ -148,6 +165,10 @@ describe("isWarmupSignature", () => {
         gameAvgFps: 0.9,
       }),
     ).toBe(true);
+  });
+
+  it("rejects a total 0/0 fps black collapse (issue #1896)", () => {
+    expect(isWarmupSignature(incident1896)).toBe(false);
   });
 
   it("does not defer silence, a stalled clock or an unmeasured picture", () => {
@@ -678,6 +699,29 @@ describe("createStreamHealthConfirmer", () => {
       recovering: false,
       delayMs: CONFIRMATION_DELAY_MS,
     });
+  });
+
+  it("acts immediately on a total 0/0 fps black collapse (issue #1896)", async () => {
+    let checks = 0;
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1896,
+      sleep: async () => {
+        throw new Error("should not wait for a total collapse");
+      },
+      runCheck: async () => {
+        checks += 1;
+        return { healthy: false };
+      },
+    });
+
+    expect(await confirm()).toEqual({
+      act: true,
+      reconfirmed: false,
+      recovered: false,
+      recovering: false,
+      delayMs: 0,
+    });
+    expect(checks).toBe(0);
   });
 
   it("honours a shorter delay in tests", async () => {
