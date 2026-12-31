@@ -226,7 +226,7 @@ describe("CD deploy window contract", () => {
     expect(clearTask).toBeGreaterThan(startTask);
     expect(playbook.slice(markerTask, stopTask)).toContain(DEPLOY_MARKER_PATH);
     expect(playbook.slice(markerTask, stopTask)).toContain(
-      "ansible_date_time.epoch",
+      "lookup('pipe', 'date +%s')",
     );
     expect(playbook.slice(stopTask, clearTask)).toContain("always:");
     expect(playbook.slice(startTask)).toContain(DEPLOY_MARKER_PATH);
