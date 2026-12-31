@@ -422,6 +422,16 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `Requires=` / `PartOf=` で結ばれており、pipewire が start-limit burst で
   `failed` に落ちると三つまとめて inactive になるため（2026-12-30 の #1874）、
   `makamujo-pipewire.service` は `StartLimitIntervalSec=0` で再試行を続ける。
+  一方 CD（`ansible/playbooks/2_makamujo.yml`）が共有前提を再起動する間は、
+  アプリ三連を意図的に `stopped` にしてから起動し直すため、15 分周期の健診が
+  その窓に重なると偽の `service-down` を通知し、`remote-restart-units.ts` の
+  復旧が CD と競合する（2026-12-31 13:21 の #1899）。CD はアプリ停止前に
+  `/run/makamujo-deploy-in-progress` へ Unix epoch を書き、起動完了後に
+  `always` で消す。`composition/remoteHealthCheck.ts` は unit の `is-active`
+  と同じ SSH 往復でこのマーカーを読み、直近 10 分以内の deploy 窓では
+  `service-down` を報告せず復旧も走らせない。マーカーが読めない／古い場合は
+  従来どおり報告する（fail-open）。`/run` は tmpfs なので再起動で stale な
+  マーカーは残らない。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
