@@ -198,10 +198,11 @@ describe("formatSshDiagnosis", () => {
     expect(line).toContain("Diagnosis: tailnet-policy:");
     expect(line).toContain("tailnet peer is online");
     expect(line).toContain("tag:ci");
-    expect(line).toContain("tailscale set --ssh=false");
-    expect(line).toContain("VPS_SSH_PRIVATE_KEY");
-    expect(line).toContain("0_tailscale.yml");
-    expect(line).toContain("makamujo-tailscale-ssh-off.timer");
+    expect(line).toContain("tailnet SSH ACL/policy");
+    expect(line).toContain("do not disable Tailscale SSH");
+    expect(line).toContain("tasks/ensure_tailscale_ssh_on.yml");
+    expect(line).not.toContain("tailscale set --ssh=false");
+    expect(line).not.toContain("makamujo-tailscale-ssh-off.timer");
     expect(line).not.toContain("still advertises Tailscale SSH");
   });
 
@@ -220,6 +221,7 @@ describe("formatSshDiagnosis", () => {
       ssh: false,
     });
     expect(off).toContain("no longer advertises Tailscale SSH");
+    expect(off).toContain("tailscale set --ssh=true");
     expect(off).toContain(
       "Tailnet peer vps.example: online (Tailscale SSH off)",
     );

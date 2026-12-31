@@ -88,7 +88,7 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 | 順  | ファイル             | 役割                                               |
 | --- | -------------------- | -------------------------------------------------- |
 | 0   | `0_bootstrap.yml`    | ベース                                             |
-| 0   | `0_tailscale.yml`    | Tailscale のインストール（SSH は sshd の鍵認証）   |
+| 0   | `0_tailscale.yml`    | Tailscale のインストールと Tailscale SSH 有効化    |
 | 0   | `0_ssh_honeypot.yml` | 旧 SSH honeypot/ban の後始末（削除後に 1 回流す）  |
 | 0   | `0_desktop.yml`      | 配信用 Xvfb `:10` / ログイン用 `:11` / VNC / noVNC |
 | 0   | `0_obs.yml`          | OBS Flatpak                                        |
@@ -98,7 +98,9 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 
 ### Tailscale SSH による CI 拒否の復旧
 
-Tailscale SSH は CI（Actions、tailnet ポリシーで許可済み）とユンのアクセス経路。CD（`2_makamujo.yml`）と初期構築（`0_tailscale.yml`）が毎回 `tasks/ensure_tailscale_ssh_on.yml` を適用して有効に保つ。
+Tailscale SSH は CI（Actions、`tag:ci`）とユンのアクセス経路なので**無効にしない**。拒否されたら tailnet の SSH ACL / ポリシーで `tag:ci` を許可する。ホスト側で `tailscale set --ssh=false` を掛けると、Tailscale SSH 経由の接続では `aborted, no changes made` で Ansible が失敗するかセッションが切れ、ユンの SSH も失われる（#1851 / #1853 / #1904）。
+
+CD（`2_makamujo.yml`）と初期構築（`0_tailscale.yml`）は毎回 `tasks/ensure_tailscale_ssh_on.yml` を適用して `tailscale set --ssh=true --accept-risk=lose-ssh` を保ち、過去のデプロイが配備した `makamujo-tailscale-ssh-off.timer` / `.service` を停止・削除する（`tailscale version` で導入を確認する。`ansible.builtin.command` はシェル builtin の `command -v` を実行できないため）。
 
 ## Bun
 
