@@ -177,6 +177,37 @@ describe("observeCompositeFreezeCycle", () => {
     expect(fourth.action).toBe("browserAndBroadcastStack");
   });
 
+  it("backs the cooldown off while a freeze stays unrecovered", () => {
+    // 2026-12-31: the deepest rung restarted the whole stack 418 times in
+    // nine hours and the restart load kept the picture degraded. A long
+    // stall must space recoveries out instead of running them back to back.
+    const config: CompositeFreezeConfig = {
+      cyclesRequired: 1,
+      recoveryCooldownMs: 30_000,
+    };
+    const stalled: CompositeFreezeState = {
+      stillCycles: 0,
+      recoveryIndex: COMPOSITE_FREEZE_RECOVERIES.length - 1,
+      lastRecoveryAtMs: 0,
+      stalledSinceMs: 0,
+    };
+    // Thirty minutes into the stall the effective cooldown is capped at
+    // fifteen minutes, so one minute after the last recovery is too soon.
+    const tooSoon = observeCompositeFreezeCycle(
+      { ...stalled, lastRecoveryAtMs: stepMs(29) },
+      cycle("still", stepMs(30)),
+      config,
+    );
+    expect(tooSoon.action).toBeUndefined();
+    // Fifteen minutes after the last recovery it retries the deepest rung.
+    const retry = observeCompositeFreezeCycle(
+      { ...stalled, lastRecoveryAtMs: stepMs(29) },
+      cycle("still", stepMs(44)),
+      config,
+    );
+    expect(retry.action).toBe("browserAndBroadcastStack");
+  });
+
   it("resets the streak on unmeasurable cycles too", () => {
     const first = stillStreak(createCompositeFreezeState(), 0, 2);
 

@@ -1,0 +1,25 @@
+---
+# Tailscale SSH is the access path for both CI (Actions, allowed by the
+# tailnet policy) and Yun. Keep it enabled on every deploy.
+# ansible.builtin.command does not run a shell, so `command -v` (a shell
+# builtin) would always fail here and silently skip every enforcement task.
+- name: Check whether tailscale is installed
+  ansible.builtin.command: tailscale version
+  register: tailscale_binary
+  changed_when: false
+  failed_when: false
+
+- name: Keep Tailscale SSH enabled for CI and Yun access
+  ansible.builtin.command: tailscale set --ssh=true --accept-risk=lose-ssh
+  when: tailscale_binary.rc == 0
+  register: tailscale_ssh
+  changed_when: false
+  failed_when: tailscale_ssh.rc != 0
+
+- name: Remove the old Tailscale SSH enforcement units
+  ansible.builtin.systemd:
+    name: makamujo-tailscale-ssh-off.timer
+    enabled: false
+    state: stopped
+  when: tailscale_binary.rc == 0
+  failed_when: false
