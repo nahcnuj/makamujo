@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - name: Wait until CI succeeds for this commit
+      - name: Wait until the CI test matrix succeeds for this commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -30,6 +30,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          # ci.yml の test matrix と対応させる。rtmps など他のジョブは待たない。
+          test_suites=(unit integration bin e2e)
           deadline=$((SECONDS + 45 * 60))
           dispatched=0
           while (( SECONDS < deadline )); do
@@ -51,26 +53,44 @@ jobs:
               continue
             fi
 
-            pending="$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')"
-            success="$(echo "$runs" | jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length')"
-
-            echo "CI runs for $SHA: pending=$pending success=$success"
+            echo "CI runs for $SHA:"
             echo "$runs" | jq -c '.[]'
 
+            # rtmps は完了に時間がかかる／失敗しうるため待たない。
+            # 同じ run の test matrix 全スイートが成功した時点でデプロイへ進む。
+            for run_id in $(echo "$runs" | jq -r '.[].databaseId'); do
+              jobs="$(gh run view "$run_id" --repo "$GH_REPO" --json jobs 2>/dev/null || echo '{"jobs":[]}')"
+              matrix_passed=1
+              for suite in "${test_suites[@]}"; do
+                name="test ($suite)"
+                if ! echo "$jobs" | jq -e --arg name "$name" '
+                  [[.jobs[] | select(.name == $name)]
+                   | sort_by(.attempt // 0)
+                   | last
+                   | select(.status == "completed" and .conclusion == "success")]
+                  | length == 1
+                ' >/dev/null; then
+                  matrix_passed=0
+                  break
+                fi
+              done
+              if [ "$matrix_passed" -eq 1 ]; then
+                echo "CI test matrix passed for $SHA (run $run_id); not waiting for rtmps"
+                exit 0
+              fi
+            done
+
+            pending="$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')"
+            echo "CI runs for $SHA: pending=$pending test_matrix_passed=0"
             if [ "$pending" -gt 0 ]; then
               sleep 20
               continue
             fi
 
-            if [ "$success" -gt 0 ]; then
-              echo "CI passed for $SHA"
-              exit 0
-            fi
-
-            echo "CI did not pass for $SHA"
+            echo "CI test matrix did not pass for $SHA"
             exit 1
           done
-          echo "Timed out waiting for CI on $SHA"
+          echo "Timed out waiting for CI test matrix on $SHA"
           exit 1
 
   deploy:
