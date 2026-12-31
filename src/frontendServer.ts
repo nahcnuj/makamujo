@@ -5,6 +5,17 @@ import { compileTailwindCss } from "../lib/tailwind";
 const MAIN_BUILD_PATH = resolve(process.cwd(), "var/main/build");
 const MAIN_SOURCE_HTML_PATH = resolve(process.cwd(), "src/index.html");
 
+/** Browser bundle へ差し込むビルド時設定（未設定なら Live2D 外部接続は無効） */
+export function frontendDefine(
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  return {
+    "process.env.LIVE2D_VTS_WS_URL": JSON.stringify(
+      env.LIVE2D_VTS_WS_URL ?? "",
+    ),
+  };
+}
+
 let mainBuildPromise: Promise<void> | null = null;
 let builtMainHtml: string | null = null;
 
@@ -45,6 +56,7 @@ async function buildMainFrontend() {
     splitting: true,
     target: "browser",
     minify: process.env.NODE_ENV === "production",
+    define: frontendDefine(),
     // @ts-expect-error: alias is a valid Bun.build option but not yet typed in bun-types
     alias: {
       react: "hono/jsx/dom",

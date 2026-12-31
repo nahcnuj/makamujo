@@ -153,7 +153,7 @@ export function StreamerPanel() {
         className="flex-none w-45 max-h-full -m-1 aspect-square"
         style={awayStyle}
       >
-        <CharacterSprite />
+        <CharacterSprite speaking={!silent && speechLines.length > 0} />
       </div>
       <div className="flex-auto h-full">
         <Box
