@@ -6,6 +6,13 @@
     tls_dir: /opt/src/makamujo/var/tls
   environment:
     PATH: "/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    # Tailscale SSH sessions do not run a PAM/login shell, so root's
+    # XDG_RUNTIME_DIR and Pulse env vars are missing. Flatpak's standard
+    # --socket=pulseaudio mount and the OBS Pulse socket verification below
+    # need them even when Ansible connects over Tailscale SSH (issue #1906).
+    XDG_RUNTIME_DIR: /run/user/0
+    PULSE_SERVER: unix:/run/user/0/pulse/native
+    PULSE_RUNTIME_PATH: /run/user/0/pulse
   tasks:
     # CD runs only this playbook. Keep Tailscale SSH enabled before anything
     # else, and clear the old local units that used to disable it (issues
@@ -233,6 +240,24 @@
             - makamujo-browser.service
             - makamujo-obs.service
       always:
+        # A failed deploy leaves the three app units stopped: they were stopped
+        # before restarting the shared infra and the play aborted before
+        # starting them again. Put them back before clearing the deploy marker,
+        # so the 15-minute health check does not see inactive units without a
+        # deploy window and race its SSH recovery against the CD retry loop
+        # (issue #1906). `state: started` is a no-op on a successful deploy.
+        - name: Restore makamujo app units after a failed deploy
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: started
+            daemon_reload: true
+          loop:
+            - makamujo-screen.service
+            - makamujo-browser.service
+            - makamujo-obs.service
+          failed_when: false
+
         - name: Clear CD deploy window marker
           ansible.builtin.file:
             path: /run/makamujo-deploy-in-progress

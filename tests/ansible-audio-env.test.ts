@@ -98,3 +98,19 @@ test("Flatpak OBS uses the standard Pulse socket without conflicting binds", () 
   expect(wrapperContent).not.toContain("--env=PULSE_SERVER=");
   expect(wrapperContent).not.toContain("--env=PULSE_RUNTIME_PATH=");
 });
+
+test("CD supplies Pulse env vars so Flatpak verification works over Tailscale SSH", () => {
+  const playbookContent = readFileSync(
+    "ansible/playbooks/2_makamujo.yml",
+    "utf-8",
+  );
+  const environmentStart = playbookContent.indexOf("  environment:");
+  const tasksStart = playbookContent.indexOf("  tasks:");
+  const environment = playbookContent.slice(environmentStart, tasksStart);
+
+  // Tailscale SSH has no PAM/login shell, so these cannot be inherited from
+  // the SSH session (issue #1906).
+  expect(environment).toContain("XDG_RUNTIME_DIR: /run/user/0");
+  expect(environment).toContain("PULSE_SERVER: unix:/run/user/0/pulse/native");
+  expect(environment).toContain("PULSE_RUNTIME_PATH: /run/user/0/pulse");
+});
