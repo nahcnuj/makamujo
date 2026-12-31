@@ -91,6 +91,34 @@ const incident1869Confirmation = {
   gameAvgFps: 18.7,
 };
 
+/**
+ * The 15:17 first / 15:20 confirmation measurements on 2026-12-31. The
+ * confirmation lost a whole one-second bucket in both regions while averaging
+ * 6.8 / 7.2 fps; deferred as "slow but alive", it was followed by two more
+ * deferrals and a full 0 / 0 black screen at 15:55 (#1892).
+ */
+const incident1892First = {
+  ...incident1820,
+  videoCurrentTimeStart: 21.740929,
+  videoCurrentTimeEnd: 31.753089,
+  videoMinFps: 4,
+  gameMinFps: 4,
+  videoAvgFps: 17.5,
+  gameAvgFps: 19.2,
+  blackScreen: false,
+};
+
+const incident1892Confirmation = {
+  ...incident1892First,
+  videoCurrentTimeStart: 20.886767,
+  videoCurrentTimeEnd: 30.919008,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 6.8,
+  gameAvgFps: 7.2,
+  blackScreen: true,
+};
+
 describe("isWarmupSignature", () => {
   it("recognises the 5 fps picture measured right after CD restarted the units", () => {
     expect(isWarmupSignature(incident1820)).toBe(true);
@@ -205,6 +233,12 @@ describe("isRecoveringWarmup", () => {
       isRecoveringWarmup(incident1869First, incident1869Confirmation),
     ).toBe(false);
   });
+
+  it("does not defer a confirmation that dropped into empty buckets (issue #1892)", () => {
+    expect(
+      isRecoveringWarmup(incident1892First, incident1892Confirmation),
+    ).toBe(false);
+  });
 });
 
 describe("isSlowButAliveWarmup", () => {
@@ -279,6 +313,10 @@ describe("isSlowButAliveWarmup", () => {
     expect(isSlowButAliveWarmup(incident1869Confirmation)).toBe(false);
   });
 
+  it("does not defer a mid-range average with an empty bucket in both regions (issue #1892)", () => {
+    expect(isSlowButAliveWarmup(incident1892Confirmation)).toBe(false);
+  });
+
   it("does not defer a non-warmup failure", () => {
     expect(isSlowButAliveWarmup({ ...incident1820, audioPlaying: false })).toBe(
       false,
@@ -298,6 +336,17 @@ describe("isIntermittentCollapse", () => {
     expect(
       isIntermittentCollapse({
         ...incident1869Confirmation,
+        videoAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+        gameAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+      }),
+    ).toBe(true);
+  });
+
+  it("recognises the 0/6.8 confirmation that preceded the #1892 black collapse", () => {
+    expect(isIntermittentCollapse(incident1892Confirmation)).toBe(true);
+    expect(
+      isIntermittentCollapse({
+        ...incident1892Confirmation,
         videoAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
         gameAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
       }),
@@ -600,6 +649,25 @@ describe("createStreamHealthConfirmer", () => {
       runCheck: async () => ({
         healthy: false,
         evidence: incident1869Confirmation,
+      }),
+    });
+
+    expect(await confirm()).toEqual({
+      act: true,
+      reconfirmed: true,
+      recovered: false,
+      recovering: false,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+  });
+
+  it("reports a mid-range intermittent collapse instead of deferring it (issue #1892)", async () => {
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1892First,
+      sleep: async () => undefined,
+      runCheck: async () => ({
+        healthy: false,
+        evidence: incident1892Confirmation,
       }),
     });
 
