@@ -427,18 +427,21 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   その窓に重なると偽の `service-down` を通知し、`remote-restart-units.ts` の
   復旧が CD と競合する（2026-12-31 13:21 の #1899）。CD はアプリ停止前に
   `/run/makamujo-deploy-in-progress` へ Unix epoch を書き、起動完了後に
-  `always` で消す。`composition/remoteHealthCheck.ts` は unit の `is-active`
-  と同じ SSH 往復でこのマーカーを読み、直近 10 分以内の deploy 窓では
+  `always` で消す。途中で失敗してアプリ三連が stopped のままになると、
+  停止したままの配信が外部復旧まで真っ黒になり得るため、マーカーを消す前に
+  `always` で三つを `started` に戻し、CD のリトライと健診の復旧が競合しない
+  ようにする（2026-12-31 14:49 の #1906、2026-12-31 の #1908；既に起動中の
+  unit は no-op）。#1908 では Flatpak OBS の Pulse ソケット検証が
+  `PULSE_SERVER` 未設定で `test -S ""` となり 12 回連続で失敗して CD が
+  中断した。Tailscale SSH 経由の Ansible 接続には PAM 由来の
+  `XDG_RUNTIME_DIR` / `PULSE_*` が無いため、playbook の `environment` と
+  検証タスクの双方で `makamujo-obs.service` と同じ
+  `PULSE_SERVER=unix:/run/user/0/pulse/native` / `XDG_RUNTIME_DIR=/run/user/0`
+  を明示する。`composition/remoteHealthCheck.ts` は unit の `is-active` と
+  同じ SSH 往復でこのマーカーを読み、直近 10 分以内の deploy 窓では
   `service-down` を報告せず復旧も走らせない。マーカーが読めない／古い場合は
   従来どおり報告する（fail-open）。`/run` は tmpfs なので再起動で stale な
-  マーカーは残らない。ただし CD 自身が途中で失敗すると、停止したままの
-  アプリ三連が外部復旧まで真っ黒になり得る（2026-12-31 の #1908 は
-  Flatpak OBS の Pulse ソケット検証が `PULSE_SERVER` 未設定で
-  `test -S ""` となり 12 回連続で失敗し、停止したアプリが戻らなかった）。
-  検証タスクには `makamujo-obs.service` と同じ
-  `PULSE_SERVER=unix:/run/user/0/pulse/native` / `XDG_RUNTIME_DIR=/run/user/0`
-  を渡し、失敗しても `always` でアプリ三連を `started` に戻してから
-  deploy マーカーを消す（既に起動中の unit は no-op）。
+  マーカーは残らない。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。

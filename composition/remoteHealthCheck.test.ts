@@ -219,17 +219,22 @@ describe("CD deploy window contract", () => {
       "name: Enable and start makamujo app units",
     );
     const clearTask = playbook.indexOf("name: Clear CD deploy window marker");
+    const restoreTask = playbook.indexOf(
+      "name: Restore makamujo app units after a failed deploy",
+    );
 
     expect(markerTask).toBeGreaterThan(-1);
     expect(stopTask).toBeGreaterThan(markerTask);
     expect(startTask).toBeGreaterThan(stopTask);
-    expect(clearTask).toBeGreaterThan(startTask);
+    expect(restoreTask).toBeGreaterThan(startTask);
+    expect(clearTask).toBeGreaterThan(restoreTask);
     expect(playbook.slice(markerTask, stopTask)).toContain(DEPLOY_MARKER_PATH);
     expect(playbook.slice(markerTask, stopTask)).toContain(
       "lookup('pipe', 'date +%s')",
     );
     expect(playbook.slice(stopTask, clearTask)).toContain("always:");
     expect(playbook.slice(startTask)).toContain(DEPLOY_MARKER_PATH);
+    expect(playbook.slice(restoreTask, clearTask)).toContain("state: started");
   });
 });
 
