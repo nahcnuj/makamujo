@@ -143,9 +143,25 @@ export const observeCompositeFreezeCycle = (
   }
 
   const stillCycles = state.stillCycles + 1;
+  // A freeze that survives every rung must not restart the whole stack every
+  // cooldown forever: on 2026-12-31 the deepest rung ran 418 times in nine
+  // hours, and the restart load itself kept the delivered picture degraded,
+  // so the watchdog fed the condition it was measuring. Back the cooldown
+  // off exponentially with how long the picture has been stalled (doubling
+  // every five minutes, capped at fifteen), so a long unrecovered freeze is
+  // retried occasionally instead of continuously, while a fresh freeze still
+  // climbs the ladder at the base cooldown.
+  const stalledForMs =
+    state.stalledSinceMs === undefined
+      ? 0
+      : Math.max(0, cycle.nowMs - state.stalledSinceMs);
+  const effectiveCooldownMs = Math.min(
+    config.recoveryCooldownMs * 2 ** Math.floor(stalledForMs / (5 * 60_000)),
+    15 * 60_000,
+  );
   const cooldownActive =
     state.lastRecoveryAtMs !== undefined &&
-    cycle.nowMs - state.lastRecoveryAtMs < config.recoveryCooldownMs;
+    cycle.nowMs - state.lastRecoveryAtMs < effectiveCooldownMs;
   if (stillCycles < config.cyclesRequired) {
     return { state: frozenState(state, cycle.nowMs), action: undefined };
   }
