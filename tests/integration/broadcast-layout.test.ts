@@ -359,6 +359,49 @@ itWithChromium(
               right,
             };
           };
+          // Bright game pieces move around inside the board, so their centroid
+          // and extremes shift from frame to frame even when the layout is
+          // unchanged. The solid board surface color is stable; measure its
+          // bounding box to verify the board container's actual position.
+          const surfaceCounts = new Map<string, number>();
+          for (let y = 240; y < 400; y++) {
+            for (let x = 250; x < 750; x++) {
+              const offset = (y * canvas.width + x) * 4;
+              const key = `${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]}`;
+              surfaceCounts.set(key, (surfaceCounts.get(key) ?? 0) + 1);
+            }
+          }
+          let surfaceKey = "";
+          let surfacePixels = 0;
+          for (const [key, count] of surfaceCounts) {
+            if (count > surfacePixels) {
+              surfaceKey = key;
+              surfacePixels = count;
+            }
+          }
+          let surfaceLeft = areaWidth;
+          let surfaceRight = -1;
+          let surfaceBottom = -1;
+          for (let y = 0; y < areaHeight; y++) {
+            for (let x = 0; x < areaWidth; x++) {
+              const offset = (y * canvas.width + x) * 4;
+              if (
+                `${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]}` !==
+                surfaceKey
+              ) {
+                continue;
+              }
+              surfaceLeft = Math.min(surfaceLeft, x);
+              surfaceRight = Math.max(surfaceRight, x);
+              surfaceBottom = Math.max(surfaceBottom, y);
+            }
+          }
+          const boardSurface = {
+            center: (surfaceLeft + surfaceRight + 1) / 2,
+            right: surfaceRight,
+            bottom: surfaceBottom,
+          };
+
           let boardPixelsInStatsPanel = 0;
           for (let y = areaHeight + 10; y < 700; y++) {
             for (let x = 250; x < 750; x++) {
@@ -375,6 +418,7 @@ itWithChromium(
             content: measure(80, 400),
             board: measure(240, 400),
             hud: measure(100, 180),
+            boardSurface,
             boardPixelsInStatsPanel,
           };
         },
@@ -387,11 +431,12 @@ itWithChromium(
       expect(bounds.content.count).toBeGreaterThan(6000);
       expect(bounds.content.right).toBeLessThan(GAME_SCREEN_AREA_WIDTH);
       expect(Math.abs(bounds.content.center - GAME_CENTER)).toBeLessThan(25);
-      expect(Math.abs(bounds.content.bounds - GAME_CENTER)).toBeLessThan(10);
+      expect(Math.abs(bounds.content.bounds - GAME_CENTER)).toBeLessThan(16);
       expect(bounds.board.count).toBeGreaterThan(2000);
       expect(bounds.board.right).toBeLessThan(GAME_SCREEN_AREA_WIDTH);
-      expect(Math.abs(bounds.board.center - GAME_CENTER)).toBeLessThan(16);
-      expect(Math.abs(bounds.board.bounds - GAME_CENTER)).toBeLessThan(16);
+      expect(bounds.boardSurface.center).toBeCloseTo(GAME_CENTER, 1);
+      expect(bounds.boardSurface.right).toBeLessThan(GAME_SCREEN_AREA_WIDTH);
+      expect(bounds.boardSurface.bottom).toBeLessThan(GAME_SCREEN_AREA_HEIGHT);
       expect(bounds.hud.count).toBeGreaterThan(1000);
       expect(Math.abs(bounds.hud.bounds - GAME_CENTER)).toBeLessThan(24);
       expect(bounds.boardPixelsInStatsPanel).toBeLessThan(100);

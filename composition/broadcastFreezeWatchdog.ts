@@ -65,6 +65,7 @@ import {
 import type { PictureMotion } from "./watchPageBrowser";
 import {
   isAmbiguousStaticPicture,
+  isDegradedPictureMotion,
   isOnAirFromClock,
   judgePictureMotion,
 } from "./watchPageBrowser";
@@ -111,6 +112,17 @@ export const DEFAULT_PROLONGED_ANOMALY_ALERT_MS =
 /** 同じ異常の通知を繰り返す最短間隔。 */
 export const DEFAULT_ANOMALY_ALERT_REPEAT_MS =
   ANOMALY_ALERT_DEFAULT_CONFIG.alertRepeatMs;
+
+/**
+ * 劣化した（非黒でゆっくり動く）映像を何窓連続で見たら回復ラングを打つか。
+ *
+ * 真っ黒 / フレーム未描画は 1 窓で明確な故障として扱うが、2〜23 fps の
+ * 劣化映像はプレイヤーの一時的なリバッファでも起こりうる。2026-12-30 の
+ * #1863 ではこの劣化がほぼ終日続いて最終的に黒画面へ落ちたため、2 窓
+ * （20 秒周期なら約 40 秒）連続で劣化を観測したら回復へ進む。外部の
+ * 15 分周期より十分早く、単発の揺れで配信を再起動しない。
+ */
+export const DEGRADED_CYCLES_REQUIRED = 2;
 
 /**
  * 回復ラングが触る systemd unit。unit 名は VPS の実構成のもの。
@@ -192,12 +204,16 @@ export const createSystemdRecovery =
  * 束ねていて、古い / 存在しない unit 名が 1 つ混じるだけで「より深い回復が
  * 何もしない」状態に陥る（実際に `xorg10.service` で起きていた）。試行後に
  * まとめて失敗を報告し、呼び出し側のログに残す。
+ *
+ * `shouldAbort` は SSH の認可拒否のように「同じ経路の次の unit でも必ず失敗する」
+ * 障害だけを早期終了させるための差し替え口（既定は最後まで試行する）。
  */
 export const restartServices = async (
   services: readonly string[],
   restart: (service: string) => Promise<void>,
   settleMs: number,
   sleep: (ms: number) => Promise<void>,
+  shouldAbort?: (error: unknown) => boolean,
 ): Promise<void> => {
   const failures: string[] = [];
   for (const index of services.keys()) {
@@ -207,6 +223,7 @@ export const restartServices = async (
       await restart(service);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
+      if (shouldAbort?.(error) === true) break;
     }
     if (index + 1 < services.length) {
       await sleep(settleMs);
@@ -419,6 +436,7 @@ export const startBroadcastFreezeWatchdog = (
 
   let stopped = false;
   let ticking = false;
+  let consecutiveDegradedCycles = 0;
   let state: CompositeFreezeState =
     options.stateStore?.load() ?? createCompositeFreezeState();
   let lastUnrecoveredAlertAtMs: number | undefined;
@@ -536,6 +554,7 @@ export const startBroadcastFreezeWatchdog = (
       const measured = result.timedOut ? undefined : result.motion;
       const onAir = isOnAirFromClock(measured);
       if (measured === undefined || onAir !== true) {
+        consecutiveDegradedCycles = 0;
         // 放映外（clock が進まない = 番組終了の一枚絵）または放映中か判断
         // できない周期は観測しない。ポリシーには `unknown` として投入して
         // streak をリセットするだけで、ラングとクールダウンは消さない: それは
@@ -575,9 +594,20 @@ export const startBroadcastFreezeWatchdog = (
       // 黒画面・フレーム未描画・再生無応答は曖昧でないので従来どおり回復する。
       const ambiguousStill =
         judged === "still" && isAmbiguousStaticPicture(measured);
-      const motionForPolicy = ambiguousStill
-        ? "unknown"
-        : (judged ?? "unknown");
+      const degraded = judged === "still" && isDegradedPictureMotion(measured);
+      consecutiveDegradedCycles = degraded ? consecutiveDegradedCycles + 1 : 0;
+      // メニュー等の正当な静止と、1 窓だけの劣化は回復の根拠にしない。
+      // 非黒の劣化が連続したら「遅すぎる配信」としてラングを上げ、
+      // 黒画面に崩れる前に composite を作り直す（#1863）。
+      const actionableStill =
+        judged === "still" &&
+        !ambiguousStill &&
+        (!degraded || consecutiveDegradedCycles >= DEGRADED_CYCLES_REQUIRED);
+      const motionForPolicy = actionableStill
+        ? "still"
+        : judged === "moving"
+          ? "moving"
+          : "unknown";
       const nowMs = Date.now();
       const decision = observeCompositeFreezeCycle(
         state,
@@ -596,7 +626,9 @@ export const startBroadcastFreezeWatchdog = (
       if (judged !== undefined) {
         const label = ambiguousStill
           ? "still (ambiguous, no recovery)"
-          : judged;
+          : degraded
+            ? `still (degraded, ${consecutiveDegradedCycles}/${DEGRADED_CYCLES_REQUIRED} windows)`
+            : judged;
         log.log(
           `[INFO] measured the delivered picture (${label}, ${measured.changedFrames}/${measured.comparedFrames} frames changed in ${Math.round(measured.windowMs)}ms, clock +${measured.clockAdvancedSeconds.toFixed(2)}s, black ${measured.blackFrames ?? 0}/${measured.sampledFrames ?? 0})`,
         );
@@ -621,8 +653,7 @@ export const startBroadcastFreezeWatchdog = (
         }
       }
       if (
-        judged === "still" &&
-        !ambiguousStill &&
+        actionableStill &&
         state.recoveryIndex === COMPOSITE_FREEZE_RECOVERIES.length - 1 &&
         state.stalledSinceMs !== undefined
       ) {

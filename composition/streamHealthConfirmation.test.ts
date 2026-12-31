@@ -3,6 +3,8 @@ import {
   CONFIRMATION_DELAY_MS,
   createStreamHealthConfirmer,
   FPS_RECOVERY_MIN_GAIN,
+  INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+  isIntermittentCollapse,
   isRecoveringWarmup,
   isSlowButAliveWarmup,
   isWarmupSignature,
@@ -46,20 +48,106 @@ const incident1822Second = {
   gameAvgFps: 6.7,
 };
 
+/**
+ * The 03:21 picture from issue #1828: `check-stream.ts` flagged a black screen
+ * because of a zero minimum bucket, but both regions still changed frames.
+ */
+const incident1828 = {
+  ...incident1820,
+  blackScreen: true,
+  videoCurrentTimeStart: 21.255063,
+  videoCurrentTimeEnd: 31.294692,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 1.2,
+  gameAvgFps: 0.9,
+};
+
+/**
+ * The 15:49 first / 15:53 confirmation measurements on 2026-12-30. The
+ * confirmation averaged ~18 changed fps in both regions yet had an empty
+ * one-second bucket in both; 21 minutes later the stream collapsed to a full
+ * black screen (#1869).
+ */
+const incident1869First = {
+  ...incident1820,
+  blackScreen: false,
+  videoCurrentTimeStart: 22.52883,
+  videoCurrentTimeEnd: 32.584344,
+  videoMinFps: 1,
+  gameMinFps: 1,
+  videoAvgFps: 3.6,
+  gameAvgFps: 3.6,
+};
+
+const incident1869Confirmation = {
+  ...incident1869First,
+  blackScreen: true,
+  videoCurrentTimeStart: 25.2,
+  videoCurrentTimeEnd: 35.3,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 18.3,
+  gameAvgFps: 18.7,
+};
+
+/**
+ * The 15:17 first / 15:20 confirmation measurements on 2026-12-31. The
+ * confirmation lost a whole one-second bucket in both regions while averaging
+ * 6.8 / 7.2 fps; deferred as "slow but alive", it was followed by two more
+ * deferrals and a full 0 / 0 black screen at 15:55 (#1892).
+ */
+const incident1892First = {
+  ...incident1820,
+  videoCurrentTimeStart: 21.740929,
+  videoCurrentTimeEnd: 31.753089,
+  videoMinFps: 4,
+  gameMinFps: 4,
+  videoAvgFps: 17.5,
+  gameAvgFps: 19.2,
+  blackScreen: false,
+};
+
+const incident1892Confirmation = {
+  ...incident1892First,
+  videoCurrentTimeStart: 20.886767,
+  videoCurrentTimeEnd: 30.919008,
+  videoMinFps: 0,
+  gameMinFps: 0,
+  videoAvgFps: 6.8,
+  gameAvgFps: 7.2,
+  blackScreen: true,
+};
+
 describe("isWarmupSignature", () => {
   it("recognises the 5 fps picture measured right after CD restarted the units", () => {
     expect(isWarmupSignature(incident1820)).toBe(true);
   });
 
-  it("does not defer the emergency black-screen case", () => {
+  it("does not defer a collapsed black screen with no measured frames", () => {
     expect(
       isWarmupSignature({
         ...incident1820,
         blackScreen: true,
         videoMinFps: 0,
         gameMinFps: 0,
+        videoAvgFps: 0,
+        gameAvgFps: 0,
       }),
     ).toBe(false);
+  });
+
+  it("defers a black-screen flag that still measured frame changes (issue #1828)", () => {
+    expect(
+      isWarmupSignature({
+        ...incident1820,
+        blackScreen: true,
+        videoMinFps: 0,
+        gameMinFps: 0,
+        videoAvgFps: 1.2,
+        gameAvgFps: 0.9,
+      }),
+    ).toBe(true);
   });
 
   it("does not defer silence, a stalled clock or an unmeasured picture", () => {
@@ -127,14 +215,28 @@ describe("isRecoveringWarmup", () => {
     ).toBe(false);
   });
 
-  it("does not defer a second picture that stopped being warm-up", () => {
+  it("does not defer a second picture that collapsed to a real black screen", () => {
     expect(
       isRecoveringWarmup(incident1822First, {
         ...incident1822Second,
         blackScreen: true,
         videoMinFps: 0,
         gameMinFps: 0,
+        videoAvgFps: 0,
+        gameAvgFps: 0,
       }),
+    ).toBe(false);
+  });
+
+  it("does not defer a second picture with intermittent total freezes (issue #1869)", () => {
+    expect(
+      isRecoveringWarmup(incident1869First, incident1869Confirmation),
+    ).toBe(false);
+  });
+
+  it("does not defer a confirmation that dropped into empty buckets (issue #1892)", () => {
+    expect(
+      isRecoveringWarmup(incident1892First, incident1892Confirmation),
     ).toBe(false);
   });
 });
@@ -164,16 +266,128 @@ describe("isSlowButAliveWarmup", () => {
     ).toBe(false);
   });
 
+  it("recognises the black-screen flag with measured frame changes (issue #1828)", () => {
+    expect(isSlowButAliveWarmup(incident1828)).toBe(true);
+  });
+
+  it("does not defer an unchanged black-screen flag with no measured frames", () => {
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1828,
+        videoAvgFps: 0,
+        gameAvgFps: 0,
+      }),
+    ).toBe(false);
+  });
+
+  it("defers an empty bucket that still averaged changed frames without the flag", () => {
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1828,
+        blackScreen: false,
+        videoMinFps: 0,
+        gameMinFps: 9,
+        videoAvgFps: 1.2,
+        gameAvgFps: 5.3,
+      }),
+    ).toBe(true);
+  });
+
+  it("does not defer an average at the frame-production boundary", () => {
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1828,
+        videoAvgFps: 0.49,
+        gameAvgFps: 0.9,
+      }),
+    ).toBe(false);
+  });
+
   it("does not defer when averages are missing", () => {
     expect(
       isSlowButAliveWarmup({ ...incident1820, videoAvgFps: undefined }),
     ).toBe(false);
   });
 
+  it("does not defer a high-average picture with an empty bucket in both regions (issue #1869)", () => {
+    expect(isSlowButAliveWarmup(incident1869Confirmation)).toBe(false);
+  });
+
+  it("does not defer a mid-range average with an empty bucket in both regions (issue #1892)", () => {
+    expect(isSlowButAliveWarmup(incident1892Confirmation)).toBe(false);
+  });
+
   it("does not defer a non-warmup failure", () => {
-    expect(isSlowButAliveWarmup({ ...incident1820, blackScreen: true })).toBe(
+    expect(isSlowButAliveWarmup({ ...incident1820, audioPlaying: false })).toBe(
       false,
     );
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1820,
+        videoCurrentTimeEnd: 21.9,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("isIntermittentCollapse", () => {
+  it("recognises the 0/18.3 confirmation that preceded the #1869 black collapse", () => {
+    expect(isIntermittentCollapse(incident1869Confirmation)).toBe(true);
+    expect(
+      isIntermittentCollapse({
+        ...incident1869Confirmation,
+        videoAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+        gameAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+      }),
+    ).toBe(true);
+  });
+
+  it("recognises the 0/6.8 confirmation that preceded the #1892 black collapse", () => {
+    expect(isIntermittentCollapse(incident1892Confirmation)).toBe(true);
+    expect(
+      isIntermittentCollapse({
+        ...incident1892Confirmation,
+        videoAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+        gameAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+      }),
+    ).toBe(true);
+  });
+
+  it("does not classify a slow low-average picture as an intermittent collapse", () => {
+    expect(isIntermittentCollapse(incident1828)).toBe(false);
+    expect(
+      isIntermittentCollapse({
+        ...incident1869Confirmation,
+        videoAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS - 0.1,
+      }),
+    ).toBe(false);
+    expect(
+      isIntermittentCollapse({
+        ...incident1869Confirmation,
+        gameAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS - 0.1,
+      }),
+    ).toBe(false);
+  });
+
+  it("requires both regions to have an empty bucket", () => {
+    expect(
+      isIntermittentCollapse({ ...incident1869Confirmation, gameMinFps: 1 }),
+    ).toBe(false);
+    expect(
+      isIntermittentCollapse({ ...incident1869Confirmation, videoMinFps: 1 }),
+    ).toBe(false);
+  });
+
+  it("fails closed when an average is missing or negative", () => {
+    expect(
+      isIntermittentCollapse({
+        ...incident1869Confirmation,
+        videoAvgFps: undefined,
+      }),
+    ).toBe(false);
+    expect(
+      isIntermittentCollapse({ ...incident1869Confirmation, gameAvgFps: -1 }),
+    ).toBe(false);
   });
 });
 
@@ -287,7 +501,7 @@ describe("createStreamHealthConfirmer", () => {
   it("acts at once, without waiting, when the failure cannot be warm-up", async () => {
     let checks = 0;
     const confirm = createStreamHealthConfirmer({
-      evidence: { ...incident1820, blackScreen: true },
+      evidence: { ...incident1820, audioPlaying: false },
       sleep: async () => {
         throw new Error("a decisive failure must not wait");
       },
@@ -307,6 +521,104 @@ describe("createStreamHealthConfirmer", () => {
     expect(checks).toBe(0);
   });
 
+  it("acts at once on a collapsed black screen", async () => {
+    let checks = 0;
+    const confirm = createStreamHealthConfirmer({
+      evidence: {
+        ...incident1828,
+        videoAvgFps: 0,
+        gameAvgFps: 0,
+      },
+      sleep: async () => {
+        throw new Error("a collapsed picture must not wait");
+      },
+      runCheck: async () => {
+        checks += 1;
+        return { healthy: true };
+      },
+    });
+
+    expect(await confirm()).toEqual({
+      act: true,
+      reconfirmed: false,
+      recovered: false,
+      recovering: false,
+      delayMs: 0,
+    });
+    expect(checks).toBe(0);
+  });
+
+  it("confirms the slow black-screen-flagged picture from issue #1828 before acting", async () => {
+    const slept: number[] = [];
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1828,
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      // A next measurement below the floor but without an empty bucket:
+      // restarting would only put the encoder back at the start of the ramp.
+      runCheck: async () => ({
+        healthy: false,
+        evidence: {
+          ...incident1828,
+          blackScreen: false,
+          videoMinFps: 3,
+          gameMinFps: 3,
+          videoAvgFps: 5.3,
+          gameAvgFps: 5.3,
+        },
+      }),
+    });
+
+    expect(await confirm()).toEqual({
+      act: false,
+      reconfirmed: true,
+      recovered: false,
+      recovering: true,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+    expect(slept).toEqual([CONFIRMATION_DELAY_MS]);
+  });
+
+  it("defers a repeated black-screen flag that still measured frame changes", async () => {
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1828,
+      sleep: async () => undefined,
+      runCheck: async () => ({ healthy: false, evidence: incident1828 }),
+    });
+
+    expect(await confirm()).toEqual({
+      act: false,
+      reconfirmed: true,
+      recovered: false,
+      recovering: true,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+  });
+
+  it("reports when the confirmation of a black-screen flag collapsed to no frames", async () => {
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1828,
+      sleep: async () => undefined,
+      runCheck: async () => ({
+        healthy: false,
+        evidence: {
+          ...incident1828,
+          videoAvgFps: 0,
+          gameAvgFps: 0,
+        },
+      }),
+    });
+
+    expect(await confirm()).toEqual({
+      act: true,
+      reconfirmed: true,
+      recovered: false,
+      recovering: false,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+  });
+
   it("fails open when the confirmation check throws", async () => {
     const confirm = createStreamHealthConfirmer({
       evidence: incident1820,
@@ -314,6 +626,49 @@ describe("createStreamHealthConfirmer", () => {
       runCheck: async () => {
         throw new Error("playwright crashed");
       },
+    });
+
+    expect(await confirm()).toEqual({
+      act: true,
+      reconfirmed: true,
+      recovered: false,
+      recovering: false,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+  });
+
+  it("does not defer an intermittent collapse that improved its average (issue #1869)", async () => {
+    expect(
+      isRecoveringWarmup(incident1869First, incident1869Confirmation),
+    ).toBe(false);
+    expect(isSlowButAliveWarmup(incident1869Confirmation)).toBe(false);
+
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1869First,
+      sleep: async () => undefined,
+      runCheck: async () => ({
+        healthy: false,
+        evidence: incident1869Confirmation,
+      }),
+    });
+
+    expect(await confirm()).toEqual({
+      act: true,
+      reconfirmed: true,
+      recovered: false,
+      recovering: false,
+      delayMs: CONFIRMATION_DELAY_MS,
+    });
+  });
+
+  it("reports a mid-range intermittent collapse instead of deferring it (issue #1892)", async () => {
+    const confirm = createStreamHealthConfirmer({
+      evidence: incident1892First,
+      sleep: async () => undefined,
+      runCheck: async () => ({
+        healthy: false,
+        evidence: incident1892Confirmation,
+      }),
     });
 
     expect(await confirm()).toEqual({

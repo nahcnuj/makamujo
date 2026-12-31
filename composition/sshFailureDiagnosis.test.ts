@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   classifySshFailure,
   formatSshDiagnosis,
+  isPermanentSshFailure,
   parseTailnetPeer,
 } from "./sshFailureDiagnosis";
 
@@ -26,6 +27,20 @@ describe("classifySshFailure", () => {
     ).toBe("connection-refused");
   });
 
+  it("classifies a connection closed/reset before auth as connection-closed", () => {
+    expect(
+      classifySshFailure("Connection closed by 100.115.123.122 port 22"),
+    ).toBe("connection-closed");
+    expect(
+      classifySshFailure(
+        "kex_exchange_identification: Connection closed by remote host",
+      ),
+    ).toBe("connection-closed");
+    expect(
+      classifySshFailure("Connection reset by 100.115.123.122 port 22"),
+    ).toBe("connection-closed");
+  });
+
   it("classifies DNS, credential and host-key failures", () => {
     expect(
       classifySshFailure(
@@ -38,6 +53,14 @@ describe("classifySshFailure", () => {
     expect(classifySshFailure("Host key verification failed.")).toBe(
       "host-key",
     );
+  });
+
+  it("classifies a Tailscale SSH policy rejection", () => {
+    expect(
+      classifySshFailure(
+        "Warning: Permanently added 'x162-43-32-60.tailc6ec6a.ts.net' (ED25519) to the list of known hosts.\r\ntailscale: tailnet policy does not permit you to SSH to this node\nConnection closed by 100.115.123.122 port 22",
+      ),
+    ).toBe("tailnet-policy");
   });
 
   it("leaves unrelated errors unclassified", () => {
@@ -72,6 +95,35 @@ describe("parseTailnetPeer", () => {
         os: "linux",
       },
     );
+  });
+
+  it("reads whether the peer advertises Tailscale SSH", () => {
+    const withSsh = JSON.stringify({
+      Peer: {
+        "nodekey:target": {
+          HostName: "x162-43-32-60",
+          DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+          Online: true,
+          SSH: true,
+        },
+      },
+    });
+    const withoutSsh = JSON.stringify({
+      Peer: {
+        "nodekey:target": {
+          HostName: "x162-43-32-60",
+          DNSName: "x162-43-32-60.tailc6ec6a.ts.net.",
+          Online: true,
+          SSH: false,
+        },
+      },
+    });
+    expect(
+      parseTailnetPeer(withSsh, "x162-43-32-60.tailc6ec6a.ts.net")?.ssh,
+    ).toBe(true);
+    expect(
+      parseTailnetPeer(withoutSsh, "x162-43-32-60.tailc6ec6a.ts.net")?.ssh,
+    ).toBe(false);
   });
 
   it("omits the epoch zero last seen value", () => {
@@ -113,5 +165,93 @@ describe("formatSshDiagnosis", () => {
 
   it("works without a peer state", () => {
     expect(formatSshDiagnosis("tcp-timeout")).toContain("power state");
+  });
+
+  it("tempers tcp-timeout guidance when the tailnet peer is online", () => {
+    const line = formatSshDiagnosis("tcp-timeout", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: tcp-timeout:");
+    expect(line).toContain("tailnet peer is online");
+    expect(line).toContain("sshd");
+    expect(line).toContain("Tailnet peer vps.example: online");
+    expect(line).not.toContain("check the host power state");
+  });
+
+  it("tempers connection-closed guidance when the tailnet peer is online", () => {
+    const line = formatSshDiagnosis("connection-closed", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: connection-closed:");
+    expect(line).toContain("tailnet peer is online");
+    expect(line).toContain("sshd");
+    expect(line).toContain("Tailnet peer vps.example: online");
+  });
+
+  it("gives CI-specific remedies for a tailnet policy denial on an online peer", () => {
+    const line = formatSshDiagnosis("tailnet-policy", {
+      host: "vps.example",
+      online: true,
+    });
+    expect(line).toContain("Diagnosis: tailnet-policy:");
+    expect(line).toContain("tailnet peer is online");
+    expect(line).toContain("tag:ci");
+    expect(line).toContain("tailscale set --ssh=false");
+    expect(line).toContain("VPS_SSH_PRIVATE_KEY");
+    expect(line).toContain("0_tailscale.yml");
+    expect(line).toContain("makamujo-tailscale-ssh-off.timer");
+    expect(line).not.toContain("still advertises Tailscale SSH");
+  });
+
+  it("reports the node's Tailscale SSH advertisement in the diagnosis", () => {
+    const on = formatSshDiagnosis("tailnet-policy", {
+      host: "vps.example",
+      online: true,
+      ssh: true,
+    });
+    expect(on).toContain("still advertises Tailscale SSH");
+    expect(on).toContain("Tailnet peer vps.example: online (Tailscale SSH on)");
+
+    const off = formatSshDiagnosis("tailnet-policy", {
+      host: "vps.example",
+      online: true,
+      ssh: false,
+    });
+    expect(off).toContain("no longer advertises Tailscale SSH");
+    expect(off).toContain(
+      "Tailnet peer vps.example: online (Tailscale SSH off)",
+    );
+  });
+});
+
+describe("isPermanentSshFailure", () => {
+  const policyDenial =
+    "Warning: Permanently added 'x162-43-32-60.tailc6ec6a.ts.net' (ED25519) to the list of known hosts.\r\ntailscale: tailnet policy does not permit you to SSH to this node\nConnection closed by 100.115.123.122 port 22";
+
+  it("flags SSH-layer access denials that cannot be retried usefully", () => {
+    expect(isPermanentSshFailure(policyDenial)).toBe(true);
+    expect(
+      isPermanentSshFailure("root@vps: Permission denied (publickey)."),
+    ).toBe(true);
+    expect(isPermanentSshFailure("Host key verification failed.")).toBe(true);
+    expect(
+      isPermanentSshFailure(
+        "ssh: Could not resolve hostname vps: Name or service not known",
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves transient network errors and host-side systemctl errors retryable", () => {
+    expect(
+      isPermanentSshFailure("Connection timed out during banner exchange"),
+    ).toBe(false);
+    expect(
+      isPermanentSshFailure(
+        "ssh: connect to host vps port 22: Connection timed out",
+      ),
+    ).toBe(false);
+    expect(isPermanentSshFailure("systemctl: Permission denied")).toBe(false);
   });
 });

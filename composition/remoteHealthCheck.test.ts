@@ -191,6 +191,72 @@ describe("runRemoteHealthCheck", () => {
     expect(alerts[0]?.detail).toContain("last seen 2026-12-17T18:20:00Z");
   });
 
+  it("stops retrying a tailnet policy denial and reports the actionable diagnosis", async () => {
+    const alerts: HealthAlert[] = [];
+    const slept: number[] = [];
+    let probes = 0;
+    const policyDenial =
+      "Warning: Permanently added 'x162-43-32-60.tailc6ec6a.ts.net' (ED25519) to the list of known hosts.\ntailscale: tailnet policy does not permit you to SSH to this node";
+
+    const result = await runRemoteHealthCheck({
+      host: "x162-43-32-60.tailc6ec6a.ts.net",
+      attempts: 3,
+      retryDelayMs: 5_000,
+      probe: async () => {
+        probes += 1;
+        return { reachable: false, error: policyDenial, inactiveServices: [] };
+      },
+      tailnetPeer: {
+        host: "x162-43-32-60.tailc6ec6a.ts.net.",
+        online: true,
+      },
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      log: silentLog,
+    });
+
+    expect(probes).toBe(1);
+    expect(slept).toEqual([]);
+    expect(result.kind).toBe("ssh-unreachable");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.detail).toContain("Diagnosis: tailnet-policy:");
+    expect(alerts[0]?.detail).toContain("tag:ci");
+    expect(alerts[0]?.detail).toContain(
+      "Tailnet peer x162-43-32-60.tailc6ec6a.ts.net.: online",
+    );
+  });
+
+  it("includes the peer's Tailscale SSH state in a policy denial alert", async () => {
+    const alerts: HealthAlert[] = [];
+    const result = await runRemoteHealthCheck({
+      host: "x162-43-32-60.tailc6ec6a.ts.net",
+      attempts: 1,
+      probe: async () => ({
+        reachable: false,
+        error:
+          "tailscale: tailnet policy does not permit you to SSH to this node",
+        inactiveServices: [],
+      }),
+      tailnetPeer: {
+        host: "x162-43-32-60.tailc6ec6a.ts.net.",
+        online: true,
+        ssh: true,
+      },
+      notify: async (alert) => {
+        alerts.push(alert);
+      },
+      log: silentLog,
+    });
+
+    expect(result.kind).toBe("ssh-unreachable");
+    expect(alerts[0]?.detail).toContain("still advertises Tailscale SSH");
+    expect(alerts[0]?.detail).toContain("(Tailscale SSH on)");
+  });
+
   it("reports inactive app units even though SSH works", async () => {
     const alerts: HealthAlert[] = [];
     const result = await runRemoteHealthCheck({

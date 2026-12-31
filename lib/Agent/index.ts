@@ -64,6 +64,7 @@ import {
   observeGameActivity,
   resolveGameActivityTimeoutMs,
 } from "../domain/games/GameActivityPolicy";
+import { maxRationalString } from "../domain/games/Rational";
 import {
   buildSlotKey,
   emptyScoreRecords,
@@ -943,8 +944,8 @@ export class MakaMujo {
     // Keep in-memory all-time; take the higher session best of disk vs memory
     // (memory may have scores before stream meta arrived).
     this.#vigilantRecords = {
-      allTimeBest: Math.max(current.allTimeBest, fromDisk.allTimeBest),
-      sessionBest: Math.max(current.sessionBest, fromDisk.sessionBest),
+      allTimeBest: maxRationalString(current.allTimeBest, fromDisk.allTimeBest),
+      sessionBest: maxRationalString(current.sessionBest, fromDisk.sessionBest),
     };
   }
 
@@ -973,7 +974,10 @@ export class MakaMujo {
   ): Record<string, unknown> {
     this.#syncVigilantSlotBinding();
     const current = this.#vigilantRecords ?? emptyScoreRecords();
-    const updated = updateScoreRecords(current, nextState.score);
+    const updated = updateScoreRecords(
+      current,
+      nextState.scoreRational || nextState.score,
+    );
     if (updated !== current) {
       this.#vigilantRecords = updated;
       this.#persistVigilantHighscores();

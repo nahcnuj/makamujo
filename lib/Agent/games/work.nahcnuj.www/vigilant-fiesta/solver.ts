@@ -27,7 +27,7 @@ export const FREE_TALK_MS = DEFAULT_FREE_TALK_MS;
 export type GameState =
   | {
       type: "initialize";
-      phase?: "open" | "start";
+      phase?: "open" | "consent" | "start";
       /** Epoch ms until which the title screen is held before auto-start. */
       dwellUntil?: number;
     }
@@ -106,6 +106,18 @@ type SightLike = {
   screen?: ScreenName;
   score?: number;
   level?: number;
+  consentRequired?: boolean;
+};
+
+const toStartPhase = (
+  nowMs: number,
+): Extract<GameState, { type: "initialize" }> => {
+  const dwellMs = resolveTitleDwellMs();
+  return {
+    type: "initialize",
+    phase: "start",
+    ...(dwellMs > 0 ? { dwellUntil: nowMs + dwellMs } : {}),
+  };
 };
 
 const pickPlayAction = (): Action.Action => {
@@ -143,14 +155,42 @@ export function stepInitialize(
       if (event.name === "result" && event.succeeded === false) {
         return { state: { ...state, phase: "open" } };
       }
-      const dwellMs = resolveTitleDwellMs();
       return {
         state: {
-          ...state,
-          phase: "start",
-          ...(dwellMs > 0 ? { dwellUntil: nowMs + dwellMs } : {}),
+          type: "initialize",
+          phase: "consent",
         },
       };
+    }
+    case "consent": {
+      // GA consent must be given before the game starts (issue #1865). Sight
+      // via noop tells us whether #consent-accept is still tappable: it hides
+      // once consent is granted (and may not exist on older pages).
+      if (event === undefined) {
+        return { state, action: Action.noop };
+      }
+      if (event.name === "idle") {
+        if (!event.url.startsWith(getGameHomeUrl())) {
+          return { state: States.initialize() };
+        }
+        const sightData = event.state as SightLike | undefined;
+        if (sightData?.consentRequired === true) {
+          return {
+            state,
+            action: Action.clickByElementId("consent-accept"),
+          };
+        }
+        return { state: toStartPhase(nowMs) };
+      }
+      if (event.name === "result") {
+        // Consent click done → move on to start. On failure stay in consent
+        // with no action so the outer loop re-sights before retrying.
+        if (event.succeeded) {
+          return { state: toStartPhase(nowMs) };
+        }
+        return { state };
+      }
+      return { state };
     }
     case "start": {
       const dwellUntil = state.dwellUntil ?? 0;
@@ -225,6 +265,12 @@ export function stepIdle(
       const screen = sightData?.screen ?? "unknown";
 
       if (screen === "title") {
+        if (sightData?.consentRequired === true) {
+          return {
+            state: { type: "idle", phase: "act" },
+            action: Action.clickByElementId("consent-accept"),
+          };
+        }
         return {
           state: { type: "idle", phase: "act" },
           action: Action.clickByElementId("btn-start"),

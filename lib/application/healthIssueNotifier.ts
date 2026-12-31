@@ -31,11 +31,14 @@ export interface FormattedHealthIssue {
 }
 
 /** Pure formatting so tests can assert the marker and the alert payload. */
+export const healthIssueMarker = (kind: HealthAlert["kind"]): string =>
+  `${HEALTH_ISSUE_MARKER_PREFIX} ${kind} -->`;
+
 export const formatHealthIssue = (
   alert: HealthAlert,
   options: Pick<HealthIssueNotifierOptions, "runUrl"> = {},
 ): FormattedHealthIssue => {
-  const marker = `${HEALTH_ISSUE_MARKER_PREFIX} ${alert.kind} -->`;
+  const marker = healthIssueMarker(alert.kind);
   const runLine =
     options.runUrl === undefined ? "" : `\n\nRun: ${options.runUrl}`;
   return {
@@ -98,6 +101,46 @@ const parseIssueNumber = (output: string): number | undefined => {
   return Number.isFinite(number) ? number : undefined;
 };
 
+const listOpenIssues = async (
+  gh: GhCommand,
+  repo: string,
+): Promise<ListedIssue[]> => {
+  const listed = await gh([
+    "issue",
+    "list",
+    "--repo",
+    repo,
+    "--state",
+    "open",
+    "--limit",
+    "100",
+    "--json",
+    "number,body",
+  ]);
+  return JSON.parse(listed.stdout) as ListedIssue[];
+};
+
+const findOpenIssueWithMarker = async (
+  gh: GhCommand,
+  repo: string,
+  marker: string,
+): Promise<number | undefined> => {
+  const issues = await listOpenIssues(gh, repo);
+  return issues.find((issue) => (issue.body ?? "").includes(marker))?.number;
+};
+
+const findOpenIssuesWithMarker = async (
+  gh: GhCommand,
+  repo: string,
+  marker: string,
+): Promise<number[]> => {
+  const issues = await listOpenIssues(gh, repo);
+  return issues
+    .filter((issue) => (issue.body ?? "").includes(marker))
+    .map((issue) => issue.number)
+    .filter((number): number is number => typeof number === "number");
+};
+
 /**
  * Build a notifier that reuses an open issue for the same alert kind. Failures
  * are logged, not thrown: the probe result is the source of truth and a broken
@@ -117,34 +160,19 @@ export const createHealthIssueNotifier = (
   return async (alert: HealthAlert): Promise<number | undefined> => {
     const { marker, title, body } = formatHealthIssue(alert, { runUrl });
     try {
-      const listed = await gh([
-        "issue",
-        "list",
-        "--repo",
-        repo,
-        "--state",
-        "open",
-        "--limit",
-        "100",
-        "--json",
-        "number,body",
-      ]);
-      const issues = JSON.parse(listed.stdout) as ListedIssue[];
-      const existing = issues.find((issue) =>
-        (issue.body ?? "").includes(marker),
-      );
-      if (existing?.number !== undefined) {
+      const existingNumber = await findOpenIssueWithMarker(gh, repo, marker);
+      if (existingNumber !== undefined) {
         await gh([
           "issue",
           "comment",
-          String(existing.number),
+          String(existingNumber),
           "--repo",
           repo,
           "--body",
           body,
         ]);
         log.log?.(
-          `[INFO] commented on the existing health issue #${existing.number}`,
+          `[INFO] commented on the existing health issue #${existingNumber}`,
         );
         return undefined;
       }
@@ -175,5 +203,116 @@ export const createHealthIssueNotifier = (
       );
       return undefined;
     }
+  };
+};
+
+export interface HealthIssueCommenterOptions {
+  repo?: string;
+  /** Marker of the alert kind whose open issue should receive the comment. */
+  marker: string;
+  gh?: GhCommand;
+  log?: Pick<Console, "log" | "warn" | "error">;
+}
+
+export interface HealthIssueResolverOptions {
+  repo?: string;
+  runUrl?: string;
+  gh?: GhCommand;
+  log?: Pick<Console, "log" | "warn" | "error">;
+}
+
+/**
+ * Attach a follow-up note to the open health issue carrying `marker`.
+ *
+ * Used when remote recovery fails after the incident issue has been opened
+ * (issue #1847): the diagnosis has to land on the incident itself, otherwise
+ * an operator or auto-drive only sees a raw SSH error in the workflow log.
+ * Failures are logged, not thrown, so a broken notification path never masks
+ * the recovery error.
+ */
+export const createHealthIssueCommenter = (
+  options: HealthIssueCommenterOptions,
+): ((body: string) => Promise<void>) => {
+  const repo = options.repo ?? process.env.GH_REPO ?? "";
+  const gh = options.gh ?? defaultGh;
+  const log = options.log ?? console;
+  return async (body: string): Promise<void> => {
+    try {
+      const issueNumber = await findOpenIssueWithMarker(
+        gh,
+        repo,
+        options.marker,
+      );
+      if (issueNumber === undefined) {
+        log.warn?.(
+          "[WARN] no open health issue found for the recovery diagnosis",
+        );
+        return;
+      }
+      await gh([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        body,
+      ]);
+      log.log?.(
+        `[INFO] commented the recovery diagnosis on health issue #${issueNumber}`,
+      );
+    } catch (error) {
+      log.error?.(
+        "[ERROR] failed to comment on the health issue:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+};
+
+/**
+ * Close open health issues for the given alert kind. Only issues carrying the
+ * stable stream-health marker are touched, so unrelated issues are never
+ * closed. Failures are logged, not thrown: a broken close path must not turn a
+ * healthy check into an incident.
+ */
+export const createHealthIssueResolver = (
+  options: HealthIssueResolverOptions = {},
+): ((kind: HealthAlert["kind"]) => Promise<number[]>) => {
+  const repo = options.repo ?? process.env.GH_REPO ?? "";
+  const runUrl = resolveRunUrl(options);
+  const gh = options.gh ?? defaultGh;
+  const log = options.log ?? console;
+  return async (kind: HealthAlert["kind"]): Promise<number[]> => {
+    const marker = healthIssueMarker(kind);
+    const closed: number[] = [];
+    try {
+      const issueNumbers = await findOpenIssuesWithMarker(gh, repo, marker);
+      for (const issueNumber of issueNumbers) {
+        const comment = [
+          `The stream-health check passed for \`${kind}\`; closing this issue.`,
+          runUrl === undefined ? "" : `\nRun: ${runUrl}`,
+        ]
+          .join("")
+          .trim();
+        await gh([
+          "issue",
+          "close",
+          String(issueNumber),
+          "--repo",
+          repo,
+          "--comment",
+          comment,
+        ]);
+        closed.push(issueNumber);
+        log.log?.(`[INFO] closed resolved health issue #${issueNumber}`);
+      }
+    } catch (error) {
+      log.error?.(
+        "[ERROR] failed to close a resolved health issue:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    return closed;
   };
 };

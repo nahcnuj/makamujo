@@ -20,6 +20,11 @@
 import { execFile } from "node:child_process";
 import type { RemoteCommand } from "./remoteHealthCheck";
 import { buildSshArgs } from "./remoteHealthCheck";
+import {
+  type ConfirmationEvidence,
+  isIntermittentCollapse,
+  isWarmupSignature,
+} from "./streamHealthConfirmation";
 
 /**
  * How long after the most recent app-unit (re)start a delivered-picture
@@ -49,21 +54,53 @@ export interface AppUnitRestartState {
 export interface RestartWarmupEvidence {
   nowMs: number;
   units: readonly AppUnitRestartState[];
+  /** Details of the failed `scripts/check-stream.ts` measurement, if available. */
+  checkEvidence?: ConfirmationEvidence;
 }
 
 /**
- * True only when the whole app stack is active again and at least one unit
- * entered active inside the warm-up window.
+ * True only when the whole app stack is active again, at least one unit
+ * entered active inside the warm-up window, and the failed measurement itself
+ * looks like warm-up.
  *
  * An inactive unit is not warm-up: that is a `service-down` incident and must
  * stay reportable. A missing activation time is unknown, not a fresh restart,
  * so it also falls through to reporting. Fail-open is deliberate: deferring a
  * real incident is worse than one extra issue.
+ *
+ * The measured picture also has to look like warm-up (issue #1880): on
+ * 2026-12-30 the in-process watchdog kept restarting the broken stack every
+ * ~30 s while the delivered picture was a total 0/0 fps black screen, so the
+ * activation timestamp was always inside this 3-minute window. Deferring on
+ * the restart timestamp alone hid a real outage for over two hours. A
+ * collapsed black screen, silence or a stalled clock is not an encoder ramp
+ * (the same decision {@link isWarmupSignature} uses for confirmation), so it
+ * is reported and recovered even right after a restart.
+ *
+ * An intermittent total collapse is also not warm-up (issues #1886, #1869,
+ * #1892): a picture averaging >= 5 changed fps but dropping to 0 changed
+ * frames for a whole one-second bucket in both regions is the unstable
+ * composite that preceded a full black screen. The confirmer already refuses
+ * to defer that signature; the restart-timestamp gate must agree, otherwise a
+ * watchdog/CD restart loop keeps the stack "recently restarted" and hides the
+ * outage.
  */
 export const shouldDeferStreamCheck = (
   evidence: RestartWarmupEvidence,
   warmupWindowMs: number = RESTART_WARMUP_WINDOW_MS,
 ): boolean => {
+  if (
+    evidence.checkEvidence !== undefined &&
+    !isWarmupSignature(evidence.checkEvidence)
+  ) {
+    return false;
+  }
+  if (
+    evidence.checkEvidence !== undefined &&
+    isIntermittentCollapse(evidence.checkEvidence)
+  ) {
+    return false;
+  }
   if (evidence.units.length === 0) return false;
   let latestRestartMs = Number.NEGATIVE_INFINITY;
   for (const unit of evidence.units) {

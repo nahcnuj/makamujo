@@ -8,6 +8,10 @@ After=makamujo-screen.service makamujo-pipewire.service
 Wants=makamujo-screen.service
 Requires=makamujo-pipewire.service
 PartOf=makamujo-pipewire.service
+# Must recover unattended; a default start-limit burst would leave the
+# unit inactive after quick crashes (reported as service-down by health check).
+# RestartSec already throttles the loop.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -23,7 +27,7 @@ Environment=PULSE_RUNTIME_PATH=/run/user/0/pulse
 ExecStart=/bin/sh -lc "cd '/opt/src/makamujo' && NODE_ENV=production /root/.bun/bin/bun '/opt/src/makamujo/bin/x/browser.ts'"
 StandardOutput=journal
 StandardError=journal
-Restart=on-failure
+Restart=always
 RestartSec=5s
 MemoryAccounting=yes
 MemoryHigh=1G

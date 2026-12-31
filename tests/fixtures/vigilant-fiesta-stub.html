@@ -17,24 +17,48 @@
     <p id="result-score">Score: 0</p>
     <button type="button" id="btn-retry">もう一度</button>
   </div>
+  <footer id="site-footer">
+    <button type="button" id="consent-accept">同意する</button>
+  </footer>
   <script>
     (() => {
-      let score = 0;
+      let numerator = 0;
       let drops = 0;
+      const denominator = 4;
+      const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+      const formatFraction = (n, d) => {
+        const g = gcd(Math.abs(n), d);
+        n /= g;
+        d /= g;
+        return d === 1 ? String(n) : `${n}/${d}`;
+      };
+      const scoreText = () => formatFraction(numerator, denominator);
       const title = document.getElementById("screen-title");
       const playing = document.getElementById("screen-playing");
       const result = document.getElementById("result-overlay");
       const scoreEl = document.getElementById("score");
       const resultScore = document.getElementById("result-score");
+      const accept = document.getElementById("consent-accept");
 
       const show = (el) => { el.hidden = false; el.removeAttribute("hidden"); };
       const hide = (el) => { el.hidden = true; el.setAttribute("hidden", ""); };
+
+      try {
+        if (window.localStorage.getItem("analytics_consent") === "granted") {
+          hide(accept);
+        }
+      } catch {}
+
+      accept.addEventListener("click", () => {
+        try { window.localStorage.setItem("analytics_consent", "granted"); } catch {}
+        hide(accept);
+      });
 
       document.getElementById("btn-start").addEventListener("click", () => {
         hide(title);
         hide(result);
         show(playing);
-        score = 0;
+        numerator = 0;
         drops = 0;
         scoreEl.textContent = "Score: 0";
         document.getElementById("game-container").focus();
@@ -44,7 +68,7 @@
         hide(result);
         hide(title);
         show(playing);
-        score = 0;
+        numerator = 0;
         drops = 0;
         scoreEl.textContent = "Score: 0";
         document.getElementById("game-container").focus();
@@ -55,13 +79,13 @@
         if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(e.key)) return;
         e.preventDefault();
         drops += 1;
-        score = drops * 10;
-        scoreEl.textContent = `Score: ${score}`;
+        numerator = drops;
+        scoreEl.textContent = `Score: ${scoreText()}`;
         // After a few drops, force game over (deterministic for agent harness).
         if (drops >= 3) {
           hide(playing);
           show(result);
-          resultScore.textContent = `Score: ${score}`;
+          resultScore.textContent = `Score: ${(numerator / denominator).toFixed(2)} (${scoreText()})`;
         }
       });
     })();

@@ -11,7 +11,10 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Action } from "automated-gameplay-transmitter";
-import { getGameHomeUrl } from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
+import {
+  getGameHomeUrl,
+  sight,
+} from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
 import { solver } from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver";
 
 process.env.VIGILANT_FIESTA_FREE_TALK_MS = "80";
@@ -69,43 +72,8 @@ afterAll(async () => {
   delete process.env.VIGILANT_FIESTA_FREE_TALK_MS;
 });
 
-type ScreenState = {
-  screen: "title" | "playing" | "result" | "unknown";
-  score: number;
-  level: number;
-};
-
-const readScreenState = (
-  page: import("playwright").Page,
-): Promise<ScreenState> =>
-  page.evaluate(() => {
-    const isVisible = (el: HTMLElement | null) =>
-      !!el && !el.hasAttribute("hidden");
-    let screen: ScreenState["screen"] = "unknown";
-    if (isVisible(document.getElementById("screen-title"))) screen = "title";
-    else if (isVisible(document.getElementById("result-overlay")))
-      screen = "result";
-    else if (isVisible(document.getElementById("screen-playing")))
-      screen = "playing";
-    const textOf = (el: HTMLElement | null) =>
-      (el?.innerText || el?.textContent || "").trim();
-    const scoreText =
-      screen === "result"
-        ? textOf(document.getElementById("result-score")) ||
-          textOf(document.getElementById("score"))
-        : textOf(document.getElementById("score"));
-    return {
-      screen,
-      score: Number.parseInt(
-        (scoreText.match(/Score:\s*([\d,]+)/i)?.[1] ?? "NaN").replaceAll(
-          ",",
-          "",
-        ),
-        10,
-      ),
-      level: 1,
-    };
-  });
+const readScreenState = (page: import("playwright").Page) =>
+  page.evaluate(sight);
 
 const applyAction = async (
   page: import("playwright").Page,
@@ -130,17 +98,7 @@ const applyAction = async (
     }
     if (action.name === "click" && action.target.type === "id") {
       const id = action.target.id;
-      await page.evaluate((elementId) => {
-        const el = document.getElementById(elementId);
-        if (!el) throw new Error(`missing #${elementId}`);
-        el.dispatchEvent(
-          new MouseEvent("click", {
-            bubbles: true,
-            cancelable: true,
-            view: window,
-          }),
-        );
-      }, id);
+      await page.locator(`#${id}`).first().click({ timeout: 5_000 });
       if (id === "btn-start" || id === "btn-retry") {
         const playing = await page.evaluate(() => {
           const el = document.getElementById("screen-playing");
@@ -186,7 +144,10 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         let sawPress = false;
         let sawRetry = false;
         let sawStart = false;
+        let sawConsent = false;
+        let consentBeforeStart = false;
         let sawResultScreen = false;
+        let resultScoreRational: string | undefined;
         let returnedToPlayingAfterRetry = false;
         let sawOpen = false;
 
@@ -196,6 +157,14 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
           const action = next.value as Action.Action;
 
           if (action.name === "open") sawOpen = true;
+          if (
+            action.name === "click" &&
+            (action as { target?: { id?: string } }).target?.id ===
+              "consent-accept"
+          ) {
+            sawConsent = true;
+            if (!sawStart) consentBeforeStart = true;
+          }
           if (
             action.name === "click" &&
             (action as { target?: { id?: string } }).target?.id === "btn-start"
@@ -213,7 +182,10 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
           if (action.name === "noop") {
             await applyAction(page, action);
             const state = await readScreenState(page);
-            if (state.screen === "result") sawResultScreen = true;
+            if (state.screen === "result") {
+              sawResultScreen = true;
+              resultScoreRational = state.scoreRational;
+            }
             if (sawRetry && state.screen === "playing") {
               returnedToPlayingAfterRetry = true;
             }
@@ -223,7 +195,8 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
               sawRetry &&
               returnedToPlayingAfterRetry &&
               sawPress &&
-              sawStart
+              sawStart &&
+              sawConsent
             ) {
               break;
             }
@@ -235,11 +208,78 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         }
 
         expect(sawOpen).toBe(true);
+        expect(sawConsent).toBe(true);
+        expect(consentBeforeStart).toBe(true);
         expect(sawStart).toBe(true);
         expect(sawPress).toBe(true);
         expect(sawResultScreen).toBe(true);
+        expect(resultScoreRational).toBe("3/4");
         expect(sawRetry).toBe(true);
         expect(returnedToPlayingAfterRetry).toBe(true);
+        expect(await page.locator("#consent-accept").isHidden()).toBe(true);
+        expect(
+          await page.evaluate(() =>
+            window.localStorage.getItem("analytics_consent"),
+          ),
+        ).toBe("granted");
+      } finally {
+        await page.close();
+      }
+    },
+    60_000,
+  );
+
+  itWithChromium(
+    "does not click the hidden consent button again after reload once consented",
+    async () => {
+      if (!browser) {
+        throw new Error("browser missing despite itWithChromium registration");
+      }
+
+      const page = await browser.newPage();
+      try {
+        // Grant consent once so it persists in localStorage, then reload.
+        await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+        await page.locator("#consent-accept").click({ timeout: 5_000 });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        expect(await page.locator("#consent-accept").isHidden()).toBe(true);
+
+        const gen = solver({ type: "initialize" });
+        // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+        let event: any;
+        let consentClicks = 0;
+        let reachedPlaying = false;
+
+        for (let i = 0; i < 30; i++) {
+          const next = event === undefined ? gen.next() : gen.next(event);
+          if (next.done) break;
+          const action = next.value as Action.Action;
+
+          if (action.name === "noop") {
+            await applyAction(page, action);
+            const state = await readScreenState(page);
+            if (state.screen === "playing") {
+              reachedPlaying = true;
+              break;
+            }
+            event = { name: "idle", url: baseUrl, state };
+            continue;
+          }
+
+          if (
+            action.name === "click" &&
+            (action as { target?: { id?: string } }).target?.id ===
+              "consent-accept"
+          ) {
+            consentClicks += 1;
+          }
+
+          const ok = await applyAction(page, action);
+          event = { name: "result", succeeded: ok, action };
+        }
+
+        expect(consentClicks).toBe(0);
+        expect(reachedPlaying).toBe(true);
       } finally {
         await page.close();
       }

@@ -30,26 +30,26 @@
     "lint": "biome check --error-on-warnings ."
   },
   "dependencies": {
-    "@playwright/browser-chromium": "^1.65.2",
+    "@playwright/browser-chromium": "^1.66.1",
     "automated-gameplay-transmitter": "^0.6.4",
-    "bun": "^1.4.5",
+    "bun": "^1.5.0",
     "bun-plugin-tailwind": "^0.1.2",
-    "hono": "4.13.27",
-    "playwright": "^1.65.2",
+    "hono": "4.13.28",
+    "playwright": "^1.66.1",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
-    "@playwright/test": "^1.65.2",
+    "@biomejs/biome": "2.6.12",
+    "@playwright/test": "^1.66.1",
     "@types/bun": "latest",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.12",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "mermaid": "12.4.1",
     "react": "^19.3.1",
-    "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2"
   }
 }

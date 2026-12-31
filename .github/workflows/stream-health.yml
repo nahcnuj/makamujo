@@ -90,6 +90,15 @@ jobs:
           REMOTE_RECOVERY_SERVICES: ${{ steps.probe.outputs.inactive_services }}
         run: bun bin/remote-restart-units.ts
 
+      - name: Close resolved reachability health issues
+        if: steps.probe.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          HEALTH_RESOLVE_KINDS: ssh-unreachable,service-down
+        run: bun bin/resolve-health-issues.ts
+
       - name: Dispatch auto-drive for a new health issue
         if: steps.probe.outputs.issue_number != ''
         continue-on-error: true
@@ -129,6 +138,17 @@ jobs:
           printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
+      - name: Capture tailnet peer state for recovery diagnostics
+        id: tailnet
+        # Best effort only: a failed status call must not mask the stream check.
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          status_path="${RUNNER_TEMP}/tailnet-status.json"
+          if timeout 20 tailscale status --json > "${status_path}"; then
+            echo "status_path=${status_path}" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Install dependencies
         run: bun ci
 
@@ -163,12 +183,17 @@ jobs:
       # restarted the units (issue #1820): the warm-up guard above only exists
       # in the workflow revision the run was created from, so it cannot cover
       # that race. When the failed picture still has the warm-up signature
-      # (audio and media clock advancing, a non-black picture below 24 fps),
-      # wait out the warm-up window and measure again. Only a second unhealthy
-      # picture files an incident; a recovered one writes skip=true so the
-      # workflow reports and restarts nothing. A picture that is still below the
-      # fps floor but measurably improving (issue #1822: 1 -> 5 fps over the
-      # wait) is also skipped: restarting would put the encoder back at the
+      # (audio and media clock advancing, a picture below 24 fps that was seen
+      # changing frames), wait out the warm-up window and measure again. The
+      # check's blackScreen flag comes from an empty one-second bucket, not from
+      # luminance, so it does not rule out a still-changing picture (issue
+      # #1828: min 0/0 but 1.2 / 0.9 average fps); a picture averaging 0 fps in
+      # both regions is a real black screen and is reported at once. Only a
+      # second unhealthy picture files an incident; a recovered one writes
+      # skip=true so the workflow reports and restarts nothing. A picture that
+      # is still below the fps floor but measurably improving (issue #1822:
+      # 1 -> 5 fps over the wait), or still producing frames too slowly to be a
+      # collapse, is also skipped: restarting would put the encoder back at the
       # start of the same ramp, so the next 15-minute check decides instead.
       # An absent output (including a failed confirm step) keeps the incident,
       # so flat and real outages stay visible.
@@ -180,6 +205,15 @@ jobs:
         # confirmation writes nothing, so the incident is still reported.
         timeout-minutes: 7
         run: bun bin/confirm-stream-health.ts
+
+      - name: Close resolved stream-unhealthy issues
+        if: steps.stream-check.outcome != 'failure' || steps.confirm.outputs.recovered == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          HEALTH_RESOLVE_KINDS: stream-unhealthy
+        run: bun bin/resolve-health-issues.ts
 
       - name: Report an unhealthy stream to humans
         id: report
@@ -205,6 +239,12 @@ jobs:
           VPS_SSH_HOST: ${{ secrets.VPS_SSH_HOST }}
           VPS_SSH_USER: ${{ secrets.VPS_SSH_USER }}
           VPS_SSH_KEY_PATH: /home/runner/.ssh/id_deploy
+          TAILNET_STATUS_PATH: ${{ steps.tailnet.outputs.status_path }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        # A blocked recovery (e.g. a Tailscale SSH policy denial) comments its
+        # diagnosis on the incident issue so the real blocker is not buried in
+        # the workflow log (issue #1847).
         run: bun bin/remote-recover-stream.ts
 
       - name: Dispatch auto-drive for a new health issue

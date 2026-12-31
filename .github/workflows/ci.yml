@@ -311,7 +311,10 @@ jobs:
             set -e
             apt-get clean || true
             rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* 2>/dev/null || true
-            rm -rf /root/.cache /root/.npm 2>/dev/null || true
+            rm -rf /root/.npm 2>/dev/null || true
+            # Keep ms-playwright: deleting it forces a ~340 MiB Chromium
+            # re-download in the overlay step on every single rtmps run.
+            find /root/.cache -mindepth 1 -maxdepth 1 ! -name ms-playwright -exec rm -rf -- {} + 2>/dev/null || true
             rm -rf /opt/src/makamujo/.git 2>/dev/null || true
             rm -rf /tmp/* /var/tmp/* /var/log/* 2>/dev/null || true
           '
@@ -321,7 +324,10 @@ jobs:
         run: |
           set -euo pipefail
           docker commit --no-pause makamujo makamujo:prod
-          docker save makamujo:prod | gzip -1 > makamujo-provisioned.tar
+          # actions/cache already compresses the saved archive with zstdmt.
+          # An extra single-threaded gzip -1 pass makes both saving and
+          # docker load on restore noticeably slower.
+          docker save makamujo:prod -o makamujo-provisioned.tar
 
       - name: Save provisioned image to cache
         if: steps.provisioned-image-cache.outputs.cache-hit != 'true'
@@ -383,14 +389,9 @@ jobs:
             echo "Overlay page was not ready before starting OBS" >&2
             exit 1
           fi
-          docker compose exec -T makamujo systemctl start makamujo-obs.service
-          sleep 30
-          for _ in $(seq 1 30); do
-            if docker compose exec -T makamujo systemctl is-active --quiet makamujo-screen.service; then
-              break
-            fi
-            sleep 1
-          done
+          # No need to start OBS here: the next step stops it to apply the
+          # local RTMPS endpoint and starts it again, and the VRT cases poll
+          # for a stable 1280x720 frame themselves.
 
       - name: Point the reproduced OBS at the local RTMPS endpoint
         run: |
@@ -485,4 +486,4 @@ jobs:
         if: always()
         run: |
           rm -f "${GITHUB_WORKSPACE}/ca.pem" makamujo-provisioned.tar
-          docker compose down -v --remove-orphans || true
+          docker compose down -t 0 -v --remove-orphans || true

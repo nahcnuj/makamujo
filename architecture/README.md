@@ -248,9 +248,11 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - CDP 接続は Playwright 同梱の `ws` が `node:http` の client `upgrade`
   イベントに依存するため、Bun 1.4.5 以上を要求する。1.4.5 未満は 101 の
   直後にソケットを閉じる（[oven-sh/bun#32526](https://github.com/oven-sh/bun/issues/32526)）。
-  デプロイは `ansible/playbooks/tasks/ensure_bun.yml` で初期構築と CD の
-  両方からこの下限を検証し、`bin/x/reserve.ts` も古い Bun では CDP 接続を
-  試す前にアップグレードを促す（単体起動へは落ちない）。
+  さらに jsdom 31.1 以降の単体テストは Bun 1.5.0 の
+  `undici.interceptors.decompress` を要求するため、プロジェクト全体の下限は
+  Bun 1.5.0 である。デプロイは `ansible/playbooks/tasks/ensure_bun.yml` で
+  初期構築と CD の両方からこの下限を検証し、`bin/x/reserve.ts` も古い Bun
+  では CDP 接続を試す前にアップグレードを促す（単体起動へは落ちない）。
 - **noVNC の停止はビューア（x11vnc / websockify）だけに閉じる。** 表示 `:11`
   を所有する `makamujo-login-xvfb.service` に
   `PartOf=makamujo-novnc.service` を付けない。付けると reserve や
@@ -413,17 +415,46 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `workflow_dispatch`）。`bin/remote-health-check.ts` が Tailscale 経由で SSH と
   アプリ unit（`screen` / `browser` / `obs`）の `is-active` を調べ、
   `ssh-unreachable` / `service-down` を通知する。`service-down`（SSH は通るが
-  unit が inactive）のときは、`bin/remote-restart-units.ts` が対象 unit だけを
-  SSH 経由で `systemctl restart` し、次の 15 分周期も同じ条件なら再試行する。
+  unit が inactive）のときは、`bin/remote-restart-units.ts` が共有前提
+  (`makamujo-xvfb.service` / `makamujo-pipewire.service`) の failed 状態を
+  消して起動してから対象の app unit だけを SSH 経由で `systemctl restart` し、
+  次の 15 分周期も同じ条件なら再試行する。アプリ三連は pipewire に
+  `Requires=` / `PartOf=` で結ばれており、pipewire が start-limit burst で
+  `failed` に落ちると三つまとめて inactive になるため（2026-12-30 の #1874）、
+  `makamujo-pipewire.service` は `StartLimitIntervalSec=0` で再試行を続ける。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
   `ssh-unreachable` は raw error だけでは「電源か Tailscale か sshd か」を
   切り分けられないので、`composition/sshFailureDiagnosis.ts` が
   `banner-timeout` / `tcp-timeout` / `dns-failure` / `authentication` /
-  `host-key` を分類して、次に確認すべきことを alert detail に添える。
-  workflow が `tailscale status --json` を best effort で拾い、
+  `host-key` / `tailnet-policy` を分類して、次に確認すべきことを alert detail
+  に添える。workflow が `tailscale status --json` を best effort で拾い、
   peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
+  `tailnet-policy` は CI が `tag:ci` で参加し `-i` のデプロイ鍵を
+  Tailscale SSH が無視するため、tailnet ACL で `tag:ci` を許可するか
+  ホスト側で `tailscale set --ssh=false` にして sshd の鍵認証へ戻す案を出す
+  （2026-12-26 の #1851、#1853 で再発）。`tailscale status --json` の
+  `SSH` フィールドも peer 状態として読み、ノードが Tailscale SSH を
+  広告中かどうかと次の一手を診断に出す。SSH が拒否されている間は CD が
+  Ansible を流せない（鶏と卵）ため、初回の `tailscale set --ssh=false` は
+  ホストコンソールか tailnet ACL の変更で行い、復旧後は
+  `ansible/playbooks/tasks/ensure_tailscale_ssh_off.yml` を
+  `0_tailscale.yml` と CD の `2_makamujo.yml` の両方で実行して
+  Tailscale SSH が再び有効化されないようにする（導入確認は
+  `ansible.builtin.command` がシェル builtin の `command -v` を実行できず
+  全 task を黙って飛ばしていたため `tailscale version` に修正）。CD だけでは SSH が拒否
+  されている間の再有効化を防げない（鶏と卵）ため、同じ task が
+  `etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備し、
+  ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を掛けて
+  外部回復が再び塞がらないようにする（2026-12-30 の #1861 は
+  黒画面の外部回復がこの遮断で止まった）。`delivered-stream` job も
+  `tailscale status --json` を best effort で拾い、
+  `composition/tailnetPeer.ts` 経由で回復失敗コメントに peer 状態を添える。
+  恒久的な SSH 認証拒否
+  （`tailnet-policy` / `authentication` / `host-key` / `dns-failure`）は
+  `composition/sshFailureDiagnosis.ts` の `isPermanentSshFailure` で
+  初回で打ち切り、同じエラーを 3 回試行しない。
 - `lib/application/healthIssueNotifier.ts` が同じ種類の異常について既存の
   open issue にコメントし、無ければ 1 件だけ作る（マーカーで dedupe）。
   監視は 15 分ごとに失敗するので、単純に issue を作ると同じ障害で何十件も
@@ -433,6 +464,11 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `.github/workflows/stream-health.yml` がその出力を見て
   `gh workflow run auto-drive.yml` で auto-drive を起動する。既存 issue への
   コメントだけのときは番号を出さないので dispatch しない（同じ障害で重複起動しない）。
+  健診が pass したときは `bin/resolve-health-issues.ts`（`healthIssueNotifier.ts` の
+  `createHealthIssueResolver`）が、`<!-- makamujo-health-alert: <kind> -->` マーカーを
+  持つ open issue だけをコメント付きで close する（stream-health が作った issue 以外は
+  閉じない）。reachability pass では `ssh-unreachable` / `service-down`、
+  `stream-check` pass または再測定で回復（`recovered=true`）では `stream-unhealthy` を閉じる。
   `bin/remote-recover-stream.ts` は外部健診が `stream-check` で異常を検知した
   たびに走る（新規 issue のときだけではない）。いちどの再起動で戻らない停止も
   次の 15 分周期で再度回復を試みられる。スクリプト自身が、音声と media clock
@@ -445,7 +481,15 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   だけを即時の回復に使う。unit 列は watchdog の deepest rung と同じで、
   `composition/streamRecovery.ts` が判定と SSH コマンドの組み立てを純関数にする。
   配信サーバは末尾（watchdog は自プロセス内なので最後にしか触れないが、SSH 経路
-  では安全に再起動できる）。ただし CD や回復でアプリ unit を起動し直した直後は
+  では安全に再起動できる）。SSH の認可拒否（`tailnet-policy` /
+  `authentication` / `host-key` / `dns-failure`）はどの unit でも同じ経路で
+  繰り返されるため最初の拒否で打ち切り、`composition/sshFailureDiagnosis.ts`
+  と同じ分類で回復ログと `stream-unhealthy` の issue へ診断をコメントする
+  （2026-12-27 04:36 の #1847 では黒画面の検知は正しかったが、外部回復が
+  Tailscale SSH の ACL 拒否で止まっていた）。`delivered-stream` job でも
+  `tailscale status --json` を best effort で取得し、拒否時のコメントに
+  peer の online / Tailscale SSH 広告状態を添える。ただし CD や回復でアプリ unit を
+  起動し直した直後は
   新しい OBS / ブラウザが立ち上がる途中で 24 fps に届かず、音声と media clock だけ
   が進む「暖機中の低 fps」になる（2026-12-18 01:50 の #1815 は CD が unit を
   起動して 25 秒後に測った 9〜14 fps を異常と誤検知し、そのまま再起動を重ねた）。
@@ -454,7 +498,14 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   せず次の 15 分周期に送る（`bin/check-stream-warmup.ts` が `defer=true` を書き、
   `.github/workflows/stream-health.yml` が report / recover を抑止する）。
   読み取りに失敗したときは `defer` を書かず従来どおり報告する（本当の異常を
-  隠さない）。ただし workflow 定義は run が作られた時点の default branch から
+  隠さない）。ただし 2026-12-30 の #1880 では、プロセス内 watchdog が壊れた
+  合成を 30 秒ごとに再起動し続けたため unit の起動時刻がつねに 3 分以内に
+  更新され、両領域とも 0/0.1 fps の真っ黒な配信なのに 2 時間以上 `defer=true`
+  で外部への報告と回復が止まった。`shouldDeferStreamCheck` は failed check の
+  測定値も受け取り、`isWarmupSignature` が暖機でないと判定する崩壊・無音・
+  再生位置停止・測定不能なら直近再起動があっても延期しない（結果が読めない
+  ときも報告側へ倒す）。暖機の低 fps（#1815 / #1828）は従来どおり延期する。
+  ただし workflow 定義は run が作られた時点の default branch から
   固定的に読まれるので、マージ直前に作られた scheduled run にはこの step が
   入らない。2026-12-18 19:09 の #1820 は d96e1f7 のマージ 14 秒前に作られた
   run が、CD で起動し直した直後の 5 fps（音声と media clock は進行）を測って
@@ -480,6 +531,27 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   平均 fps が読めない / 0 近傍に崩れた測定は改善でも生存でもないので
   即報告する（fail-open）。再測定が結果を書き直さなかったときは、元の結果を
   二手目として読まない（元のファイルは報告用に残す）。
+  2026-12-20 03:21 の #1828 は `blackScreen=true` だったが、最小 fps が 0 なだけで
+  平均は 1.2 / 0.9 fps で両領域ともフレームの変化が測れていた（真っ黒なら平均も
+  0）。`check-stream.ts` の `blackScreen` は 1 秒バケットの最小値から付くフラグで
+  輝度の測定ではないため、`streamHealthConfirmation.ts` の
+  `isWarmupSignature` / `isSlowButAliveWarmup` が「平均 0.5 fps 以上の変化が両領域
+  で測れている」場合だけ暖機として再測定へ回す。再測定で回復／まだ描画があるなら
+  `skip=true` で延期し、平均が 0 に崩れた本当の黒画面は即報告する。
+  ただし「平均が読める」こと自体は生存の証拠にならない（2026-12-30 の #1869）。
+  15:49 回の再測定は両領域とも最小 0 / 平均 18.3・18.7 fps
+  （`blackScreen=true`）で、1 秒まるごと絵が消える瞬間が健全なフレームの間に
+  混じっていたのに、平均が上がっていたため「改善中」として 15 分延期され、
+  21 分後に真っ黒へ崩れた。暖機のランプは最小と平均が一緒に上がるのに対し、
+  高平均かつ両領域の最小が 0 の窓は composite が間欠的に消えている故障である。
+  `isIntermittentCollapse`（両領域の最小 0 かつ平均 5 fps 以上）に当たる再測定は
+  `isRecoveringWarmup` / `isSlowButAliveWarmup` の延期対象から外し、即報告と
+  外部回復へ回す（`shouldDeferStreamCheck` も同じ判定で再起動直後の延期を止める）。
+  2026-12-31 の #1892 では 15:17 の 17.5 / 19.2 fps に対し 15:20 の再測定が
+  最小 0/0・平均 6.8 / 7.2 fps へ落ちていたのに、当初の 10 fps 基準を下回って
+  「遅いが生存」と延期され、その後の延期を経て 15:55 に 0 / 0 fps の真っ黒へ
+  崩れた。5 fps なら #1828 の 1.2 / 0.9 fps（本当に遅い静止）は守りつつ、
+  健全なバーストと全停止が混じる中間帯の間欠崩壊を即検知できる。
 - SSH・systemctl・`gh`・webhook の呼び出しはすべてポート（差し替え口）に閉じ、
   `composition/remoteHealthCheck.test.ts` / `lib/application/*.test.ts` が
   実プロセス・実ネットワーク抜きで分岐を固定する。CI で検証でき、
@@ -542,6 +614,12 @@ issue が作られないように `continue-on-error` を使う）。
   （2026-12-16）ため、`isAmbiguousStaticPicture` に当たる静止は回復の根拠にせず
   ログだけ残す。黒画面・フレーム未描画・再生無応答など描画/再生自体が壊れている
   静止は曖昧でないので従来どおり回復する。
+  ただし「曖昧」は本当に止まった絵（エンコードノイズ・点滅カーソル程度の
+  2 fps 以下の微動）に限る（2026-12-30 の #1863）。2 fps を超えて実際に
+  動いているのに 24 fps に届かない非黒の窓は、正当なメニューではなく
+  劣化した配信（`isDegradedPictureMotion`）なので、`DEGRADED_CYCLES_REQUIRED`
+  （2 窓）連続で観測したら回復ラングへ渡す。12/30 は 2〜23 fps の劣化が
+  ほぼ終日続いた末に真っ黒へ崩れたので、崩れる前に composite を作り直す。
 
   **なぜ 2026-12-16 は回復しなかったか（再発防止の結論）**: 12:45 回以降見えて
   いたのは非黒のメニュー静止だったので、上の判定は「曖昧」として回復を止めた。
@@ -675,7 +753,7 @@ issue が作られないように `continue-on-error` を使う）。
   （`makamujo-browser.service`）は再起動するたびに開いていたページを失う
   （`bin/x/browser.ts` の自動再起動、停止監視からのセッション終了、このラングの
   再起動）。そのページを開き直すのは配信エージェント側
-  （`lib/Agent/GameplayApplicationService.ts`）の責務で、
+  （`lib/Agent/index.ts` の `MakaMujo`）の責務で、
   ブラウザセッションが（再）接続したときの `initialized` 状態を合図に、
   ソルバを作り直して最初の action（`open`）を返す。放任するとソルバは
   `initialized` を通常の sight として受け取って鍵を押すだけで、ゲームは戻らない:
@@ -940,8 +1018,8 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 | Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                                                                                                                                                        | 済（Basic auth 純関数含む） |
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
-| Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
 | エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`（承認 UI は残作業）                                                                                                                                                                                              | 中核・配線済み              |
+| Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
 
 ## 関連
 

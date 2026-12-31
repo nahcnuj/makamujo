@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep Tailscale SSH disabled so sshd handles CI deploy keys
+After=tailscaled.service
+Wants=tailscaled.service
+ConditionPathExists=/usr/bin/tailscale
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/tailscale set --ssh=false

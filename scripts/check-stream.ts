@@ -1,6 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
+import {
+  parseWatchPageProgram,
+  type WatchPageProgram,
+} from "../lib/domain/broadcasting/watchPageProgram";
 
 const WATCH_PAGE_URL = "https://live.nicovideo.jp/watch/user/14171889";
 const CHECK_DURATION_MS = 10_000;
@@ -223,6 +227,10 @@ export interface CheckResult {
     gameAvgFps?: number;
     /** True when the sampled picture was completely black (0 FPS on both regions). */
     blackScreen?: boolean;
+    /** Embedded program status (`ON_AIR`, `ENDED`, ...), when readable. */
+    programStatus?: string;
+    /** Set when judgement was skipped because no program was on air. */
+    skippedReason?: string;
     pageTitle?: string;
     pageUrl?: string;
   };
@@ -242,6 +250,102 @@ export function formatJst(date: Date): string {
     })
     .replace(/\//g, "-");
 }
+
+/** Milliseconds of the Japan Standard Time (UTC+9) offset. */
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+/** Matches the scheduled-start suffix nicovideo puts in watch page titles. */
+const SCHEDULED_START_TITLE_PATTERN =
+  /(\d{4})\/(\d{1,2})\/(\d{1,2})\([^)]*\)\s*(\d{1,2}):(\d{2})\s*開始/;
+/**
+ * Tolerance for skew between the runner clock and nicovideo's schedule.
+ * A start time in the next minute is not proof that the program is off air.
+ */
+export const PROGRAM_START_SKEW_TOLERANCE_MS = 60_000;
+
+/**
+ * Parse the `YYYY/MM/DD(...) H:MM開始` suffix of a nicovideo watch page title
+ * into epoch milliseconds (the title times are JST).
+ *
+ * The channel watch URL used by the check keeps that suffix even before the
+ * reserved program goes on air, so it identifies a scheduled start without
+ * needing the program page's embedded JSON.
+ */
+export const parseScheduledStartJst = (
+  pageTitle: string,
+): number | undefined => {
+  const match = SCHEDULED_START_TITLE_PATTERN.exec(pageTitle);
+  if (match === null) return undefined;
+  const [, yearText, monthText, dayText, hourText, minuteText] = match;
+  if (
+    yearText === undefined ||
+    monthText === undefined ||
+    dayText === undefined ||
+    hourText === undefined ||
+    minuteText === undefined
+  ) {
+    return undefined;
+  }
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  if (
+    !Number.isInteger(year) ||
+    year < 1000 ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12 ||
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > 31 ||
+    !Number.isInteger(hour) ||
+    hour < 0 ||
+    hour > 23 ||
+    !Number.isInteger(minute) ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return undefined;
+  }
+  const utcMs = Date.UTC(year, month - 1, day, hour, minute) - JST_OFFSET_MS;
+  return Number.isFinite(utcMs) ? utcMs : undefined;
+};
+
+/** What the watch page says about whether a program should be on air. */
+export interface ProgramAirState {
+  /** Watch page title, carrying the reserved start time. */
+  pageTitle?: string;
+  /** Embedded program status (`ON_AIR`, `ENDED`, `STANDBY`, ...). */
+  status?: string;
+  /** Embedded program start time in epoch milliseconds, when readable. */
+  startTimeMs?: number;
+}
+
+/**
+ * True when the watch page proves no live program should be playing yet (or
+ * anymore), so a player that never started is not a delivered-stream fault.
+ *
+ * Issue #1843: a scheduled check at 04:20 JST opened the watch page for a
+ * program starting at 4:30 JST. No live player existed yet, so playback never
+ * started and the check filed a stream-unhealthy issue and dispatched
+ * auto-drive. An explicit non-`ON_AIR` embedded status, or a scheduled start
+ * still in the future past the skew tolerance, makes that window recognizable.
+ * Missing signals fail closed (return false) so a genuinely broken player is
+ * still reported.
+ */
+export const isProgramNotOnAir = (
+  state: ProgramAirState,
+  nowMs: number,
+): boolean => {
+  if (state.status === "ON_AIR") return false;
+  if (state.status !== undefined && state.status.length > 0) return true;
+  const startMs =
+    state.startTimeMs ?? parseScheduledStartJst(state.pageTitle ?? "");
+  return (
+    startMs !== undefined && startMs > nowMs + PROGRAM_START_SKEW_TOLERANCE_MS
+  );
+};
 
 export function isAudioPlaying(
   decodedBytesStart: number,
@@ -1425,6 +1529,25 @@ async function measureAfterAdvertisements(
   return measurePlayback(page);
 }
 
+/** Read the watch page's embedded program metadata, when present. */
+async function readWatchPageProgram(
+  page: Page,
+): Promise<WatchPageProgram | undefined> {
+  const rawProps = await page
+    .evaluate(
+      () =>
+        document.querySelector("#embedded-data")?.getAttribute("data-props") ??
+        null,
+    )
+    .catch(() => null);
+  if (rawProps === null) return undefined;
+  try {
+    return parseWatchPageProgram(JSON.parse(rawProps));
+  } catch {
+    return undefined;
+  }
+}
+
 async function checkStream(): Promise<CheckResult> {
   const timestampJst = formatJst(new Date());
   const phenomena: string[] = [];
@@ -1466,12 +1589,46 @@ async function checkStream(): Promise<CheckResult> {
     details.pageTitle = await page.title().catch(() => "");
     details.pageUrl = page.url();
 
+    const watchPageProgram = await readWatchPageProgram(page);
+    if (watchPageProgram?.status !== undefined) {
+      details.programStatus = watchPageProgram.status;
+    }
+    const programAirState: ProgramAirState = {
+      pageTitle: details.pageTitle,
+      status: watchPageProgram?.status,
+      startTimeMs:
+        watchPageProgram?.startTime !== undefined
+          ? watchPageProgram.startTime * 1000
+          : undefined,
+    };
+    const skipIfNotOnAir = (): CheckResult | undefined => {
+      if (!isProgramNotOnAir(programAirState, Date.now())) return undefined;
+      console.log(
+        `[INFO] Program is not on air (status=${programAirState.status ?? "unknown"}, title=${details.pageTitle}); skipping stream health judgement`,
+      );
+      return {
+        ok: true,
+        timestampJst,
+        phenomena: [],
+        details: { ...details, skippedReason: "program-not-on-air" },
+      };
+    };
+
+    // A reserved program that has not started (or has already ended) has no
+    // delivered picture to judge (issue #1843). Skip before waiting for a
+    // player so the pre-air window does not file a false stream-unhealthy
+    // incident and dispatch auto-drive.
+    const skippedBeforePlayback = skipIfNotOnAir();
+    if (skippedBeforePlayback !== undefined) return skippedBeforePlayback;
+
     await page.waitForSelector("video", { timeout: 30_000 });
 
     await startPlayback(page);
 
     const video = await page.$("video");
     if (!video) {
+      const skippedWithoutVideo = skipIfNotOnAir();
+      if (skippedWithoutVideo !== undefined) return skippedWithoutVideo;
       phenomena.push("ビデオ要素が見つかりません");
       return { ok: false, timestampJst, phenomena, details };
     }
@@ -1496,6 +1653,11 @@ async function checkStream(): Promise<CheckResult> {
         phenomena.push("広告が終了せず配信画面を確認できませんでした");
         return { ok: false, timestampJst, phenomena, details };
       }
+      const skippedWithoutPlayback = skipIfNotOnAir();
+      if (skippedWithoutPlayback !== undefined) return skippedWithoutPlayback;
+      console.log(
+        `[INFO] Playback did not start (found=${playback.state.found}, paused=${playback.state.paused}, readyState=${playback.state.readyState}, videoWidth=${playback.state.videoWidth}, currentTime=${playback.state.currentTime})`,
+      );
       phenomena.push("映像の再生が始まりませんでした");
       return { ok: false, timestampJst, phenomena, details };
     }
@@ -1542,6 +1704,8 @@ async function checkStream(): Promise<CheckResult> {
           phenomena.push("広告が終了せず配信画面を確認できませんでした");
           return { ok: false, timestampJst, phenomena, details };
         }
+        const skippedAfterReload = skipIfNotOnAir();
+        if (skippedAfterReload !== undefined) return skippedAfterReload;
         phenomena.push("映像の再生が始まりませんでした");
         return { ok: false, timestampJst, phenomena, details };
       }

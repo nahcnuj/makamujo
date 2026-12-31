@@ -100,6 +100,20 @@ export interface PictureMotion {
 export const PICTURE_STILL_FPS_THRESHOLD = 24;
 
 /**
+ * 非黒の窓で「正当な静止画」と見なせる changed fps の上限。
+ *
+ * メニュー / タイトル / リザルト待ちのような本当に止まった画面でも、エンコード
+ * ノイズや点滅するカーソルで 1 fps 前後の微動が出ることがある。いっぽう
+ * 2026-12-30 の #1863 では、配信映像が 2〜23 fps でゆっくり動き続ける
+ * 「劣化した絵」がほぼ終日続き、やがて真っ黒に崩れた。外部の健康チェックは
+ * 24 fps 未満を異常として検知し続けていたのに、watchdog は非黒かつわずかに
+ * 動く窓をすべて「曖昧なメニュー静止」とみなして回復を差し控えていた。
+ * ここを 2 fps に分けることで、ノイズ程度の微動は従来どおり守りつつ、
+ * はっきり動いているのに遅い劣化映像は回復の根拠にできる。
+ */
+export const AMBIGUOUS_STILL_MAX_CHANGED_FPS = 2;
+
+/**
  * この平均輝度（0–255）以下のフレームを「真っ黒」とみなす。黒画面でも
  * エンコードノイズで数値が 0 にならないため、完全な 0 ではなく余裕を持たせる。
  */
@@ -207,13 +221,21 @@ export const isUnresponsivePlaybackMotion = (motion: PictureMotion): boolean =>
  *
  * そのため、この「曖昧な静止」は自動回復の根拠にしない（ログのみ）。一方、
  * 黒画面・フレーム未描画・再生無応答など描画/再生自体が壊れている静止は曖昧で
- * なく、従来どおり回復対象にする。
+ * なく、従来どおり回復対象にする。さらに、非黒でも 2 fps を超えて実際に
+ * 動いている窓は「止まったメニュー」ではなく「遅すぎる配信」（#1863）なので
+ * 曖昧に数えず、回復ラングへ進める。
  */
 export const isAmbiguousStaticPicture = (motion: PictureMotion): boolean => {
   const sampledFrames = motion.sampledFrames ?? 0;
+  const windowSeconds = motion.windowMs / 1000;
+  const changedFps =
+    windowSeconds > 0
+      ? motion.changedFrames / windowSeconds
+      : Number.POSITIVE_INFINITY;
   return (
     sampledFrames >= 2 &&
     motion.comparedFrames >= 5 &&
+    changedFps <= AMBIGUOUS_STILL_MAX_CHANGED_FPS &&
     !isPictureBlack(motion) &&
     !motion.tainted &&
     !motion.sawAdvertisement
@@ -264,6 +286,21 @@ export const judgePictureMotion = (
   const changedFps = motion.changedFrames / windowSeconds;
   return changedFps < PICTURE_STILL_FPS_THRESHOLD ? "still" : "moving";
 };
+
+/**
+ * 非黒で、止まってはいないが健全な 24 fps に届いていない劣化映像か。
+ *
+ * メニュー静止（曖昧）と真っ黒 / フレーム未描画（明確な故障）の間の、
+ * 「ゆっくり動き続ける崩れかけの絵」を指す。2026-12-30 はこの状態が長く
+ * 続いた末に黒画面へ落ちた（#1863）ので、単発の揺れで再起動しないよう
+ * 複数窓連続で観測してから回復ラングへ渡す（watchdog 側で数える）。
+ */
+export const isDegradedPictureMotion = (motion: PictureMotion): boolean =>
+  (motion.sampledFrames ?? 0) >= 2 &&
+  motion.comparedFrames >= 5 &&
+  judgePictureMotion(motion) === "still" &&
+  !isPictureBlack(motion) &&
+  !isAmbiguousStaticPicture(motion);
 
 /** 広告かどうかの判定に要る、ページ上の 1 つの `<video>` の状態。 */
 export interface WatchPageVideoState {

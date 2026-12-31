@@ -8,6 +8,7 @@ import {
 } from "../lib/domain/broadcasting/CompositeFreezePolicy";
 import {
   type BroadcastFreezeWatchdogOptions,
+  DEGRADED_CYCLES_REQUIRED,
   measureWithTimeout,
   RECOVERY_SERVICES,
   resolveBroadcastFreezeWatchdogEnv,
@@ -32,6 +33,18 @@ const still: PictureMotion = {
   tainted: false,
   sawAdvertisement: false,
   clockAdvancedSeconds: 3,
+};
+
+/** 非黒だが 5 fps しか動かない劣化映像（#1863 の崩れかけの状態）。 */
+const degraded: PictureMotion = {
+  comparedFrames: 60,
+  changedFrames: 15,
+  windowMs: 3_000,
+  tainted: false,
+  sawAdvertisement: false,
+  clockAdvancedSeconds: 3,
+  sampledFrames: 60,
+  blackFrames: 0,
 };
 
 /**
@@ -168,6 +181,38 @@ describe("startBroadcastFreezeWatchdog", () => {
     });
     const watchdog = startBroadcastFreezeWatchdog(options);
     await waitTick();
+    await waitTick();
+    await waitTick();
+    await waitTick();
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual([]);
+  });
+
+  it("recovers a slowly animating non-black picture before it collapses to black", async () => {
+    // 2026-12-30 (#1863): 外部の健康チェックは 2〜23 fps の劣化映像を繰り返し
+    // 異常と判定していたが、非黒でわずかに動くため watchdog はメニュー静止と
+    // みなして回復を差し控えていた。連続した劣化窓を回復の根拠にする。
+    expect(DEGRADED_CYCLES_REQUIRED).toBe(2);
+    const options = createWatcherOptions(
+      [degraded, degraded, moving, degraded, degraded],
+      { intervalMs: 5, config: { cyclesRequired: 1, recoveryCooldownMs: 0 } },
+    );
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let i = 0; i < 5; i++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual(["obs", "obs"]);
+  });
+
+  it("does not recover on a single degraded window that recovers on its own", async () => {
+    const options = createWatcherOptions([degraded, moving, moving], {
+      intervalMs: 5,
+      config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
+    });
+    const watchdog = startBroadcastFreezeWatchdog(options);
     await waitTick();
     await waitTick();
     await waitTick();

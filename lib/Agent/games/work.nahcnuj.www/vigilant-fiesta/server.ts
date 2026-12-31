@@ -33,6 +33,7 @@ export type SightRawData = {
   title: string;
   selectedText: string;
   timestamp: number;
+  consentRequired: boolean;
 };
 
 const parseHudNumber = (text: string, label: string): number => {
@@ -41,17 +42,74 @@ const parseHudNumber = (text: string, label: string): number => {
   return Number.parseInt(matched[1].replaceAll(",", ""), 10);
 };
 
-export const buildSightResult = (data: SightRawData): State => ({
-  screen: data.screen,
-  score: parseHudNumber(data.scoreText, "Score"),
-  level: parseHudNumber(data.levelText, "Level"),
-  scoreText: data.scoreText,
-  levelText: data.levelText,
-  url: data.url,
-  title: data.title,
-  selectedText: data.selectedText,
-  timestamp: data.timestamp,
-});
+/**
+ * Parse the HUD score as an exact rational (fraction or decimal) plus a numeric
+ * approximation. The result screen shows "Score: 0.33 (1/3)"; the parenthesized
+ * fraction is authoritative because the decimal is rounded for display.
+ */
+const parseHudScore = (
+  text: string,
+): { score: number; scoreRational?: string } => {
+  const matched = text.match(/Score\s*:\s*(.+)/i);
+  const raw = matched?.[1]?.trim();
+  if (!raw) return { score: Number.NaN };
+  const paren = raw.match(/\(\s*([^)]+)\)/);
+  const token = (
+    paren?.[1] ??
+    raw.match(/-?[\d,]+(?:\s*\/\s*\d+)?(?:\.\d+)?/)?.[0] ??
+    ""
+  ).replaceAll(/[\s,]/g, "");
+  const slash = token.indexOf("/");
+  let numerator: bigint;
+  let denominator: bigint;
+  if (slash >= 0) {
+    const n = token.slice(0, slash);
+    const d = token.slice(slash + 1);
+    if (!/^-?\d+$/.test(n) || !/^\d+$/.test(d) || d === "0") {
+      return { score: Number.NaN };
+    }
+    numerator = BigInt(n);
+    denominator = BigInt(d);
+  } else {
+    const decimal = token.match(/^(-?\d+)(?:\.(\d+))?$/);
+    if (!decimal?.[1]) return { score: Number.NaN };
+    const digits = decimal[2] ?? "";
+    const sign = decimal[1].startsWith("-") ? -1n : 1n;
+    numerator = sign * BigInt(decimal[1].replace("-", "") + digits);
+    denominator = 10n ** BigInt(digits.length);
+  }
+  let x = numerator < 0n ? -numerator : numerator;
+  let y = denominator;
+  while (y !== 0n) {
+    const rest = x % y;
+    x = y;
+    y = rest;
+  }
+  const divisor = x === 0n ? 1n : x;
+  const n = numerator / divisor;
+  const d = denominator / divisor;
+  return {
+    score: Number(n) / Number(d),
+    scoreRational: d === 1n ? String(n) : `${n}/${d}`,
+  };
+};
+
+export const buildSightResult = (data: SightRawData): State => {
+  const { score, scoreRational } = parseHudScore(data.scoreText);
+  return {
+    screen: data.screen,
+    score,
+    ...(scoreRational !== undefined ? { scoreRational } : {}),
+    level: parseHudNumber(data.levelText, "Level"),
+    scoreText: data.scoreText,
+    levelText: data.levelText,
+    url: data.url,
+    title: data.title,
+    selectedText: data.selectedText,
+    timestamp: data.timestamp,
+    consentRequired: data.consentRequired,
+  };
+};
 
 /**
  * Browser-side sight. Must stay self-contained for page.evaluate().
@@ -97,15 +155,69 @@ export const sight = (): State => {
       : textOf(document.getElementById("score"));
   const levelText = textOf(document.getElementById("level"));
 
+  // #consent-accept is hidden once GA consent is granted; it is visible while
+  // consent is pending (or declined) and tappable before starting the game.
+  const consentRequired = isVisible(document.getElementById("consent-accept"));
+
   const parseHudNumber = (text: string, label: string): number => {
     const matched = text.match(new RegExp(`${label}\\s*:\\s*([\\d,]+)`, "i"));
     if (!matched?.[1]) return Number.NaN;
     return Number.parseInt(matched[1].replaceAll(",", ""), 10);
   };
 
+  // Self-contained copy of parseHudScore for page.evaluate() (no closures).
+  const parseHudScore = (
+    text: string,
+  ): { score: number; scoreRational?: string } => {
+    const matched = text.match(/Score\s*:\s*(.+)/i);
+    const raw = matched?.[1]?.trim();
+    if (!raw) return { score: Number.NaN };
+    const paren = raw.match(/\(\s*([^)]+)\)/);
+    const token = (
+      paren?.[1] ??
+      raw.match(/-?[\d,]+(?:\s*\/\s*\d+)?(?:\.\d+)?/)?.[0] ??
+      ""
+    ).replaceAll(/[\s,]/g, "");
+    const slash = token.indexOf("/");
+    let numerator: bigint;
+    let denominator: bigint;
+    if (slash >= 0) {
+      const n = token.slice(0, slash);
+      const d = token.slice(slash + 1);
+      if (!/^-?\d+$/.test(n) || !/^\d+$/.test(d) || d === "0") {
+        return { score: Number.NaN };
+      }
+      numerator = BigInt(n);
+      denominator = BigInt(d);
+    } else {
+      const decimal = token.match(/^(-?\d+)(?:\.(\d+))?$/);
+      if (!decimal?.[1]) return { score: Number.NaN };
+      const digits = decimal[2] ?? "";
+      const sign = decimal[1].startsWith("-") ? -1n : 1n;
+      numerator = sign * BigInt(decimal[1].replace("-", "") + digits);
+      denominator = 10n ** BigInt(digits.length);
+    }
+    let x = numerator < 0n ? -numerator : numerator;
+    let y = denominator;
+    while (y !== 0n) {
+      const rest = x % y;
+      x = y;
+      y = rest;
+    }
+    const divisor = x === 0n ? 1n : x;
+    const n = numerator / divisor;
+    const d = denominator / divisor;
+    return {
+      score: Number(n) / Number(d),
+      scoreRational: d === 1n ? String(n) : `${n}/${d}`,
+    };
+  };
+
+  const { score, scoreRational } = parseHudScore(scoreText);
   return {
     screen,
-    score: parseHudNumber(scoreText, "Score"),
+    score,
+    ...(scoreRational !== undefined ? { scoreRational } : {}),
     level: parseHudNumber(levelText, "Level"),
     scoreText,
     levelText,
@@ -113,6 +225,7 @@ export const sight = (): State => {
     title: document.title,
     selectedText: document.getSelection()?.toString() ?? "",
     timestamp: Date.now(),
+    consentRequired,
   };
 };
 

@@ -3,9 +3,11 @@
 # node:http's client `upgrade` event on a 101 response. Bun releases before the
 # node:http client rewrite tear the socket down after the handshake, so
 # bin/x/reserve.ts cannot attach to the resident comment browser
-# (https://github.com/oven-sh/bun/issues/32526). Keep the deployed runtime at
-# least at the version pinned by package.json, both for initial provisioning and
-# for CD, because the installer used to run only when Bun was missing.
+# (https://github.com/oven-sh/bun/issues/32526). jsdom 31.1+ additionally needs
+# Bun 1.5.0's undici.interceptors.decompress in unit tests. Keep the deployed
+# runtime at least at the version pinned by package.json, both for initial
+# provisioning and for CD, because the installer used to run only when Bun was
+# missing.
 - name: Install unzip (required by Bun installer)
   ansible.builtin.apt:
     name: unzip
@@ -24,7 +26,7 @@
       {{
         bun_version.rc != 0
         or ((bun_version.stdout | default('') | trim) | length) == 0
-        or (bun_version.stdout | default('') | trim) is version('1.4.5', '<')
+        or (bun_version.stdout | default('') | trim) is version('1.5.0', '<')
       }}
 
 - name: Install or upgrade Bun via official installer
@@ -49,16 +51,16 @@
   register: bun_verify
   changed_when: false
 
-- name: Require a Bun version that can attach to Chromium over CDP
+- name: Require a Bun version that supports Playwright and jsdom
   ansible.builtin.assert:
     that:
-      - (bun_verify.stdout | trim) is version('1.4.5', '>=')
+      - (bun_verify.stdout | trim) is version('1.5.0', '>=')
     fail_msg: >-
-      Bun {{ bun_verify.stdout | trim }} is too old; >= 1.4.5 is required for
-      Playwright connectOverCDP (bin/x/reserve.ts).
+      Bun {{ bun_verify.stdout | trim }} is too old; >= 1.5.0 is required for
+      Playwright connectOverCDP (bin/x/reserve.ts) and jsdom 31.1+ unit tests.
     success_msg: >-
-      Bun {{ bun_verify.stdout | trim }} (>= 1.4.5) supports Playwright
-      connectOverCDP.
+      Bun {{ bun_verify.stdout | trim }} (>= 1.5.0) supports Playwright
+      connectOverCDP and jsdom 31.1+ unit tests.
 
 - name: Show bun version
   ansible.builtin.debug:

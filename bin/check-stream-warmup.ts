@@ -17,17 +17,39 @@
  * unset so the workflow reports as before: hiding a real incident is worse
  * than an extra issue.
  */
-import { appendFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createRemoteUnitRestartReader,
   RESTART_WARMUP_WINDOW_MS,
   shouldDeferStreamCheck,
 } from "../composition/restartWarmup";
+import type { ConfirmationEvidence } from "../composition/streamHealthConfirmation";
 import { defaultSshKeyPath } from "../composition/streamRecovery";
 
 const env = process.env;
 const host = env.VPS_SSH_HOST;
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const resultPath = join(repoRoot, "stream-check-result.json");
+
+/**
+ * Read the failed check's measured picture so a collapsed screen is not
+ * deferred just because a watchdog restart loop keeps resetting the unit
+ * activation timestamps (issue #1880). An unreadable or missing result is
+ * treated as an empty measurement, which fails open to reporting.
+ */
+const readCheckEvidence = (): ConfirmationEvidence => {
+  if (!existsSync(resultPath)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(resultPath, "utf8")) as {
+      details?: ConfirmationEvidence;
+    };
+    return parsed.details ?? {};
+  } catch {
+    return {};
+  }
+};
 
 const resolveGithubOutputPath = (
   raw: string | undefined,
@@ -65,7 +87,8 @@ const readUnitRestartStates = createRemoteUnitRestartReader({
 try {
   const units = await readUnitRestartStates();
   const nowMs = Date.now();
-  if (shouldDeferStreamCheck({ nowMs, units })) {
+  const checkEvidence = readCheckEvidence();
+  if (shouldDeferStreamCheck({ nowMs, units, checkEvidence })) {
     console.log(
       `[INFO] the app stack was restarted within the last ${Math.round(RESTART_WARMUP_WINDOW_MS / 1000)}s; deferring the delivered-stream incident until the next check`,
     );
