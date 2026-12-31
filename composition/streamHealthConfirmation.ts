@@ -42,6 +42,16 @@
  * black screen. {@link isIntermittentCollapse} keeps that signature out of the
  * deferral predicates so the next 15-minute cycle is not spent on a known
  * unstable composite.
+ *
+ * Issue #1892: the same intermittent collapse also occurs with mid-range
+ * averages. On 2026-12-31 the 15:17 check (17.5 / 19.2 avg fps, min 4 / 4) was
+ * confirmed at 15:20 with `videoMinFps=0, videoAvgFps=6.8, gameMinFps=0,
+ * gameAvgFps=7.2, blackScreen=true`. Both averages fell below the original
+ * 10 fps cutoff, so `isSlowButAliveWarmup` deferred it as a slow ramp; two more
+ * deferrals later the picture collapsed to 0 / 0 fps at 15:55. Lowering the
+ * cutoff to 5 fps catches empty one-second buckets in both regions alongside
+ * healthy bursts without misclassifying the uniformly slow #1828 picture
+ * (1.2 / 0.9 fps).
  */
 
 import type { DeliveredStreamEvidence } from "./streamRecovery";
@@ -223,18 +233,24 @@ export const isSlowButAliveWarmup = (
  * composite is losing the entire picture for a second at a time between healthy
  * bursts, which is the signature that preceded the full black collapse in
  * #1869 (15:49 confirmation: `videoMinFps=0, videoAvgFps=18.3,
- * gameMinFps=0, gameAvgFps=18.7, blackScreen=true`).
+ * gameMinFps=0, gameAvgFps=18.7, blackScreen=true`) and #1892 (15:20
+ * confirmation: `videoMinFps=0, videoAvgFps=6.8, gameMinFps=0,
+ * gameAvgFps=7.2, blackScreen=true`). Five fps is well above the 0.5 fps noise
+ * floor ({@link FRAME_PRODUCING_MIN_AVG_FPS}) and above the genuinely slow
+ * #1828 picture (1.2 / 0.9 fps), while catching the mid-range averages that
+ * the original 10 fps cutoff mistakenly deferred.
  */
-export const INTERMITTENT_COLLAPSE_MIN_AVG_FPS = 10;
+export const INTERMITTENT_COLLAPSE_MIN_AVG_FPS = 5;
 
 /**
  * True when a measurement shows the whole picture intermittently disappearing
  * rather than ramping up slowly.
  *
- * Both regions must have a zero one-second bucket (`minFps === 0`) *and* a high
- * window average. A low average with a zero bucket is the slow/low-avg picture
- * already covered by {@link isSlowButAliveWarmup}; missing or negative values
- * fail closed (return false) so only this measured signature is excluded.
+ * Both regions must have a zero one-second bucket (`minFps === 0`) *and* a
+ * window average of at least {@link INTERMITTENT_COLLAPSE_MIN_AVG_FPS}. A low
+ * average with a zero bucket is the slow/low-avg picture already covered by
+ * {@link isSlowButAliveWarmup}; missing or negative values fail closed (return
+ * false) so only this measured signature is excluded.
  */
 export const isIntermittentCollapse = (
   evidence: ConfirmationEvidence,
