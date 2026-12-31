@@ -22,6 +22,7 @@ import type { RemoteCommand } from "./remoteHealthCheck";
 import { buildSshArgs } from "./remoteHealthCheck";
 import {
   type ConfirmationEvidence,
+  isIntermittentCollapse,
   isWarmupSignature,
 } from "./streamHealthConfirmation";
 
@@ -75,6 +76,13 @@ export interface RestartWarmupEvidence {
  * collapsed black screen, silence or a stalled clock is not an encoder ramp
  * (the same decision {@link isWarmupSignature} uses for confirmation), so it
  * is reported and recovered even right after a restart.
+ *
+ * An intermittent total collapse is also not warm-up (issue #1886 / #1869): a
+ * picture averaging >= 10 changed fps but dropping to 0 changed frames for a
+ * whole one-second bucket in both regions is the unstable composite that
+ * preceded a full black screen. The confirmer already refuses to defer that
+ * signature; the restart-timestamp gate must agree, otherwise a watchdog/CD
+ * restart loop keeps the stack "recently restarted" and hides the outage.
  */
 export const shouldDeferStreamCheck = (
   evidence: RestartWarmupEvidence,
@@ -83,6 +91,12 @@ export const shouldDeferStreamCheck = (
   if (
     evidence.checkEvidence !== undefined &&
     !isWarmupSignature(evidence.checkEvidence)
+  ) {
+    return false;
+  }
+  if (
+    evidence.checkEvidence !== undefined &&
+    isIntermittentCollapse(evidence.checkEvidence)
   ) {
     return false;
   }
