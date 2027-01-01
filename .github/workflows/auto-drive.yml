@@ -15,10 +15,11 @@ on:
         type: number
 
 permissions:
+  actions: write
   contents: write
   issues: write
+  packages: read
   pull-requests: write
-  actions: write
 
 jobs:
   auto-drive:
