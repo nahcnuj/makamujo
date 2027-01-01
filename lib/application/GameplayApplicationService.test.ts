@@ -1,37 +1,33 @@
 import { describe, expect, it } from "bun:test";
 import type { Action, State } from "automated-gameplay-transmitter";
-import { MakaMujo, type TalkModel, type TTS } from ".";
-import { getGameHomeUrl } from "./games/work.nahcnuj.www/vigilant-fiesta/server";
+import { getGameHomeUrl } from "../Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
+import { AgentSession } from "./AgentSession";
+import { GameplayApplicationService } from "./GameplayApplicationService";
 
 type Solve = (state: State) => Action.Action;
-
-const stubTalkModel: TalkModel = {
-  generate: () => "",
-  learn: () => {},
-  unlearn: () => {},
-  toJSON: () => "{}",
-};
-
-const stubTts: TTS = {
-  speech: async () => {},
-};
 
 /**
  * ブラウザ IPC を受け取るだけのハーネス。`solve` はブラウザセッションから
  * 届く状態をそのまま流し込む口。
  */
 const createHarness = () => {
+  const session = new AgentSession();
   let solve: Solve | undefined;
-  const agent = new MakaMujo(stubTalkModel, stubTts, {
-    createGameReceiver: (receive) => {
+  const service = new GameplayApplicationService(
+    session,
+    () => true,
+    () => undefined,
+    undefined,
+    undefined,
+    (receive) => {
       solve = receive;
     },
-  });
-  agent.play("VigilantFiesta");
+  );
+  service.play("VigilantFiesta");
   if (solve === undefined) {
     throw new Error("the browser receiver was not created");
   }
-  return { agent, solve };
+  return { session, solve };
 };
 
 const openAction = { name: "open", url: getGameHomeUrl() } as const;
@@ -71,7 +67,7 @@ const advanceThroughConsentAndStart = (
   return started;
 };
 
-describe("MakaMujo gameplay browser session restarts", () => {
+describe("GameplayApplicationService browser session restarts", () => {
   it("opens the game when the browser session connects", () => {
     const { solve } = createHarness();
     expect(solve({ name: "initialized" })).toEqual(openAction);
@@ -124,7 +120,7 @@ describe("MakaMujo gameplay browser session restarts", () => {
   });
 
   it("enriches sight with exact rational best scores", () => {
-    const { agent, solve } = createHarness();
+    const { session, solve } = createHarness();
     solve({ name: "initialized" });
     const opened = solve({ name: "initialized" });
     const started = advanceThroughConsentAndStart(solve, opened);
@@ -140,7 +136,7 @@ describe("MakaMujo gameplay browser session restarts", () => {
         level: 1,
       },
     });
-    expect(agent.playing?.state.sessionBest).toBe("1/3");
-    expect(agent.playing?.state.allTimeBest).toBeDefined();
+    expect(session.playing?.state.sessionBest).toBe("1/3");
+    expect(session.playing?.state.allTimeBest).toBeDefined();
   });
 });
