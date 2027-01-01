@@ -333,11 +333,11 @@ describe("createRedirectToHomeHandler", () => {
 });
 
 describe("createClickByElementId", () => {
-  const makeLocatorLike = (onClick: () => void) => {
+  const makeLocatorLike = (onClick: (opts?: { timeout?: number }) => void) => {
     const locator = {
       first: () => locator,
-      click: async (_opts?: { timeout?: number }) => {
-        onClick();
+      click: async (opts?: { timeout?: number }) => {
+        onClick(opts);
       },
     };
     return locator;
@@ -346,11 +346,13 @@ describe("createClickByElementId", () => {
   it("should click the element matching the given ID", async () => {
     let clickedSelector = "";
     let clicked = false;
+    let receivedTimeout: number | undefined;
     const page = {
       locator: (selector: string) => {
         clickedSelector = selector;
-        return makeLocatorLike(() => {
+        return makeLocatorLike((opts) => {
           clicked = true;
+          receivedTimeout = opts?.timeout;
         });
       },
     };
@@ -359,6 +361,7 @@ describe("createClickByElementId", () => {
 
     expect(clickedSelector).toBe("#bigCookie");
     expect(clicked).toBeTrue();
+    expect(receivedTimeout).toBe(10_000);
   });
 
   it("should use first() so that duplicate IDs do not cause a strict mode error", async () => {

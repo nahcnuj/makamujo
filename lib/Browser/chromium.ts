@@ -1073,9 +1073,12 @@ type ClickablePageLike = {
 /**
  * Returns a function that clicks the first element matching the given ID selector,
  * even when multiple elements in the DOM share the same `id` attribute.
+ *
+ * The timeout leaves room for the game's post-gameover ad wait (the retry
+ * button stays disabled until the ad is shown or a ~4s fallback fires).
  */
 export const createClickByElementId =
   (page: ClickablePageLike) =>
   async (id: string): Promise<void> => {
-    await page.locator(`#${id}`).first().click({ timeout: 5_000 });
+    await page.locator(`#${id}`).first().click({ timeout: 10_000 });
   };
