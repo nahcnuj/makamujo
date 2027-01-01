@@ -40,7 +40,7 @@ export const SSH_FAILURE_GUIDANCE: Record<SshFailureKind, string> = {
   "host-key":
     "the host key changed: check the provider console / Tailscale device list before accepting a new key.",
   "tailnet-policy":
-    "Tailscale SSH denied the connection: Tailscale SSH ignores the -i deploy key. Either grant the CI identity (tag:ci) in the tailnet SSH ACL/policy, or run `tailscale set --ssh=false` from the host console so sshd authenticates with VPS_SSH_PRIVATE_KEY (CD cannot apply 0_tailscale.yml until SSH is restored). Once SSH works again, `makamujo-tailscale-ssh-off.timer` keeps Tailscale SSH disabled locally so the lockout cannot recur.",
+    "Tailscale SSH denied the connection: Tailscale SSH ignores the -i deploy key. Grant the CI identity (tag:ci) in the tailnet SSH ACL/policy; do not disable Tailscale SSH on the host (that aborts Ansible over an active Tailscale SSH session and cuts off Yun). CD keeps it enabled with `tasks/ensure_tailscale_ssh_on.yml`.",
   unknown: "unclassified SSH failure; inspect the raw error below.",
 };
 
@@ -215,7 +215,7 @@ const guidanceFor = (kind: SshFailureKind, peer?: TailnetPeerState): string => {
       peer.ssh === true
         ? "the node still advertises Tailscale SSH, so the tailnet ACL is denying tag:ci"
         : peer.ssh === false
-          ? "the node no longer advertises Tailscale SSH, so check that sshd accepts VPS_SSH_PRIVATE_KEY over the tailnet"
+          ? "the node no longer advertises Tailscale SSH, so check the tailnet ACL and re-enable it with `tailscale set --ssh=true` from the host console"
           : "the tailnet peer is online, so the host is up and this is an SSH ACL/identity denial rather than a power or network failure";
     return `${state}: ${SSH_FAILURE_GUIDANCE["tailnet-policy"]}`;
   }

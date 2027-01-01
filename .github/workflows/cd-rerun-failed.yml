@@ -28,6 +28,19 @@ jobs:
         run: |
           set -euo pipefail
 
+          # A CD retry loop keeps its original head_sha. Once main moves on
+          # (e.g. a fix for the outage the loop itself is causing), rerunning
+          # the old commit re-applies its obsolete playbook: the 2026-12-31
+          # 15:49 service-down incident was a run pinned to 4e4b5982 stopping
+          # the app units over and over without the deploy marker / always
+          # restore that main already had (issue #1910). Superseded failures
+          # are not retryable, so stop the loop quietly.
+          main_sha="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
+          if [ "$SHA" != "$main_sha" ]; then
+            echo "[INFO] CD run ${RUN_ID} targets ${SHA:0:7}, but main is ${main_sha:0:7}; skipping rerun of a superseded commit"
+            exit 0
+          fi
+
           jobs_json="$(gh run view "$RUN_ID" --json jobs)"
           failed_jobs="$(echo "$jobs_json" | jq -r '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')"
           echo "failed jobs: ${failed_jobs:-none}"

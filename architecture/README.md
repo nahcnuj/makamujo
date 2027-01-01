@@ -422,6 +422,32 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   `Requires=` / `PartOf=` で結ばれており、pipewire が start-limit burst で
   `failed` に落ちると三つまとめて inactive になるため（2026-12-30 の #1874）、
   `makamujo-pipewire.service` は `StartLimitIntervalSec=0` で再試行を続ける。
+  一方 CD（`ansible/playbooks/2_makamujo.yml`）が共有前提を再起動する間は、
+  アプリ三連を意図的に `stopped` にしてから起動し直すため、15 分周期の健診が
+  その窓に重なると偽の `service-down` を通知し、`remote-restart-units.ts` の
+  復旧が CD と競合する（2026-12-31 13:21 の #1899）。CD はアプリ停止前に
+  `/run/makamujo-deploy-in-progress` へ Unix epoch を書き、起動完了後に
+  `always` で消す。途中で失敗してアプリ三連が stopped のままになると、
+  停止したままの配信が外部復旧まで真っ黒になり得るため、マーカーを消す前に
+  `always` で三つを `started` に戻し、CD のリトライと健診の復旧が競合しない
+  ようにする（2026-12-31 14:49 の #1906、2026-12-31 の #1908；既に起動中の
+  unit は no-op）。#1908 では Flatpak OBS の Pulse ソケット検証が
+  `PULSE_SERVER` 未設定で `test -S ""` となり 12 回連続で失敗して CD が
+  中断した。Tailscale SSH 経由の Ansible 接続には PAM 由来の
+  `XDG_RUNTIME_DIR` / `PULSE_*` が無いため、playbook の `environment` と
+  検証タスクの双方で `makamujo-obs.service` と同じ
+  `PULSE_SERVER=unix:/run/user/0/pulse/native` / `XDG_RUNTIME_DIR=/run/user/0`
+  を明示する。`composition/remoteHealthCheck.ts` は unit の `is-active` と
+  同じ SSH 往復でこのマーカーを読み、直近 10 分以内の deploy 窓では
+  `service-down` を報告せず復旧も走らせない。マーカーが読めない／古い場合は
+  従来どおり報告する（fail-open）。`/run` は tmpfs なので再起動で stale な
+  マーカーは残らない。
+  さらに、失敗した CD を `cd-rerun-failed.yml` が同じ `head_sha` で延々と
+  再実行すると、main に修正が入った後も古い playbook でアプリ三連を停止し
+  直すため、2026-12-31 15:49 の #1910 のように `service-down` が繰り返し
+  発生する。`cd-rerun-failed.yml` と `cd.yml` の deploy は実行前に
+  `main` の HEAD と run の SHA を比較し、古いコミットなら再実行もデプロイも
+  行わず静かに抜ける。
   `scripts/check-stream.ts` の
   結果は `bin/report-health-incident.ts` が `stream-unhealthy`（無音・静止を含む）
   として通知する。`check-stream.ts` 自身は変更しない（#807）。
@@ -432,23 +458,20 @@ journal だけでなく人間へ届けなければ意味がない。2026-12-16 �
   に添える。workflow が `tailscale status --json` を best effort で拾い、
   peer の online / last seen も同じ alert に載せる（取得失敗は障害にしない）。
   `tailnet-policy` は CI が `tag:ci` で参加し `-i` のデプロイ鍵を
-  Tailscale SSH が無視するため、tailnet ACL で `tag:ci` を許可するか
-  ホスト側で `tailscale set --ssh=false` にして sshd の鍵認証へ戻す案を出す
-  （2026-12-26 の #1851、#1853 で再発）。`tailscale status --json` の
+  Tailscale SSH が無視するため、tailnet ACL で `tag:ci` を許可する案を出す
+  （2026-12-26 の #1851、#1853、2026-12-31 の #1904 で再発）。
+  ホスト側で `tailscale set --ssh=false` にして sshd の鍵認証へ戻す案は
+  出さない：Tailscale SSH 経由の Ansible では `--accept-risk=lose-ssh` が
+  無く `aborted, no changes made` で失敗し、成功しても CI のセッションと
+  ユンのアクセスが切れるため。`tailscale status --json` の
   `SSH` フィールドも peer 状態として読み、ノードが Tailscale SSH を
-  広告中かどうかと次の一手を診断に出す。SSH が拒否されている間は CD が
-  Ansible を流せない（鶏と卵）ため、初回の `tailscale set --ssh=false` は
-  ホストコンソールか tailnet ACL の変更で行い、復旧後は
-  `ansible/playbooks/tasks/ensure_tailscale_ssh_off.yml` を
-  `0_tailscale.yml` と CD の `2_makamujo.yml` の両方で実行して
-  Tailscale SSH が再び有効化されないようにする（導入確認は
-  `ansible.builtin.command` がシェル builtin の `command -v` を実行できず
-  全 task を黙って飛ばしていたため `tailscale version` に修正）。CD だけでは SSH が拒否
-  されている間の再有効化を防げない（鶏と卵）ため、同じ task が
-  `etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備し、
-  ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を掛けて
-  外部回復が再び塞がらないようにする（2026-12-30 の #1861 は
-  黒画面の外部回復がこの遮断で止まった）。`delivered-stream` job も
+  広告中かどうかと次の一手を診断に出す。`0_tailscale.yml` と CD の
+  `2_makamujo.yml` の両方が `ansible/playbooks/tasks/ensure_tailscale_ssh_on.yml`
+  を実行して `tailscale set --ssh=true --accept-risk=lose-ssh` を保ち、
+  旧来の `makamujo-tailscale-ssh-off.timer` / `.service` を停止・削除する
+  （導入確認は `ansible.builtin.command` がシェル builtin の `command -v` を
+  実行できず全 task を黙って飛ばしていたため `tailscale version` に修正）。
+  `delivered-stream` job も
   `tailscale status --json` を best effort で拾い、
   `composition/tailnetPeer.ts` 経由で回復失敗コメントに peer 状態を添える。
   恒久的な SSH 認証拒否

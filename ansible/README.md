@@ -88,7 +88,7 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 | 順  | ファイル             | 役割                                               |
 | --- | -------------------- | -------------------------------------------------- |
 | 0   | `0_bootstrap.yml`    | ベース                                             |
-| 0   | `0_tailscale.yml`    | Tailscale のインストール（SSH は sshd の鍵認証）   |
+| 0   | `0_tailscale.yml`    | Tailscale のインストールと Tailscale SSH 有効化    |
 | 0   | `0_ssh_honeypot.yml` | 旧 SSH honeypot/ban の後始末（削除後に 1 回流す）  |
 | 0   | `0_desktop.yml`      | 配信用 Xvfb `:10` / ログイン用 `:11` / VNC / noVNC |
 | 0   | `0_obs.yml`          | OBS Flatpak                                        |
@@ -98,20 +98,9 @@ python3 -c "import json; k=json.load(open('/opt/src/makamujo/obs-studio/basic/pr
 
 ### Tailscale SSH による CI 拒否の復旧
 
-Tailscale SSH が有効なノードは port 22 を乗っ取り `-i` のデプロイ鍵を
-無視するため、CI（`tag:ci`）が
-`tailscale: tailnet policy does not permit you to SSH to this node`
-で拒否され、CD からこの playbook を流せなくなる（#1851 / #1853）。
-最初の一手はホストコンソール（VPS のコンソール / noVNC）で
-`tailscale set --ssh=false` を実行するか、Tailscale 管理画面の ACL で
-`tag:ci` に SSH を許可すること。その後 SSH が通れば CD
-（`2_makamujo.yml`）が毎回 `tasks/ensure_tailscale_ssh_off.yml` を適用し、
-sshd の鍵認証を維持する（`ansible.builtin.command` では `command -v`
-が使えず全 task が飛んでいたため、導入確認は `tailscale version`）。
-CD は SSH が塞がっている間は流せないため
-（#1851 / #1853 / #1861）、同じ task が
-`etc/systemd/makamujo-tailscale-ssh-off.service` / `.timer` を配備して
-ホスト自身が起動時と 5 分ごとに `tailscale set --ssh=false` を適用する。
+Tailscale SSH は CI（Actions、`tag:ci`）とユンのアクセス経路なので**無効にしない**。拒否されたら tailnet の SSH ACL / ポリシーで `tag:ci` を許可する。ホスト側で `tailscale set --ssh=false` を掛けると、Tailscale SSH 経由の接続では `aborted, no changes made` で Ansible が失敗するかセッションが切れ、ユンの SSH も失われる（#1851 / #1853 / #1904）。
+
+CD（`2_makamujo.yml`）と初期構築（`0_tailscale.yml`）は毎回 `tasks/ensure_tailscale_ssh_on.yml` を適用して `tailscale set --ssh=true --accept-risk=lose-ssh` を保ち、過去のデプロイが配備した `makamujo-tailscale-ssh-off.timer` / `.service` を停止・削除する（`tailscale version` で導入を確認する。`ansible.builtin.command` はシェル builtin の `command -v` を実行できないため）。
 
 ## Bun
 

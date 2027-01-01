@@ -97,7 +97,7 @@ export interface PictureMotion {
 }
 
 /** この changed fps 未満で配信画面を「静止」とみなす。 */
-export const PICTURE_STILL_FPS_THRESHOLD = 24;
+export const PICTURE_STILL_FPS_THRESHOLD = 8; // 2027-01-01: 24fps threshold judged a moving 10fps picture still under load, looping full-stack restarts
 
 /**
  * 非黒の窓で「正当な静止画」と見なせる changed fps の上限。

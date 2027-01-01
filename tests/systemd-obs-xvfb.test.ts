@@ -60,16 +60,23 @@ describe("OBS single-instance guard", () => {
     expect(launchIndex).toBeGreaterThan(guardIndex);
   });
 
-  it("starts the window guard before OBS so a dialog is caught on its first frame", () => {
-    // The single-instance guard keeps the known dialog from opening, but any
-    // other OBS dialog (crash recovery, a runtime error) opens at the centre
-    // of :10 and overlaps the XSHM crop. The window guard moves OBS windows out
-    // of that crop, and must already be running when OBS maps its UI.
+  it("does not start the window guard, because OBS windows cannot reach the capture", () => {
+    // Split-display design: the OBS window (and any dialog it opens) lives on
+    // :11, shared with reserve.ts, while the XSHM source captures :10 via its
+    // advanced "server" setting. A dialog therefore cannot overlap the
+    // broadcast, so the old window guard that moved OBS windows out of the
+    // :10 crop is unnecessary and must not be started.
     const wrapper = readFileSync("bin/x/obs", "utf-8");
-    const windowGuardIndex = wrapper.indexOf("obs-window-guard.ts");
-    const launchIndex = wrapper.indexOf("--geometry");
+    const unit = readFileSync(OBS_UNIT, "utf-8");
 
-    expect(windowGuardIndex).toBeGreaterThanOrEqual(0);
-    expect(launchIndex).toBeGreaterThan(windowGuardIndex);
+    expect(wrapper).not.toContain("obs-window-guard.ts");
+    expect(wrapper).toContain("export DISPLAY=:11");
+    expect(unitDirectives(unit, "Environment")).toContain("DISPLAY=:11");
+    expect(
+      hasDependency(
+        unitDirectives(unit, "Wants"),
+        "makamujo-login-xvfb.service",
+      ),
+    ).toBe(true);
   });
 });

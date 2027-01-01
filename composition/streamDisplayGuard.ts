@@ -1,8 +1,7 @@
 /**
  * OBS の UI / ダイアログを配信映像の切り出し領域から追い出す。
  *
- * 配信映像は :10 (2560x1440) の XSHM Display Capture で、右上の
- * `x=1280, y=40, 1280x720` を切り出している（`obs-studio/basic/scenes/Makamujo.json`）。
+ * 配信映像は :10 (1280x720) 全体の XSHM Display Capture（OBS本体は :11）（`obs-studio/basic/scenes/Makamujo.json`）。
  * ゲーム用ブラウザだけがこの領域にあり、OBS 本体は `bin/start` が左下へ逃がす。
  * しかし OBS のダイアログ（"OBS is already running" の Launch Anyway / Cancel、
  * クラッシュ復帰の確認など）は画面中央に開くため、この領域に重なって配信へ
@@ -23,8 +22,8 @@ import { execFile } from "node:child_process";
 
 /** 配信映像として切り出している :10 上の領域（シーン設定と一致する）。 */
 export const STREAM_DISPLAY_CAPTURE_REGION = {
-  x: 1280,
-  y: 40,
+  x: 0,
+  y: 0,
   width: 1280,
   height: 720,
 } as const;

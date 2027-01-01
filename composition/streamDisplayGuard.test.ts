@@ -51,8 +51,8 @@ describe("stream display capture region", () => {
       (candidate) => candidate.id === "xshm_input_v2",
     );
     const settings = source?.settings ?? {};
-    const screenWidth = 2560;
-    const screenHeight = 1440;
+    const screenWidth = 1280;
+    const screenHeight = 720;
     const cutLeft = Number(settings.cut_left);
     const cutTop = Number(settings.cut_top);
     const cutRight = Number(settings.cut_right);

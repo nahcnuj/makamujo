@@ -41,6 +41,8 @@ export interface CompositeFreezeState {
    * watchdog on an off-air cycle).
    */
   stalledSinceMs: number | undefined;
+  /** Recoveries run since the picture last moved; drives cooldown backoff. */
+  recoveriesRun?: number;
 }
 
 export const createCompositeFreezeState = (): CompositeFreezeState => ({
@@ -48,6 +50,7 @@ export const createCompositeFreezeState = (): CompositeFreezeState => ({
   recoveryIndex: 0,
   lastRecoveryAtMs: undefined,
   stalledSinceMs: undefined,
+  recoveriesRun: 0,
 });
 /**
  * One cycle's measurement of the delivered picture.
@@ -143,9 +146,22 @@ export const observeCompositeFreezeCycle = (
   }
 
   const stillCycles = state.stillCycles + 1;
+  // A freeze that survives every rung must not restart the whole stack every
+  // cooldown forever: on 2026-12-31 the deepest rung ran 418 times in nine
+  // hours, and the restart load itself kept the delivered picture degraded,
+  // so the watchdog fed the condition it was measuring. Back the cooldown
+  // off exponentially with how long the picture has been stalled (doubling
+  // every five minutes, capped at fifteen), so a long unrecovered freeze is
+  // retried occasionally instead of continuously, while a fresh freeze still
+  // climbs the ladder at the base cooldown.
+  const effectiveCooldownMs = Math.min(
+    config.recoveryCooldownMs *
+      2 ** Math.max(0, (state.recoveriesRun ?? 0) - 2),
+    15 * 60_000,
+  );
   const cooldownActive =
     state.lastRecoveryAtMs !== undefined &&
-    cycle.nowMs - state.lastRecoveryAtMs < config.recoveryCooldownMs;
+    cycle.nowMs - state.lastRecoveryAtMs < effectiveCooldownMs;
   if (stillCycles < config.cyclesRequired) {
     return { state: frozenState(state, cycle.nowMs), action: undefined };
   }
@@ -173,6 +189,7 @@ export const observeCompositeFreezeCycle = (
       // Keep the original anchor across the streak reset: the watchdog uses it
       // to report a picture that stays broken after the deepest rung.
       stalledSinceMs: state.stalledSinceMs ?? cycle.nowMs,
+      recoveriesRun: (state.recoveriesRun ?? 0) + 1,
     },
     action: COMPOSITE_FREEZE_RECOVERIES[rungIndex],
   };

@@ -6,12 +6,29 @@
     tls_dir: /opt/src/makamujo/var/tls
   environment:
     PATH: "/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    # Tailscale SSH sessions do not run a PAM/login shell, so root's
+    # XDG_RUNTIME_DIR and Pulse env vars are missing. Flatpak's standard
+    # --socket=pulseaudio mount and the OBS Pulse socket verification below
+    # need them even when Ansible connects over Tailscale SSH (issue #1906).
+    XDG_RUNTIME_DIR: /run/user/0
+    PULSE_SERVER: unix:/run/user/0/pulse/native
+    PULSE_RUNTIME_PATH: /run/user/0/pulse
   tasks:
-    # CD runs only this playbook. Enforce sshd key auth before anything else so
-    # a re-enabled Tailscale SSH cannot keep blocking the next deploy (issues
-    # #1851, #1853).
-    - name: Keep Tailscale SSH disabled so sshd handles key-based CI access
-      ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_off.yml
+    # CD runs only this playbook. Keep Tailscale SSH enabled before anything
+    # else, and clear the old local units that used to disable it (issues
+    # #1851, #1853, #1904).
+    - name: Keep Tailscale SSH enabled for CI and Yun access
+      ansible.builtin.include_tasks: tasks/ensure_tailscale_ssh_on.yml
+
+    # Yun (the operator agent) lost SSH access when Tailscale SSH was
+    # disabled: its key was never in root's authorized_keys. Authorize it
+    # here so the CD playbook restores the route on the next deploy.
+    - name: Authorize Yun's SSH key for root
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/authorized_keys
+        line: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMvKDL12SK4L/gKXAx8LZIjMct/MbSyAKljuC4DcR8wg yun"
+        create: true
+        mode: "0600"
 
     - name: Ensure parent directory exists
       ansible.builtin.file:
@@ -93,116 +110,165 @@
         - niconama_stream_key is defined
         - (niconama_stream_key | length) > 0
 
-    - name: Stop makamujo app units before infra restart
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        state: stopped
-      loop:
-        - makamujo-obs.service
-        - makamujo-browser.service
-        - makamujo-screen.service
-      failed_when: false
-
-    - name: Install makamujo-pipewire unit from repo
+    # CD stops the three app units while restarting the shared display/audio
+    # infra. The scheduled health check probes every 15 minutes and otherwise
+    # sees them inactive during this window, files a false service-down issue
+    # and races its SSH recovery against CD (2026-12-31, issue #1899). Mark the
+    # deploy window before stopping anything and clear it in `always` once the
+    # units are back, so the health check can defer only during a planned deploy.
+    - name: Mark CD deploy window for the remote health check
       ansible.builtin.copy:
-        src: "{{ makamujo_src }}/etc/systemd/makamujo-pipewire.service"
-        dest: /etc/systemd/system/makamujo-pipewire.service
-        remote_src: true
+        dest: /run/makamujo-deploy-in-progress
         mode: "0644"
-    - name: Install makamujo-pipewire start script
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../bin/makamujo-pipewire"
-        dest: /usr/local/bin/makamujo-pipewire
-        mode: "0755"
+        # CI sets ANSIBLE_GATHERING=explicit, so setup facts (ansible_date_time)
+        # are not available here. Use the controller's clock directly.
+        content: "{{ lookup('pipe', 'date +%s') }}\n"
 
-    - name: Route ALSA default to Pulse
-      ansible.builtin.copy:
-        dest: /etc/asound.conf
-        mode: "0644"
-        content: |
-          pcm.!default { type pulse }
-          ctl.!default { type pulse }
+    - name: Apply streaming infra and app units
+      block:
+        - name: Stop makamujo app units before infra restart
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            state: stopped
+          loop:
+            - makamujo-obs.service
+            - makamujo-browser.service
+            - makamujo-screen.service
+          failed_when: false
 
-    - name: Reset Flatpak OBS overrides
-      ansible.builtin.command:
-        cmd: flatpak override com.obsproject.Studio --system --reset
-      changed_when: true
+        - name: Install makamujo-pipewire unit from repo
+          ansible.builtin.copy:
+            src: "{{ makamujo_src }}/etc/systemd/makamujo-pipewire.service"
+            dest: /etc/systemd/system/makamujo-pipewire.service
+            remote_src: true
+            mode: "0644"
+        - name: Install makamujo-pipewire start script
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../bin/makamujo-pipewire"
+            dest: /usr/local/bin/makamujo-pipewire
+            mode: "0755"
 
-    - name: Flatpak OBS uses host headless Pulse
-      ansible.builtin.command:
-        cmd: >
-          flatpak override com.obsproject.Studio
-          --system
-          --socket=pulseaudio
-          --socket=session-bus
-          --env=XDG_RUNTIME_DIR=/run/user/0
-      changed_when: true
+        - name: Route ALSA default to Pulse
+          ansible.builtin.copy:
+            dest: /etc/asound.conf
+            mode: "0644"
+            content: |
+              pcm.!default { type pulse }
+              ctl.!default { type pulse }
 
-    - name: Install makamujo login Xvfb unit from repo
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../etc/systemd/makamujo-login-xvfb.service"
-        dest: /etc/systemd/system/makamujo-login-xvfb.service
-        mode: "0644"
+        - name: Reset Flatpak OBS overrides
+          ansible.builtin.command:
+            cmd: flatpak override com.obsproject.Studio --system --reset
+          changed_when: true
 
-    - name: Reload systemd to apply the login Xvfb unit
-      ansible.builtin.systemd:
-        daemon_reload: true
+        - name: Flatpak OBS uses host headless Pulse
+          ansible.builtin.command:
+            cmd: >
+              flatpak override com.obsproject.Studio
+              --system
+              --socket=pulseaudio
+              --socket=session-bus
+              --env=XDG_RUNTIME_DIR=/run/user/0
+          changed_when: true
 
-    - name: Restart streaming infra
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        enabled: true
-        state: restarted
-        daemon_reload: true
-      loop:
-        - makamujo-xvfb.service
-        - makamujo-pipewire.service
-        - makamujo-x11vnc.service
+        - name: Install makamujo login Xvfb unit from repo
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../etc/systemd/makamujo-login-xvfb.service"
+            dest: /etc/systemd/system/makamujo-login-xvfb.service
+            mode: "0644"
 
-    - name: Wait until PipeWire pulse socket is ready
-      ansible.builtin.wait_for:
-        path: /run/user/0/pulse/native
-        state: present
-        timeout: 60
+        - name: Reload systemd to apply the login Xvfb unit
+          ansible.builtin.systemd:
+            daemon_reload: true
 
-    - name: Verify pulse server responds
-      ansible.builtin.command:
-        cmd: pactl info
-      environment:
-        XDG_RUNTIME_DIR: /run/user/0
-        PULSE_SERVER: unix:/run/user/0/pulse/native
-      register: pactl_info
-      changed_when: false
-      failed_when: pactl_info.rc != 0
-      retries: 10
-      delay: 2
-      until: pactl_info.rc == 0
+        - name: Restart streaming infra
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: restarted
+            daemon_reload: true
+          loop:
+            - makamujo-xvfb.service
+            - makamujo-login-xvfb.service
+            - makamujo-pipewire.service
+            - makamujo-x11vnc.service
 
-    - name: Verify OBS Flatpak can access the Pulse socket
-      ansible.builtin.command:
-        cmd: >-
-          flatpak run --system --command=sh com.obsproject.Studio
-          -c 'test -S "${PULSE_SERVER#unix:}"'
-      changed_when: false
+        - name: Wait until PipeWire pulse socket is ready
+          ansible.builtin.wait_for:
+            path: /run/user/0/pulse/native
+            state: present
+            timeout: 60
 
-    - name: Install makamujo units from repo
-      ansible.builtin.copy:
-        src: "{{ makamujo_src }}/etc/systemd/{{ item }}"
-        dest: "/etc/systemd/system/{{ item }}"
-        remote_src: true
-        mode: "0644"
-      loop:
-        - makamujo-screen.service
-        - makamujo-browser.service
-        - makamujo-obs.service
+        - name: Verify pulse server responds
+          ansible.builtin.command:
+            cmd: pactl info
+          environment:
+            XDG_RUNTIME_DIR: /run/user/0
+            PULSE_SERVER: unix:/run/user/0/pulse/native
+          register: pactl_info
+          changed_when: false
+          failed_when: pactl_info.rc != 0
+          retries: 10
+          delay: 2
+          until: pactl_info.rc == 0
 
-    - name: Enable and start makamujo app units
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        enabled: true
-        state: restarted
-        daemon_reload: true
-      loop:
-        - makamujo-screen.service
-        - makamujo-browser.service
-        - makamujo-obs.service
+        # Match the PULSE_SERVER / XDG_RUNTIME_DIR that makamujo-obs.service
+        # passes to Flatpak. Without PULSE_SERVER here, `${PULSE_SERVER#unix:}`
+        # expands to an empty string and `test -S ""` always fails, aborting CD
+        # after it has already stopped the app units (2026-12-31, issue #1908).
+        - name: Verify OBS Flatpak can access the Pulse socket
+          ansible.builtin.command:
+            cmd: >-
+              flatpak run --system --command=sh com.obsproject.Studio
+              -c 'test -S "${PULSE_SERVER#unix:}"'
+          environment:
+            XDG_RUNTIME_DIR: /run/user/0
+            PULSE_SERVER: unix:/run/user/0/pulse/native
+          changed_when: false
+
+        - name: Install makamujo units from repo
+          ansible.builtin.copy:
+            src: "{{ makamujo_src }}/etc/systemd/{{ item }}"
+            dest: "/etc/systemd/system/{{ item }}"
+            remote_src: true
+            mode: "0644"
+          loop:
+            - makamujo-screen.service
+            - makamujo-browser.service
+            - makamujo-obs.service
+
+        - name: Enable and start makamujo app units
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: restarted
+            daemon_reload: true
+          loop:
+            - makamujo-screen.service
+            - makamujo-browser.service
+            - makamujo-obs.service
+      always:
+        # A failed deploy leaves the three app units stopped: CD stops them
+        # before restarting the shared display / audio infra and the play
+        # aborts before starting them again. Put them back before clearing the
+        # deploy marker, so the delivered stream does not stay black until the
+        # next external health check and the 15-minute check does not see
+        # inactive units without a deploy window and race its SSH recovery
+        # against the CD retry loop (issues #1906, #1908). `state: started`
+        # is a no-op on a successful deploy.
+        - name: Restore makamujo app units after a failed deploy
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: started
+            daemon_reload: true
+          loop:
+            - makamujo-screen.service
+            - makamujo-browser.service
+            - makamujo-obs.service
+          failed_when: false
+
+        - name: Clear CD deploy window marker
+          ansible.builtin.file:
+            path: /run/makamujo-deploy-in-progress
+            state: absent

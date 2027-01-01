@@ -15,15 +15,16 @@ on:
         type: number
 
 permissions:
+  actions: write
   contents: write
   issues: write
+  packages: read
   pull-requests: write
-  actions: write
 
 jobs:
   auto-drive:
     name: Auto-drive issue
-    uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@cd457dc8fc32a04b47fe8a4efa24026e5679b807
+    uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@e952de3db435cfbf06bd5588c2da3ac32d6bcf1e
     with:
       number: ${{ github.event.pull_request.number || github.event.issue.number || (github.event.inputs.number && fromJSON(github.event.inputs.number)) }}
       repository: ${{ github.repository }}

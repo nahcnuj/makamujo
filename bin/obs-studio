@@ -28,6 +28,8 @@ flatpak run \
     --share=network \
     --socket=pulseaudio \
     --socket=session-bus \
+    --socket=x11 \
+    --filesystem=/tmp/.X11-unix \
     --filesystem="$REPO_ROOT" \
     --filesystem="$OBS_CONFIG_DIR" \
     --filesystem="$OBS_CACHE_DIR" \
