@@ -86,19 +86,6 @@
           [Install]
           WantedBy=multi-user.target
 
-    - name: Check the running :10 resolution
-      ansible.builtin.shell: xdpyinfo -display :10 2>/dev/null | grep -o '[0-9]*x[0-9]* pixels' | head -1
-      register: makamujo_x10_resolution
-      changed_when: false
-      failed_when: false
-
-    - name: Restart Xvfb when :10 is not 1280x720 yet
-      ansible.builtin.systemd:
-        name: makamujo-xvfb.service
-        state: restarted
-        daemon_reload: true
-      when: makamujo_x10_resolution.stdout != '1280x720 pixels'
-
     - name: Install makamujo x11vnc unit (share :10 on localhost:5900)
       ansible.builtin.copy:
         dest: /etc/systemd/system/makamujo-x11vnc.service
@@ -174,6 +161,22 @@
         enabled: true
         state: started
         daemon_reload: true
+
+    - name: Apply notified Xvfb restart before checking resolution
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the running :10 resolution
+      ansible.builtin.shell: xdpyinfo -display :10 2>/dev/null | grep -o '[0-9]*x[0-9]* pixels' | head -1
+      register: makamujo_x10_resolution
+      changed_when: false
+      failed_when: false
+
+    - name: Restart Xvfb when :10 is not 1280x720 yet
+      ansible.builtin.systemd:
+        name: makamujo-xvfb.service
+        state: restarted
+        daemon_reload: true
+      when: makamujo_x10_resolution.stdout != '1280x720 pixels'
 
     - name: Enable and start makamujo-x11vnc
       ansible.builtin.systemd:
