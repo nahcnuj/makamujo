@@ -190,6 +190,7 @@ describe("observeCompositeFreezeCycle", () => {
       recoveryIndex: COMPOSITE_FREEZE_RECOVERIES.length - 1,
       lastRecoveryAtMs: 0,
       stalledSinceMs: 0,
+      recoveriesRun: 10,
     };
     // Thirty minutes into the stall the effective cooldown is capped at
     // fifteen minutes, so one minute after the last recovery is too soon.

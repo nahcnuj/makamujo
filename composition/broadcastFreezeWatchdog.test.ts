@@ -512,12 +512,14 @@ describe("startBroadcastFreezeWatchdog", () => {
         recoveryIndex: 0,
         lastRecoveryAtMs: undefined,
         stalledSinceMs: expect.any(Number),
+        recoveriesRun: 0,
       },
       {
         stillCycles: 2,
         recoveryIndex: 0,
         lastRecoveryAtMs: undefined,
         stalledSinceMs: expect.any(Number),
+        recoveriesRun: 0,
       },
     ]);
   });
@@ -550,6 +552,7 @@ describe("startBroadcastFreezeWatchdog", () => {
       recoveryIndex: 0,
       lastRecoveryAtMs: undefined,
       stalledSinceMs: undefined,
+      recoveriesRun: 0,
     });
   });
 
