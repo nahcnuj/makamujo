@@ -11,6 +11,12 @@ import { createVtubeStudioSender } from "./live2d/vtubeStudio";
 const LIVE2D_VTS_WS_URL = process.env.LIVE2D_VTS_WS_URL ?? "";
 const LIVE2D_MOTION_ENABLED = process.env.LIVE2D_MOTION_ENABLED === "1";
 
+function isMotionOptedIn(): boolean {
+  if (LIVE2D_MOTION_ENABLED || LIVE2D_VTS_WS_URL) return true;
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("live2d") === "1";
+}
+
 export function CharacterSprite(
   props: Omit<Parameters<typeof GenericSprite>[0], "src"> & {
     speaking?: boolean;
@@ -20,6 +26,7 @@ export function CharacterSprite(
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const speakingRef = useRef(speaking);
   speakingRef.current = speaking;
+  const motionOptIn = isMotionOptedIn();
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -59,14 +66,21 @@ export function CharacterSprite(
     };
   }, []);
 
+  const img = (
+    <GenericSprite
+      src="/nc433974.png"
+      height="50"
+      className="transform-[scale(-1,1)]"
+      {...spriteProps}
+    />
+  );
+
+  // 既定（無効）では従来どおりの DOM/描画にして RTMPS VRT の見た目を変えない。
+  if (!motionOptIn) return img;
+
   return (
     <div ref={wrapperRef} className="w-full h-full will-change-transform">
-      <GenericSprite
-        src="/nc433974.png"
-        height="50"
-        className="transform-[scale(-1,1)]"
-        {...spriteProps}
-      />
+      {img}
     </div>
   );
 }
