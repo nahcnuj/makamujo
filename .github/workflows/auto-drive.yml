@@ -24,7 +24,7 @@ permissions:
 jobs:
   auto-drive:
     name: Auto-drive issue
-    uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@622e36083600aabddd9980dfdb718acd3f2fa09a
+    uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@e952de3db435cfbf06bd5588c2da3ac32d6bcf1e
     with:
       number: ${{ github.event.pull_request.number || github.event.issue.number || (github.event.inputs.number && fromJSON(github.event.inputs.number)) }}
       repository: ${{ github.repository }}
