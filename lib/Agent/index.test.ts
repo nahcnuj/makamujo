@@ -1082,6 +1082,25 @@ describe("VigilantFiesta game commentary", () => {
     expect(heard).toEqual([]);
     expect(speech).not.toHaveBeenCalled();
   });
+
+  it("enriches sight with exact rational best scores", () => {
+    const agent = new MakaMujo(stubTalkModel, stubTts);
+
+    agent.play("VigilantFiesta");
+    mockCapturedIpcCallback?.({
+      name: "idle",
+      url: "https://www.nahcnuj.work/vigilant-fiesta/",
+      state: {
+        screen: "playing",
+        score: 1 / 3,
+        scoreRational: "1/3",
+        level: 1,
+      },
+    });
+
+    expect(agent.playing?.state.sessionBest).toBe("1/3");
+    expect(agent.playing?.state.allTimeBest).toBeDefined();
+  });
 });
 
 describe("MakaMujo stream baseline persistence", () => {
