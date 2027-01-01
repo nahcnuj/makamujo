@@ -732,7 +732,7 @@ export const create = async (
     args: [
       "--hide-scrollbars",
       `--window-size=${viewport.width},${viewport.height}`,
-      "--window-position=1280,40",
+      "--window-position=0,0",
       "--disable-features=Translate,TranslateUI,TranslateScript,OptimizationHints",
       "--disable-translate",
       "--lang=ja",

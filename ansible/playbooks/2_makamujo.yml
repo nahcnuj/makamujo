@@ -189,6 +189,7 @@
             daemon_reload: true
           loop:
             - makamujo-xvfb.service
+            - makamujo-login-xvfb.service
             - makamujo-pipewire.service
             - makamujo-x11vnc.service
 
