@@ -15,15 +15,16 @@ start_program_mock() {
       kill "$(cat "${pid_file}")" 2>/dev/null || true
       rm -f "${pid_file}"
     fi
-    cd /opt/src/makamujo/tests/fixtures/vigilant-fiesta-program-mock
-    nohup python3 -m http.server 18777 --bind 127.0.0.1 \
+    cd /opt/src/makamujo
+    PROGRAM_MOCK_PORT="${1}" nohup /root/.bun/bin/bun run \
+      tests/fixtures/vigilant-fiesta-program-mock.ts \
       >/tmp/makamujo-vrt-program-mock.log 2>&1 </dev/null &
     echo $! >"${pid_file}"
-  '
+  ' sh "${program_mock_port}"
   local attempt=0
   while [ "${attempt}" -lt 30 ]; do
     if docker compose exec -T makamujo curl -fsS \
-      "http://127.0.0.1:18777/vigilant-fiesta/index.html" >/dev/null 2>&1; then
+      "${program_mock_url}index.html" >/dev/null 2>&1; then
       return 0
     fi
     attempt=$((attempt + 1))
@@ -51,6 +52,20 @@ set_program_mock_url() {
     VIGILANT_FIESTA_HOME_URL="${game_home_url}"
 }
 
+wait_for_overlay_ready() {
+  local attempt=0
+  while [ "${attempt}" -lt 60 ]; do
+    if docker compose exec -T makamujo curl -fsS http://127.0.0.1:7777/ >/dev/null 2>&1 \
+       && docker compose exec -T makamujo curl -fsS http://127.0.0.1:7777/frontend.js >/dev/null 2>&1; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  echo "VRT: overlay page was not ready before reloading OBS" >&2
+  return 1
+}
+
 restart_program_mock_consumers() {
   # makamujo-screen.service runs the agent (VIGILANT_FIESTA_HOME_URL);
   # makamujo-browser.service drives the game browser (GAME_HOME_URL).
@@ -59,4 +74,21 @@ restart_program_mock_consumers() {
   docker compose exec -T makamujo sh -c \
     'find /tmp -mindepth 1 -maxdepth 1 -type d -name "makamujo-game-*" -exec rm -rf -- {} +'
   docker compose exec -T makamujo systemctl start makamujo-browser.service
+
+  # OBS's browser source loads the overlay page (http://127.0.0.1:7777/) once
+  # at startup. Restarting makamujo-screen.service drops that connection and
+  # leaves the browser source black until OBS is reloaded, so wait for the
+  # overlay build to be ready and then restart OBS before capturing frames.
+  wait_for_overlay_ready
+  docker compose exec -T makamujo systemctl restart makamujo-obs.service
+  local attempt=0
+  while [ "${attempt}" -lt 30 ]; do
+    if docker compose exec -T makamujo systemctl is-active --quiet makamujo-obs.service; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  echo "VRT: OBS did not become active after reloading the overlay" >&2
+  return 1
 }

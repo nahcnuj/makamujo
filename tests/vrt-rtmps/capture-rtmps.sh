@@ -41,9 +41,9 @@ fi
 # Capture from the frozen local copy of the program page instead of the live
 # site so the title screen is reproducible across external game updates.
 start_program_mock
+trap 'stop_program_mock' EXIT
 set_program_mock_url "${program_mock_url}"
 restart_program_mock_consumers
-trap 'stop_program_mock' EXIT
 
 # OBS may take a while to come up after provisioning. Retry until a real
 # 1280x720 frame is available instead of accepting an empty first frame.
@@ -52,7 +52,7 @@ trap 'stop_program_mock' EXIT
 # transitional frames that would otherwise make the SSIM comparison flaky.
 error_log=$(mktemp)
 prev_frame=$(mktemp --suffix=.png)
-trap 'rm -f "${error_log}" "${prev_frame}"' EXIT
+trap 'stop_program_mock; rm -f "${error_log}" "${prev_frame}"' EXIT
 first_error=''
 attempts=0
 max_attempts=90

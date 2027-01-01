@@ -40,7 +40,10 @@ describe("vigilant-fiesta program mock", () => {
     expect(
       resolveVigilantFiestaProgramMockFile("/vigilant-fiesta/js/main.js"),
     ).toBe(
-      resolve(VIGILANT_FIESTA_PROGRAM_MOCK_ROOT, "vigilant-fiesta/js/main.js"),
+      resolve(
+        VIGILANT_FIESTA_PROGRAM_MOCK_ROOT,
+        "vigilant-fiesta/js/main.js.frozen",
+      ),
     );
   });
 
