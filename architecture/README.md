@@ -143,16 +143,16 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 ### 契約（モジュール）
 
-| モジュール                                           | 層               | 役割                                                                                                                                                                                                                                |
-| ---------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib/domain/broadcasting/watchPageProgram.ts`        | domain（純関数） | `parseWatchPageProgram` / `watchPageProgramKey` / `normalizeProgramUrl`。埋め込み JSON から番組情報を取り出す                                                                                                                       |
-| `lib/domain/comments/watchPageComments.ts`           | domain（純関数） | `RawWatchPageComment`、分類（`classifyWatchPageComment`）、`CommentData` 変換（`toWatchPageCommentData` / `toWatchPageAgentComments`）、`advanceCommentCursor` / カーソル型                                                         |
-| `lib/application/commentCursorStore.ts`              | application      | コメントカーソルの `var/comment-cursor.json` へのロード / アトミック保存                                                                                                                                                            |
-| `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                       |
-| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。永続プロファイルと Chromium プロセスの所有者。headed で表示 `:11` に起動し、CDP エンドポイントを `var/` に公開する。React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                 |
-| `lib/Browser/commentBrowserEndpoint.ts`              | lib              | 常駐コメントブラウザの CDP エンドポイント（`var/niconama-comment-browser.json`、localhost のみ）の読み書きと、同一プロファイル / 生存 PID / `DevToolsActivePort` の検証                                                             |
-| `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン中は一定間隔で開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
-| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergeWatchPageProgramInfo` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                               |
+| モジュール                                           | 層               | 役割                                                                                                                                                                                                                                               |
+| ---------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/domain/broadcasting/watchPageProgram.ts`        | domain（純関数） | `parseWatchPageProgram` / `watchPageProgramKey` / `normalizeProgramUrl`。埋め込み JSON から番組情報を取り出す                                                                                                                                      |
+| `lib/domain/comments/watchPageComments.ts`           | domain（純関数） | `RawWatchPageComment`、分類（`classifyWatchPageComment`）、`CommentData` 変換（`toWatchPageCommentData` / `toWatchPageAgentComments`）、`advanceCommentCursor` / カーソル型                                                                        |
+| `lib/application/commentCursorStore.ts`              | application      | コメントカーソルの `var/comment-cursor.json` へのロード / アトミック保存                                                                                                                                                                           |
+| `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                                      |
+| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。永続プロファイルと Chromium プロセスの所有者。headed で表示 `:11` に起動し、CDP エンドポイントを `var/` に公開する。React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                                |
+| `lib/Browser/commentBrowserEndpoint.ts`              | lib              | 常駐コメントブラウザの CDP エンドポイント（`var/niconama-comment-browser.json`、localhost のみ）の読み書きと、同一プロファイル / 生存 PID / `DevToolsActivePort` の検証                                                                            |
+| `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン / 未読の間は指数バックオフで開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
+| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergeWatchPageProgramInfo` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                                              |
 
 `index.ts` が `startNiconamaCommentSource` を 1 回呼び、新着コメントは
 `AgentComment[]`（各要素の `data` が `CommentData`）にして
@@ -221,7 +221,10 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - 公開ペイロードへの反映は `mergeWatchPageProgramInfo` で、POST /api/meta が
   持たない項目だけを補う。番組 URL が変わったときだけページ側の値を採用する。
   数値統計（`total`）は落とさない。
-- オフライン表示中は一定間隔でページを開き直して次枠を待つ。
+- オフライン表示中 / ページが読めない間はページを開き直して次枠を待つが、
+  再オープンが続くと間隔を 2 倍ずつ指数バックオフする（初期 120 秒、上限
+  60 分）。生放送を読めた時点で初期間隔へ戻す（#1931: 高負荷下での
+  再読込 111 回がさらに負荷を上げるループを断つ）。
 
 ### プロファイル共有とサインアウト検知
 
@@ -326,14 +329,14 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 ### 環境変数
 
-| 変数                                          | 既定                              | 意味                                                                                                            |
-| --------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効。unit では `1`）  | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止）。本番は systemd unit で有効化 |
-| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                                                  |
-| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                                                                                |
-| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                                                                                |
-| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                                                |
-| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                                                |
+| 変数                                          | 既定                              | 意味                                                                                                                           |
+| --------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効。unit では `1`）  | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止）。本番は systemd unit で有効化                |
+| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                                                                 |
+| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `10000`                           | コメント採取周期（高負荷時の fiber 走査を抑えるため 2027-01-01 に 2 秒から延長）                                               |
+| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `120000`                          | オフライン / 読めない表示中の再オープン間隔の初期値。失敗が続くと 2 倍ずつ指数バックオフ（上限 60 分）、生放送を読むとリセット |
+| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                                                               |
+| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                                                               |
 
 ### デプロイ後の確認と切り戻し
 
@@ -603,7 +606,13 @@ issue が作られないように `continue-on-error` を使う）。
   unit test 済み関数（`isCapturableMediaSource`, `isInAdContainer`）を
   文字列化して注入して借りる。判定は
   `composition/watchPageBrowser.ts` の `judgePictureMotion`:
-  changed fps が `PICTURE_STILL_FPS_THRESHOLD`（既定 24）を下回る窓が `still`。
+  changed fps が `PICTURE_STILL_FPS_THRESHOLD`（既定 8）を下回る窓が `still`。
+  2027-01-01 の高負荷（load 18-25）では配信が 10〜16 fps で動き続けたため、
+  従来的な 24 fps しきい値は「動いている絵」を静止と判定してフルスタック再起動を
+  繰り返し、コメント用 Chromium の再起動 60 回・watch page 再読込 111 回を
+  引き起こした（#1931）。しきい値を 8 fps へ下げ、さらに実負荷を下げるため
+  コメント / 統計ブラウザを 1280x720 + `--disable-gpu` + `--mute-audio` に揃え、
+  コメント採取周期を 10 秒へ延ばした。
   測れない窓（広告が流れた、tainted、比較が少なすぎる）は判定できない。
   同じ測定が、対象 `<video>` の media clock（`currentTime`）が窓の間に進んだ
   秒数 `clockAdvancedSeconds` も返す。放映中かはこの前進（
@@ -641,8 +650,12 @@ issue が作られないように `continue-on-error` を使う）。
   2 fps 以下の微動）に限る（2026-12-30 の #1863）。2 fps を超えて実際に
   動いているのに 24 fps に届かない非黒の窓は、正当なメニューではなく
   劣化した配信（`isDegradedPictureMotion`）なので、`DEGRADED_CYCLES_REQUIRED`
-  （2 窓）連続で観測したら回復ラングへ渡す。12/30 は 2〜23 fps の劣化が
-  ほぼ終日続いた末に真っ黒へ崩れたので、崩れる前に composite を作り直す。
+  （12 窓、20 秒周期で約 4 分）連続で観測したら回復ラングへ渡す。12/30 は
+  2〜23 fps の劣化がほぼ終日続いた末に真っ黒へ崩れたので、崩れる前に
+  composite を作り直す。一方 2027-01-01 は高負荷による一時的な 10〜16 fps の
+  揺れで 2 窓ごとに回復ラングが上がり、最深ラングがコメント用 Chromium と
+  配信ページを再起動 / 再読込してさらに負荷が上がる正のフィードバックに
+  なった（#1931）ため、連続窓数を増やして単発の負荷スパイクでは再起動しない。
 
   **なぜ 2026-12-16 は回復しなかったか（再発防止の結論）**: 12:45 回以降見えて
   いたのは非黒のメニュー静止だったので、上の判定は「曖昧」として回復を止めた。

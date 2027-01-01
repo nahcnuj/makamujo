@@ -47,7 +47,12 @@ import type {
 } from "./commentPageBrowser";
 
 const NAVIGATION_TIMEOUT_MS = 60_000;
-const READ_TIMEOUT_MS = 20_000;
+const READ_TIMEOUT_MS = 30_000;
+/**
+ * 読み取りタイムアウトがこの回数連続したらrenderer が固まったと見なして
+ * ブラウザを作り直す。高負荷時の単発の遅延で全 Chromium を落とさない。
+ */
+const MAX_CONSECUTIVE_READ_TIMEOUTS = 3;
 /** 最初の読み取りで過去コメントを確実に取り込むための待ち。 */
 const COMMENT_LIST_READY_TIMEOUT_MS = 10_000;
 const USER_AGENT =
@@ -321,10 +326,13 @@ export const createChromiumCommentPageBrowser = async (
     env: { ...currentEnvironment(), DISPLAY: LOGIN_DISPLAY },
     locale: "ja-JP",
     userAgent: USER_AGENT,
-    viewport: { width: 1600, height: 900 },
+    // 配信 :10 と同じ 1280x720。1600x900 より描画 / 合成の CPU が少ない。
+    viewport: { width: 1280, height: 720 },
     args: [
       "--no-sandbox",
       "--disable-dev-shm-usage",
+      "--disable-gpu",
+      "--mute-audio",
       // コメントはページの WebSocket 更新で増える。バックグラウンドの
       // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
       "--disable-background-timer-throttling",
@@ -359,6 +367,7 @@ export const createChromiumCommentPageBrowser = async (
 
   let discarded = false;
   let discardPromise: Promise<void> | undefined;
+  let consecutiveReadTimeouts = 0;
   let warnedDomFallback = false;
   let warnedCountDivergence = false;
 
@@ -449,12 +458,20 @@ export const createChromiumCommentPageBrowser = async (
           READ_TIMEOUT_MS,
           "niconama comment read",
         );
+        consecutiveReadTimeouts = 0;
       } catch (error) {
         if (error instanceof EvaluateTimeoutError) {
+          consecutiveReadTimeouts += 1;
           // A renderer that never answers also never lets `context.close()`
-          // finish gracefully; discard it so the next cycle recreates the
-          // browser instead of leaving a wedged evaluate behind.
-          await discard();
+          // finish gracefully; discard it only after repeated timeouts so a
+          // single slow cycle under host load does not restart Chromium
+          // (2027-01-01: 60 restarts in six hours).
+          if (consecutiveReadTimeouts >= MAX_CONSECUTIVE_READ_TIMEOUTS) {
+            console.warn(
+              `[WARN] niconama comment read timed out ${consecutiveReadTimeouts} times in a row; discarding the browser`,
+            );
+            await discard();
+          }
         }
         throw error;
       }

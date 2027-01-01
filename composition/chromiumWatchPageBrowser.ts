@@ -45,7 +45,7 @@ const USER_AGENT =
  * クリプト自体は改変しない（issue #807 契約）。
  */
 const MOTION_WINDOW_MS = 3_000;
-/** 統計用ブラウザは 1600x900 で、全画面の 1/12 程度に縮めて比較する。 */
+/** 統計用ブラウザは 1280x720 で、全画面の 1/10 程度に縮めて比較する。 */
 const MOTION_MAX_DIMENSION = 128;
 /** この差を超えたピクセルは「変わった」と数える。 */
 const MOTION_CHANNEL_TOLERANCE = 16;
@@ -445,6 +445,10 @@ export const createChromiumWatchPageBrowser =
       args: [
         "--no-sandbox",
         "--disable-dev-shm-usage",
+        // VPS に GPU は無く、GPU プロセスのソフトウェア合成が load を押し上げる。
+        // 統計用ブラウザは音声を必要としないのでミュートしてデコードを省く。
+        "--disable-gpu",
+        "--mute-audio",
         // 配信映像の動きを測るには `<video>` が再生している必要がある。
         // unmuted 自動再生を許して、映像が止まっていないかを見られるようにする。
         "--autoplay-policy=no-user-gesture-required",
@@ -453,7 +457,9 @@ export const createChromiumWatchPageBrowser =
     const context = await browser.newContext({
       userAgent: USER_AGENT,
       locale: "ja-JP",
-      viewport: { width: 1600, height: 900 },
+      // コメント用ブラウザ / ゲーム用ブラウザと同じ 1280x720 に揃え、
+      // 3 つの Chromium の描画負荷を抑える（2027-01-01 の load 18-25）。
+      viewport: { width: 1280, height: 720 },
     });
     const page = await context.newPage();
     console.log("[INFO] chromium launched for the niconama watch page");
