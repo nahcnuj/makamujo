@@ -10,6 +10,25 @@ import { getGameHomeUrl } from "./server";
  */
 export const DEFAULT_FREE_TALK_MS = 30_000;
 
+/** Player name entered on the start screen before each game. */
+export const PLAYER_NAME = "馬可無序";
+
+/**
+ * Role-based locator for the title screen's player name textbox.
+ * `fillByRole` searches descendants of `selector`, so scope to the title
+ * section rather than the input element itself.
+ */
+export const PLAYER_NAME_TARGET = {
+  selector: "#screen-title",
+  role: "textbox",
+} as const;
+
+const fillPlayerNameAction = (): Action.Action => ({
+  name: "fill",
+  value: PLAYER_NAME,
+  on: PLAYER_NAME_TARGET,
+});
+
 /**
  * Free-talk window after game over. Skipped while silent, overridden with
  * `VIGILANT_FIESTA_FREE_TALK_MS` (milliseconds).
@@ -27,13 +46,13 @@ export const FREE_TALK_MS = DEFAULT_FREE_TALK_MS;
 export type GameState =
   | {
       type: "initialize";
-      phase?: "open" | "consent" | "start";
+      phase?: "open" | "consent" | "fillName" | "start";
       /** Epoch ms until which the title screen is held before auto-start. */
       dwellUntil?: number;
     }
   | {
       type: "idle";
-      phase?: "sight" | "act" | "freeTalk";
+      phase?: "sight" | "act" | "fillName" | "start" | "freeTalk";
       /** Epoch ms when free-talk window ends (result screen). */
       freeTalkUntil?: number;
     }
@@ -120,6 +139,11 @@ const toStartPhase = (
   };
 };
 
+const toFillNamePhase = (): Extract<GameState, { type: "initialize" }> => ({
+  type: "initialize",
+  phase: "fillName",
+});
+
 const pickPlayAction = (): Action.Action => {
   if (isVrtCaptureFrozen()) return Action.noop;
   // Lightweight random policy: move / rotate / hard-drop.
@@ -180,17 +204,24 @@ export function stepInitialize(
             action: Action.clickByElementId("consent-accept"),
           };
         }
-        return { state: toStartPhase(nowMs) };
+        return { state: toFillNamePhase() };
       }
       if (event.name === "result") {
-        // Consent click done → move on to start. On failure stay in consent
+        // Consent click done → fill player name next. On failure stay in consent
         // with no action so the outer loop re-sights before retrying.
         if (event.succeeded) {
-          return { state: toStartPhase(nowMs) };
+          return { state: toFillNamePhase() };
         }
         return { state };
       }
       return { state };
+    }
+    case "fillName": {
+      if (event === undefined) {
+        return { state, action: fillPlayerNameAction() };
+      }
+      // Best-effort: enter start phase even if fill fails so play still starts.
+      return { state: toStartPhase(nowMs) };
     }
     case "start": {
       const dwellUntil = state.dwellUntil ?? 0;
@@ -272,8 +303,8 @@ export function stepIdle(
           };
         }
         return {
-          state: { type: "idle", phase: "act" },
-          action: Action.clickByElementId("btn-start"),
+          state: { type: "idle", phase: "fillName" },
+          action: fillPlayerNameAction(),
         };
       }
       if (screen === "result") {
@@ -338,6 +369,23 @@ export function stepIdle(
       return {
         state: { type: "idle", phase: "act", freeTalkUntil: undefined },
         action: Action.clickByElementId("btn-retry"),
+      };
+    }
+    case "fillName": {
+      if (event === undefined) {
+        return { state, action: fillPlayerNameAction() };
+      }
+      return {
+        state: { type: "idle", phase: "start", freeTalkUntil: undefined },
+      };
+    }
+    case "start": {
+      if (event === undefined) {
+        return { state, action: Action.clickByElementId("btn-start") };
+      }
+      // Start is best-effort; return to sight loop regardless of result.
+      return {
+        state: { type: "idle", phase: "sight", freeTalkUntil: undefined },
       };
     }
     case "act": {

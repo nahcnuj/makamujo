@@ -4,6 +4,8 @@ import { DEFAULT_GAME_HOME_URL, getGameHomeUrl } from "./server";
 import {
   DEFAULT_FREE_TALK_MS,
   FREE_TALK_MS,
+  PLAYER_NAME,
+  PLAYER_NAME_TARGET,
   resolveFreeTalkMs,
   States,
   solver,
@@ -30,7 +32,21 @@ const idleAt = (screen: string, extra: Record<string, unknown> = {}) => ({
   state: { screen, score: 0, level: 1, ...extra },
 });
 
+const fillPlayerName = (): Action.Action => ({
+  name: "fill",
+  value: PLAYER_NAME,
+  on: PLAYER_NAME_TARGET,
+});
+
 describe("resolveFreeTalkMs / getGameHomeUrl", () => {
+  it("configures the start screen player name and its textbox target", () => {
+    expect(PLAYER_NAME).toBe("馬可無序");
+    expect(PLAYER_NAME_TARGET).toEqual({
+      selector: "#screen-title",
+      role: "textbox",
+    });
+  });
+
   it("defaults free-talk to 30s", () => {
     expect(resolveFreeTalkMs()).toBe(DEFAULT_FREE_TALK_MS);
     expect(FREE_TALK_MS).toBe(DEFAULT_FREE_TALK_MS);
@@ -102,9 +118,28 @@ describe("vigilant-fiesta stepInitialize", () => {
     );
     expect(afterConsent.state).toEqual({
       type: "initialize",
-      phase: "start",
+      phase: "fillName",
     });
     expect(afterConsent.action).toBeUndefined();
+
+    const fillName = stepInitialize(
+      { type: "initialize", phase: "fillName" },
+      undefined,
+    );
+    expect(fillName.action).toEqual({
+      name: "fill",
+      value: "馬可無序",
+      on: { selector: "#screen-title", role: "textbox" },
+    });
+
+    const afterFill = stepInitialize(
+      { type: "initialize", phase: "fillName" },
+      ok(fillPlayerName()),
+    );
+    expect(afterFill.state).toMatchObject({
+      type: "initialize",
+      phase: "start",
+    });
 
     const startClick = stepInitialize(
       { type: "initialize", phase: "start" },
@@ -121,6 +156,15 @@ describe("vigilant-fiesta stepInitialize", () => {
     expect(alreadyGranted.action).toBeUndefined();
     expect(alreadyGranted.state).toEqual({
       type: "initialize",
+      phase: "fillName",
+    });
+
+    const afterFill = stepInitialize(
+      { type: "initialize", phase: "fillName" },
+      ok(fillPlayerName()),
+    );
+    expect(afterFill.state).toMatchObject({
+      type: "initialize",
       phase: "start",
     });
     expect(
@@ -132,7 +176,7 @@ describe("vigilant-fiesta stepInitialize", () => {
       idleAt("title"),
     );
     expect(noButton.action).toBeUndefined();
-    expect(noButton.state).toEqual({ type: "initialize", phase: "start" });
+    expect(noButton.state).toEqual({ type: "initialize", phase: "fillName" });
   });
 
   it("re-sights instead of starting right away when consent click fails", () => {
@@ -173,6 +217,15 @@ describe("vigilant-fiesta stepInitialize", () => {
       now,
     );
     expect(afterConsent.state).toEqual({
+      type: "initialize",
+      phase: "fillName",
+    });
+    const afterFill = stepInitialize(
+      { type: "initialize", phase: "fillName" },
+      ok(fillPlayerName()),
+      now,
+    );
+    expect(afterFill.state).toEqual({
       type: "initialize",
       phase: "start",
       dwellUntil: now + 5000,
@@ -230,13 +283,28 @@ describe("vigilant-fiesta stepIdle", () => {
     expect(out.state.type).toBe("initialize");
   });
 
-  it("clicks start on title screen", () => {
+  it("fills player name then starts on title screen", () => {
     const out = stepIdle(
       { type: "idle", phase: "sight" },
       // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
       idleAt("title") as any,
     );
-    expect(out.action).toEqual(Action.clickByElementId("btn-start"));
+    expect(out.action).toEqual({
+      name: "fill",
+      value: "馬可無序",
+      on: { selector: "#screen-title", role: "textbox" },
+    });
+    expect(out.state).toEqual({ type: "idle", phase: "fillName" });
+
+    const afterFill = stepIdle(
+      { type: "idle", phase: "fillName" },
+      // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+      ok(out.action as any) as any,
+    );
+    expect(afterFill.state).toMatchObject({ type: "idle", phase: "start" });
+    expect(
+      stepIdle({ type: "idle", phase: "start" }, undefined).action,
+    ).toEqual(Action.clickByElementId("btn-start"));
   });
 
   it("clicks consent before start on title screen when consent is required", () => {
@@ -264,7 +332,11 @@ describe("vigilant-fiesta stepIdle", () => {
       { type: "idle", phase: "sight" },
       idleAt("title", { consentRequired: false }),
     );
-    expect(startOut.action).toEqual(Action.clickByElementId("btn-start"));
+    expect(startOut.action).toEqual({
+      name: "fill",
+      value: "馬可無序",
+      on: { selector: "#screen-title", role: "textbox" },
+    });
   });
 
   it("enters free-talk on result instead of immediate retry", () => {
@@ -436,13 +508,19 @@ describe("vigilant-fiesta solver — silence (休憩)", () => {
 });
 
 describe("vigilant-fiesta solver generator — full play cycle", () => {
-  it("open → start without consent click when already granted", () => {
+  it("open → fill name → start without consent click when already granted", () => {
     const gen = solver({ type: "initialize" });
     expect(gen.next().value).toEqual(Action.open(getGameHomeUrl()));
     expect(gen.next(ok(Action.open(getGameHomeUrl()))).value).toEqual(
       Action.noop,
     );
-    expect(gen.next(idleAt("title", { consentRequired: false })).value).toEqual(
+    const fill = gen.next(idleAt("title", { consentRequired: false })).value;
+    expect(fill).toEqual({
+      name: "fill",
+      value: "馬可無序",
+      on: { selector: "#screen-title", role: "textbox" },
+    });
+    expect(gen.next(ok(fillPlayerName())).value).toEqual(
       Action.clickByElementId("btn-start"),
     );
   });
@@ -468,7 +546,13 @@ describe("vigilant-fiesta solver generator — full play cycle", () => {
     expect(gen.next(idleAt("title", { consentRequired: true })).value).toEqual(
       consentAction,
     );
-    expect(gen.next(ok(consentAction)).value).toEqual(
+    const fill = gen.next(ok(consentAction)).value;
+    expect(fill).toEqual({
+      name: "fill",
+      value: "馬可無序",
+      on: { selector: "#screen-title", role: "textbox" },
+    });
+    expect(gen.next(ok(fillPlayerName())).value).toEqual(
       Action.clickByElementId("btn-start"),
     );
   });
@@ -503,7 +587,13 @@ describe("vigilant-fiesta solver generator — full play cycle", () => {
       expect(r.value).toEqual(Action.clickByElementId("consent-accept"));
       r = step(ok(Action.clickByElementId("consent-accept")));
 
-      // start
+      // fill player name then start
+      expect(r.value).toEqual({
+        name: "fill",
+        value: "馬可無序",
+        on: { selector: "#screen-title", role: "textbox" },
+      });
+      r = step(ok(r.value as Action.Action));
       expect(r.value).toEqual(Action.clickByElementId("btn-start"));
       r = step(ok(Action.clickByElementId("btn-start")));
 
@@ -549,15 +639,24 @@ describe("vigilant-fiesta solver generator — full play cycle", () => {
       r = step(idleAt("playing", { score: 0, level: 1 }));
       expect(r.value?.name).toBe("press");
 
-      // Consent click must happen before the first start click
+      // Consent click and player name fill must happen before the first start click
       const clickedId = (a: Action.Action): string | undefined =>
         a.name === "click" && a.target.type === "id" ? a.target.id : undefined;
       const consentIndex = actions.findIndex(
         (a) => clickedId(a) === "consent-accept",
       );
+      const fillIndex = actions.findIndex(
+        (a: Action.Action) =>
+          a.name === "fill" && a.on.selector === PLAYER_NAME_TARGET.selector,
+      );
       const startIndex = actions.findIndex((a) => clickedId(a) === "btn-start");
       expect(consentIndex).toBeGreaterThanOrEqual(0);
-      expect(startIndex).toBeGreaterThan(consentIndex);
+      expect(fillIndex).toBeGreaterThan(consentIndex);
+      expect(startIndex).toBeGreaterThan(fillIndex);
+      const fillAction = actions[fillIndex];
+      expect(fillAction?.name).toBe("fill");
+      if (fillAction?.name === "fill")
+        expect(fillAction.value).toBe(PLAYER_NAME);
 
       // Must have: open, start, at least one press, retry
       expect(actions.some((a) => a.name === "open")).toBe(true);
