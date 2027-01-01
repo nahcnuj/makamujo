@@ -8,10 +8,23 @@ repo_root="$(cd "${script_dir}/.." && pwd)"
 
 ansible_user="${VPS_SSH_USER:-root}"
 key_file="${ANSIBLE_SSH_PRIVATE_KEY_FILE:-${HOME}/.ssh/id_deploy}"
-playbook="${DEPLOY_PLAYBOOK:-${repo_root}/ansible/playbooks/2_makamujo.yml}"
-if [ "${playbook}" = "${playbook#/}" ]; then
-  playbook="${repo_root}/${playbook}"
+# CD must converge the desktop/display units too, not only the app: the
+# split-display change edited 0_desktop.yml (Xvfb :10 resolution) and never
+# reached the host because only 2_makamujo.yml ran.
+playbooks=()
+if [ -n "${DEPLOY_PLAYBOOK:-}" ]; then
+  playbooks=("${DEPLOY_PLAYBOOK}")
+else
+  playbooks=(
+    "${repo_root}/ansible/playbooks/0_desktop.yml"
+    "${repo_root}/ansible/playbooks/2_makamujo.yml"
+  )
 fi
+for i in "${!playbooks[@]}"; do
+  if [ "${playbooks[i]}" = "${playbooks[i]#/}" ]; then
+    playbooks[i]="${repo_root}/${playbooks[i]}"
+  fi
+done
 
 ansible_dir="${repo_root}/ansible"
 export ANSIBLE_CONFIG="${ANSIBLE_CONFIG:-${ansible_dir}/ansible.cfg}"
@@ -22,7 +35,7 @@ cd "${ansible_dir}"
 
 attempt=0
 max_attempts=3
-until ansible-playbook "${playbook}" \
+until ansible-playbook "${playbooks[@]}" \
   -i "${ansible_dir}/inventory/hosts.yml" \
   --vault-password-file "${ansible_dir}/.vault_pass" \
   -e "ansible_host=${VPS_SSH_HOST}" \
