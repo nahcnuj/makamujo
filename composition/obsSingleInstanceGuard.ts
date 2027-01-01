@@ -6,8 +6,7 @@
  * （Linux では `@/com/obsproject <pid> <version>` の abstract unix socket と
  * `/proc/net/unix` の件数で判定する。`frontend/utility/platform-x11.cpp`）。
  * このダイアログは起動直後の OBS ウィンドウではなく**画面中央**に開くため、
- * :10 (2560x1440) の XSHM Display Capture が切り出している右上領域
- * （`cut_left=1280`, `cut_top=40`, y 40–760）に重なり、配信映像へそのまま
+ * :11 の OBS ウィンドウとは別に、XSHM Display Capture は :10 (1280x720) を掴む
  * 映り込む。OBS 本体のウィンドウは `bin/start` が左下へ逃がしているが、
  * ダイアログにはその処理が効かない。
  *

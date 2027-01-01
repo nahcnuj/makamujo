@@ -7,7 +7,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/Xvfb :11 -screen 0 1280x1024x24 -ac +extension GLX +render -noreset
+ExecStart=/usr/bin/Xvfb :11 -screen 0 1280x720x24 -ac +extension GLX +render -noreset
 Restart=on-failure
 RestartSec=2
 
