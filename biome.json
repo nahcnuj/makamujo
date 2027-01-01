@@ -42,7 +42,8 @@
       "!**/*.svg",
       "!ansible/.venv",
       "!ansible/.venv-wsl",
-      "!ansible/**/.venv*"
+      "!ansible/**/.venv*",
+      "!tests/fixtures/vigilant-fiesta-program-mock"
     ]
   }
 }

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<title>Mathch-Three (layout mock)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0.75rem;
+    min-height: 100vh;
+    background: #0f1419;
+    color: #fff;
+    font-family: system-ui, sans-serif;
+  }
+  body {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  #app {
+    margin: 0 auto;
+    width: min(100%, 72rem);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  /* vigilant-fiesta #160 wraps title, HUD and board in #game-content and
+     scales the whole unit with an inline transform to fit the viewport. */
+  #game-content {
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    transform-origin: top center;
+    will-change: transform;
+  }
+  #site-header { text-align: center; margin-bottom: 0.75rem; }
+  #site-title { margin: 0; font-size: clamp(1.15rem, 4.5vw, 1.6rem); }
+  .screen { text-align: center; padding: 0.5rem 0 1rem; }
+  .screen.hidden,
+  .screen[hidden] {
+    display: block;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #screen-playing {
+    padding: 0.5rem 0 0;
+    text-align: left;
+    position: relative;
+    margin-bottom: 1.25rem;
+    touch-action: none;
+  }
+  #play-layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-areas: "hud" "board";
+    gap: 0.75rem;
+    justify-items: center;
+    width: 100%;
+  }
+  #hud-left {
+    grid-area: hud;
+    width: min(100%, 22rem);
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+  #hud-left > div { background: #ff0000; padding: 0.55rem 0.75rem; border-radius: 0.75rem; }
+  #game-container {
+    grid-area: board;
+    justify-self: center;
+    background: #1a222c;
+    border-radius: 8px;
+    overflow: hidden;
+    line-height: 0;
+    aspect-ratio: 4 / 5;
+    width: min(100%, 320px);
+  }
+  #game-container > canvas { display: block; width: 100%; height: 100%; }
+  .ad-gutter, .ad-slot { width: 160px; min-height: 100vh; background: #000; }
+</style>
+</head>
+<body>
+  <aside id="ad-side-left" class="ad-gutter ad-slot">AD</aside>
+  <div id="app">
+    <div id="game-content">
+      <header id="site-header"><h1 id="site-title">Mathch-Three</h1></header>
+      <div id="screen-stack">
+        <section id="screen-title" class="screen" data-screen="title">
+          <button type="button" id="btn-start">スタート</button>
+        </section>
+        <section id="screen-playing" class="screen hidden" data-screen="playing" hidden>
+          <main id="play-layout">
+            <aside id="hud-left" aria-label="スコア">
+              <div id="overlay"><span id="score">Score: 0</span><span id="level">Level: 0</span></div>
+              <div id="next-panel"><div class="next-title">Next</div></div>
+            </aside>
+            <div id="game-container"><canvas id="game-board" width="320" height="400"></canvas></div>
+          </main>
+        </section>
+      </div>
+    </div>
+  </div>
+  <aside id="ad-side-right" class="ad-gutter ad-slot">AD</aside>
+  <script>
+    (() => {
+      const content = document.getElementById("game-content");
+      const title = document.getElementById("screen-title");
+      const playing = document.getElementById("screen-playing");
+      const canvas = document.getElementById("game-board");
+      const context = canvas.getContext("2d");
+
+      const drawBoard = () => {
+        context.fillStyle = "#0000ff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      };
+      // Reproduce the #160 inline self-scaling on #game-content so broadcast
+      // layout tests verify that makamujo neutralizes it instead of depending
+      // on the live program page's current script.
+      const fitGameToViewport = () => {
+        content.style.transformOrigin = "top center";
+        content.style.transform = "scale(1.15)";
+      };
+      const showScreen = (id) => {
+        for (const [key, el] of Object.entries({ title, playing })) {
+          const active = key === id;
+          el.hidden = !active;
+          el.classList.toggle("hidden", !active);
+        }
+        drawBoard();
+        fitGameToViewport();
+      };
+
+      document.getElementById("btn-start").addEventListener("click", () => showScreen("playing"));
+      addEventListener("resize", fitGameToViewport);
+      drawBoard();
+      fitGameToViewport();
+    })();
+  </script>
+</body>
+</html>
