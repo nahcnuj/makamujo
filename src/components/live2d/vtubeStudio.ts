@@ -144,16 +144,25 @@ export function createVtubeStudioSender(
   const sanitizeWsUrl = (url: string): string | null => {
     try {
       const parsed = new URL(url);
-      const isWs = parsed.protocol === "ws:" || parsed.protocol === "wss:";
-      const isLoopback =
-        parsed.hostname === "localhost" ||
-        parsed.hostname === "127.0.0.1" ||
-        parsed.hostname === "::1" ||
-        parsed.hostname === "[::1]";
-      if (!isWs || !isLoopback) return null;
-      // Reconstruct to break taint flow and drop credentials/query/fragment.
-      const port = parsed.port ? `:${parsed.port}` : "";
-      return `${parsed.protocol}//${parsed.hostname}${port}`;
+      const port = parsed.port === "" ? "8001" : parsed.port;
+      if (port !== "8001") return null;
+      // Allow only the documented local VTube Studio API endpoint.
+      // Return constant strings (not derived from input) to avoid taint/SSRF.
+      if (parsed.protocol === "ws:") {
+        if (parsed.hostname === "localhost") return "ws://localhost:8001";
+        if (parsed.hostname === "127.0.0.1") return "ws://127.0.0.1:8001";
+        if (parsed.hostname === "::1" || parsed.hostname === "[::1]") {
+          return "ws://[::1]:8001";
+        }
+      }
+      if (parsed.protocol === "wss:") {
+        if (parsed.hostname === "localhost") return "wss://localhost:8001";
+        if (parsed.hostname === "127.0.0.1") return "wss://127.0.0.1:8001";
+        if (parsed.hostname === "::1" || parsed.hostname === "[::1]") {
+          return "wss://[::1]:8001";
+        }
+      }
+      return null;
     } catch {
       return null;
     }
