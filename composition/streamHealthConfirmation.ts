@@ -49,9 +49,11 @@
  * gameAvgFps=7.2, blackScreen=true`. Both averages fell below the original
  * 10 fps cutoff, so `isSlowButAliveWarmup` deferred it as a slow ramp; two more
  * deferrals later the picture collapsed to 0 / 0 fps at 15:55. Lowering the
- * cutoff to 5 fps catches empty one-second buckets in both regions alongside
- * healthy bursts without misclassifying the uniformly slow #1828 picture
- * (1.2 / 0.9 fps).
+ * cutoff to 5 fps caught that case, but #1924 showed the same signature at
+ * 3-5 fps averages. The threshold now matches `SLOW_BUT_ALIVE_MIN_AVG_FPS` so
+ * any picture that is "alive" by that metric but loses a whole one-second
+ * bucket in both regions is treated as intermittent collapse, not a steady
+ * ramp, without misclassifying the uniformly slow #1828 picture (1.2 / 0.9 fps).
  */
 
 import type { DeliveredStreamEvidence } from "./streamRecovery";
@@ -235,12 +237,12 @@ export const isSlowButAliveWarmup = (
  * #1869 (15:49 confirmation: `videoMinFps=0, videoAvgFps=18.3,
  * gameMinFps=0, gameAvgFps=18.7, blackScreen=true`) and #1892 (15:20
  * confirmation: `videoMinFps=0, videoAvgFps=6.8, gameMinFps=0,
- * gameAvgFps=7.2, blackScreen=true`). Five fps is well above the 0.5 fps noise
- * floor ({@link FRAME_PRODUCING_MIN_AVG_FPS}) and above the genuinely slow
- * #1828 picture (1.2 / 0.9 fps), while catching the mid-range averages that
- * the original 10 fps cutoff mistakenly deferred.
+ * gameAvgFps=7.2, blackScreen=true`). The threshold matches
+ * {@link SLOW_BUT_ALIVE_MIN_AVG_FPS}: any picture that is "alive" by that
+ * metric but still lost a whole one-second bucket in both regions is
+ * unstable, not a steady ramp (issue #1924).
  */
-export const INTERMITTENT_COLLAPSE_MIN_AVG_FPS = 5;
+export const INTERMITTENT_COLLAPSE_MIN_AVG_FPS = SLOW_BUT_ALIVE_MIN_AVG_FPS;
 
 /**
  * True when a measurement shows the whole picture intermittently disappearing

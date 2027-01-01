@@ -317,6 +317,19 @@ describe("isSlowButAliveWarmup", () => {
     expect(isSlowButAliveWarmup(incident1892Confirmation)).toBe(false);
   });
 
+  it("does not defer a low-but-alive average with an empty bucket in both regions (issue #1924)", () => {
+    expect(
+      isSlowButAliveWarmup({
+        ...incident1820,
+        videoMinFps: 0,
+        gameMinFps: 0,
+        videoAvgFps: 3.5,
+        gameAvgFps: 4.0,
+        blackScreen: true,
+      }),
+    ).toBe(false);
+  });
+
   it("does not defer a non-warmup failure", () => {
     expect(isSlowButAliveWarmup({ ...incident1820, audioPlaying: false })).toBe(
       false,
@@ -349,6 +362,21 @@ describe("isIntermittentCollapse", () => {
         ...incident1892Confirmation,
         videoAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
         gameAvgFps: INTERMITTENT_COLLAPSE_MIN_AVG_FPS,
+      }),
+    ).toBe(true);
+  });
+
+  it("recognises a 3-5 fps picture that still drops a whole bucket in both regions (issue #1924)", () => {
+    // 0 min fps in both regions + avg at the alive threshold means the
+    // composite is intermittently vanishing, not ramping up steadily.
+    expect(
+      isIntermittentCollapse({
+        ...incident1820,
+        videoMinFps: 0,
+        gameMinFps: 0,
+        videoAvgFps: 3.5,
+        gameAvgFps: 4.0,
+        blackScreen: true,
       }),
     ).toBe(true);
   });

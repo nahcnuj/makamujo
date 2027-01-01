@@ -78,12 +78,12 @@ export interface RestartWarmupEvidence {
  * is reported and recovered even right after a restart.
  *
  * An intermittent total collapse is also not warm-up (issues #1886, #1869,
- * #1892): a picture averaging >= 5 changed fps but dropping to 0 changed
- * frames for a whole one-second bucket in both regions is the unstable
- * composite that preceded a full black screen. The confirmer already refuses
- * to defer that signature; the restart-timestamp gate must agree, otherwise a
- * watchdog/CD restart loop keeps the stack "recently restarted" and hides the
- * outage.
+ * #1892, #1924): a picture averaging at least `SLOW_BUT_ALIVE_MIN_AVG_FPS` but
+ * dropping to 0 changed frames for a whole one-second bucket in both regions
+ * is the unstable composite that preceded a full black screen. The confirmer
+ * already refuses to defer that signature; the restart-timestamp gate must
+ * agree, otherwise a watchdog/CD restart loop keeps the stack "recently
+ * restarted" and hides the outage.
  */
 export const shouldDeferStreamCheck = (
   evidence: RestartWarmupEvidence,

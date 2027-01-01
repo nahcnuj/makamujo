@@ -136,6 +136,27 @@ describe("shouldDeferStreamCheck", () => {
     ).toBe(false);
   });
 
+  it("does not defer a low-but-alive intermittent collapse during a restart loop (issue #1924)", () => {
+    expect(
+      shouldDeferStreamCheck({
+        nowMs,
+        units: activeStack(nowMs - 10_000),
+        checkEvidence: {
+          audioPlaying: true,
+          videoPlaying: false,
+          gameScreenPlaying: false,
+          videoCurrentTimeStart: 23.740084,
+          videoCurrentTimeEnd: 33.759461,
+          videoMinFps: 0,
+          videoAvgFps: 3.5,
+          gameMinFps: 0,
+          gameAvgFps: 4.0,
+          blackScreen: true,
+        },
+      }),
+    ).toBe(false);
+  });
+
   it("does not defer a mid-range intermittent collapse during a restart loop (issue #1892)", () => {
     // The 15:20 JST confirmation on 2026-12-31: both regions had an empty
     // one-second bucket while averaging 6.8 / 7.2 fps. It must agree with the
