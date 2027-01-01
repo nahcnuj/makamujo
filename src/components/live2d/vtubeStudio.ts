@@ -127,21 +127,10 @@ export function parseAuthenticationResponse(
   };
 }
 
-function resolveStorage(
-  explicit: StorageLike | null | undefined,
-): StorageLike | null {
-  if (explicit !== undefined) return explicit;
-  if (typeof localStorage === "undefined") return null;
-  return localStorage;
-}
-
 export function createVtubeStudioSender(
   options: VtubeStudioSenderOptions,
 ): VtubeStudioSender {
   const minIntervalMs = options.minSendIntervalMs ?? VTS_MIN_SEND_INTERVAL_MS;
-  const storage = resolveStorage(options.storage);
-  const webSocketFactory =
-    options.webSocketFactory ?? ((url: string) => new WebSocket(url));
   const prefix = options.requestIDPrefix ?? "makamujo";
   let requestCounter = 0;
   let socket: WebSocketLike | null = null;
@@ -152,7 +141,7 @@ export function createVtubeStudioSender(
   const nextRequestID = () =>
     `${prefix}-${Date.now().toString(36)}-${++requestCounter}`;
 
-  const isAllowedWsUrl = (url: string): boolean => {
+  const sanitizeWsUrl = (url: string): string | null => {
     try {
       const parsed = new URL(url);
       const isWs = parsed.protocol === "ws:" || parsed.protocol === "wss:";
@@ -161,9 +150,12 @@ export function createVtubeStudioSender(
         parsed.hostname === "127.0.0.1" ||
         parsed.hostname === "::1" ||
         parsed.hostname === "[::1]";
-      return isWs && isLoopback;
+      if (!isWs || !isLoopback) return null;
+      // Reconstruct to break taint flow and drop credentials/query/fragment.
+      const port = parsed.port ? `:${parsed.port}` : "";
+      return `${parsed.protocol}//${parsed.hostname}${port}`;
     } catch {
-      return false;
+      return null;
     }
   };
 
@@ -175,13 +167,16 @@ export function createVtubeStudioSender(
     ) {
       return;
     }
-    if (!isAllowedWsUrl(options.wsUrl)) {
+    const safeWsUrl = sanitizeWsUrl(options.wsUrl);
+    if (!safeWsUrl) {
       options.logger?.warn("[Live2D] invalid VTube Studio WebSocket URL");
       closed = true;
       return;
     }
     try {
-      socket = webSocketFactory(options.wsUrl);
+      socket = options.webSocketFactory
+        ? options.webSocketFactory(safeWsUrl)
+        : new WebSocket(safeWsUrl);
     } catch {
       options.logger?.warn("[Live2D] failed to open VTube Studio socket");
       return;

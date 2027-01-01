@@ -190,9 +190,7 @@ describe("createVtubeStudioSender", () => {
       }),
     });
     expect(socket?.sent).toHaveLength(1);
-    expect(warnings).toEqual([
-      "[Live2D] VTube Studio authentication required",
-    ]);
+    expect(warnings).toEqual(["[Live2D] VTube Studio authentication required"]);
     sender.close();
   });
 
@@ -208,6 +206,19 @@ describe("createVtubeStudioSender", () => {
     sender.send({ ParamMouthOpenY: 0.9 }, 5_000);
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(warnings).toEqual(["[Live2D] invalid VTube Studio WebSocket URL"]);
+    sender.close();
+  });
+
+  it("strips credentials, path, query, and fragment from loopback URLs", () => {
+    FakeWebSocket.instances = [];
+    const sender = createVtubeStudioSender({
+      wsUrl: "ws://user:pass@127.0.0.1:8001/path?x=1#frag",
+      webSocketFactory: (url) => new FakeWebSocket(url),
+      storage: null,
+    });
+    sender.send({ ParamMouthOpenY: 0.1 }, 1_000);
+    const socket = FakeWebSocket.instances[0];
+    expect(socket?.url).toBe("ws://127.0.0.1:8001");
     sender.close();
   });
 });
