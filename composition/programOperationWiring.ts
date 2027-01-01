@@ -1,14 +1,14 @@
 import { resolve } from "node:path";
-import type { ProgramOperationsPolicy } from "../Agent";
-import {
-  formatProgramReport,
-  type ProgramReport,
-} from "../domain/program/report";
-import type { ProgramScheduleRule } from "../domain/program/schedule";
+import type { ProgramOperationsPolicy } from "../lib/Agent";
 import {
   createProgramOperationFileStore,
   PROGRAM_OPERATION_STATE_BASENAME,
-} from "./programOperationStore";
+} from "../lib/application/programOperationStore";
+import {
+  formatProgramReport,
+  type ProgramReport,
+} from "../lib/domain/program/report";
+import type { ProgramScheduleRule } from "../lib/domain/program/schedule";
 
 /** Human-facing notification port, structurally compatible with HealthNotifier. */
 export type ProgramOperationNotifier = (alert: {

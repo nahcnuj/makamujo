@@ -34,6 +34,7 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
+import { createProgramOperationWiring } from "./composition/programOperationWiring";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
@@ -53,7 +54,6 @@ import {
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
-import { createProgramOperationWiring } from "./lib/application/programOperationWiring";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,

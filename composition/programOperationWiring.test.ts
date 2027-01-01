@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createProgramRecord } from "../domain/program/lifecycle";
-import { createProgramReport } from "../domain/program/report";
+import { createProgramRecord } from "../lib/domain/program/lifecycle";
+import { createProgramReport } from "../lib/domain/program/report";
 import {
   createEmptyProgramOperationState,
   type ProgramOperationStore,
-} from "../domain/program/state";
+} from "../lib/domain/program/state";
 import { createProgramOperationWiring } from "./programOperationWiring";
 
 const tempDirs: string[] = [];
