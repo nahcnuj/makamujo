@@ -445,6 +445,8 @@ export const createChromiumWatchPageBrowser =
       args: [
         "--no-sandbox",
         "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--mute-audio",
         // 配信映像の動きを測るには `<video>` が再生している必要がある。
         // unmuted 自動再生を許して、映像が止まっていないかを見られるようにする。
         "--autoplay-policy=no-user-gesture-required",
@@ -453,7 +455,7 @@ export const createChromiumWatchPageBrowser =
     const context = await browser.newContext({
       userAgent: USER_AGENT,
       locale: "ja-JP",
-      viewport: { width: 1600, height: 900 },
+      viewport: { width: 1280, height: 720 },
     });
     const page = await context.newPage();
     console.log("[INFO] chromium launched for the niconama watch page");

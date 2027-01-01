@@ -321,10 +321,12 @@ export const createChromiumCommentPageBrowser = async (
     env: { ...currentEnvironment(), DISPLAY: LOGIN_DISPLAY },
     locale: "ja-JP",
     userAgent: USER_AGENT,
-    viewport: { width: 1600, height: 900 },
+    viewport: { width: 1280, height: 720 },
     args: [
       "--no-sandbox",
       "--disable-dev-shm-usage",
+      "--disable-gpu",
+      "--mute-audio",
       // コメントはページの WebSocket 更新で増える。バックグラウンドの
       // タイマー抑制で描画が遅れても取りこぼさないよう抑制を外す。
       "--disable-background-timer-throttling",

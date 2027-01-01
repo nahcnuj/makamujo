@@ -172,6 +172,7 @@ export const startNiconamaCommentSource = (
   let cursor = options.loadCursor?.() ?? { ...EMPTY_COMMENT_CURSOR };
   let lastProgramSignature: string | undefined;
   let lastOpenAt = 0;
+  let staleReloads = 0;
   let signedIn: boolean | undefined;
   /** 行はあるが resource が空だった番組。次に列挙できたら最初の一群を拾う。 */
   let deferredPrimeProgramId: string | undefined;
@@ -237,9 +238,17 @@ export const startNiconamaCommentSource = (
   const reloadWhenStale = async (
     current: CommentPageBrowser,
   ): Promise<void> => {
-    if (now() - lastOpenAt < offlineReloadIntervalMs) {
+    // Reloading a heavy watch page under load makes the load worse and the
+    // page stays unreadable, so back off exponentially (cap 15 min) instead
+    // of reopening every minute. Reset when a live program is read.
+    const interval = Math.min(
+      offlineReloadIntervalMs * 2 ** staleReloads,
+      15 * 60_000,
+    );
+    if (now() - lastOpenAt < interval) {
       return;
     }
+    staleReloads += 1;
     lastOpenAt = now();
     log.log(
       `[INFO] the watch page has no live program; reopening it to wait for the next one: ${watchPageUrl}`,
@@ -319,6 +328,9 @@ export const startNiconamaCommentSource = (
       }
 
       reportProgram(program);
+      if (program.isLive === true) {
+        staleReloads = 0;
+      }
       if (program.isLive === false) {
         // 終了直後のページに残っているコメントは新着ではない。次枠を待つ。
         await reloadWhenStale(current);
