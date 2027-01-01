@@ -51,6 +51,7 @@ export const parseCompositeFreezeState = (
     ),
     lastRecoveryAtMs: toPositiveNumber(record?.lastRecoveryAtMs),
     stalledSinceMs: toPositiveNumber(record?.stalledSinceMs),
+    recoveriesRun: toNonNegativeInteger(record?.recoveriesRun) ?? 0,
   };
 };
 

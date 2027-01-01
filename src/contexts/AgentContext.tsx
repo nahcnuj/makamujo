@@ -91,7 +91,7 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
     SupportAnnouncement[]
   >([]);
 
-  useInterval(100, async () => {
+  useInterval(250, async () => {
     const res = await fetch("/api/speech", {
       unix: "./var/api-speech.sock",
       signal: AbortSignal.timeout(1000),
@@ -109,7 +109,7 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
     );
   });
 
-  useInterval(100, async () => {
+  useInterval(1000, async () => {
     const res = await fetch("/api/game", {
       unix: "./var/api-game.sock",
       signal: AbortSignal.timeout(1000),
@@ -121,7 +121,7 @@ export const AgentProvider = ({ children }: PropsWithChildren) => {
     }
   });
 
-  useInterval(100, async () => {
+  useInterval(1000, async () => {
     const res = await fetch("/api/meta", {
       unix: "./var/api-meta.sock",
       signal: AbortSignal.timeout(1000),
