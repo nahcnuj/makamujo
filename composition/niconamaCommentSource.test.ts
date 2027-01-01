@@ -565,19 +565,19 @@ describe("startNiconamaCommentSource", () => {
     await source.ready;
     expect(stub.calls.opened).toBe(1);
 
-    current = 30_000;
+    current = 60_000;
     await source.readOnce();
     expect(stub.calls.opened).toBe(1);
 
-    // 60s base, then 120s, 240s, 480s, capped at 15 min.
+    // 120s base, then 240s, 480s, 960s, 1920s, capped at 60 min.
     for (const [at, expectedOpens] of [
-      [60_000, 2],
       [120_000, 2],
-      [180_000, 3],
-      [420_000, 4],
-      [900_000, 5],
-      [1_800_000, 6],
-      [2_700_000, 7],
+      [240_000, 2],
+      [360_000, 3],
+      [840_000, 4],
+      [1_800_000, 5],
+      [3_720_000, 6],
+      [7_320_000, 7],
     ] as const) {
       current = at;
       await source.readOnce();
@@ -597,15 +597,15 @@ describe("startNiconamaCommentSource", () => {
     await source.ready;
     expect(stub.calls.opened).toBe(1);
 
-    current = 60_000;
-    await source.readOnce();
-    expect(stub.calls.opened).toBe(2);
-
     current = 120_000;
     await source.readOnce();
     expect(stub.calls.opened).toBe(2);
 
-    current = 180_000;
+    current = 240_000;
+    await source.readOnce();
+    expect(stub.calls.opened).toBe(2);
+
+    current = 360_000;
     await source.readOnce();
     await source.stop();
     expect(stub.calls.opened).toBe(3);
@@ -638,21 +638,24 @@ describe("startNiconamaCommentSource", () => {
     await source.ready;
     expect(opened).toBe(1);
 
-    current = 60_000;
+    current = 120_000;
     await source.readOnce();
     expect(opened).toBe(2);
-    current = 180_000;
+    current = 360_000;
     await source.readOnce();
     expect(opened).toBe(3);
 
-    // Live program arrives: backoff resets to the base 60s.
+    // Live program arrives: backoff resets to the base 120s.
     live = true;
-    current = 200_000;
+    current = 400_000;
     await source.readOnce();
     expect(opened).toBe(3);
 
     live = false;
-    current = 240_000;
+    current = 460_000;
+    await source.readOnce();
+    expect(opened).toBe(3);
+    current = 480_000;
     await source.readOnce();
     expect(opened).toBe(4);
     await source.stop();

@@ -133,7 +133,7 @@ const STOP_IN_FLIGHT_TIMEOUT_MS = 10_000;
  * 60 回になっていた。開き直し自体が負荷を上げて読めなさを長引かせるため、
  * 失敗を重ねるほど間隔を倍増させ、生放送を読めた時点でリセットする。
  */
-export const MAX_STALE_RELOAD_INTERVAL_MS = 15 * 60_000;
+export const MAX_STALE_RELOAD_INTERVAL_MS = 60 * 60_000;
 
 export const startNiconamaCommentSource = (
   options: NiconamaCommentSourceOptions,

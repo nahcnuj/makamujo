@@ -193,7 +193,7 @@ describe("startBroadcastFreezeWatchdog", () => {
     // 2026-12-30 (#1863): 外部の健康チェックは 2〜23 fps の劣化映像を繰り返し
     // 異常と判定していたが、非黒でわずかに動くため watchdog はメニュー静止と
     // みなして回復を差し控えていた。連続した劣化窓を回復の根拠にする。
-    expect(DEGRADED_CYCLES_REQUIRED).toBe(6);
+    expect(DEGRADED_CYCLES_REQUIRED).toBe(12);
     const options = createWatcherOptions(
       [
         ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED).fill(degraded),

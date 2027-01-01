@@ -56,12 +56,12 @@ export type CommentPageBrowser = {
  *
  * 2027-01-01 の高負荷（load 18-25）では、2 秒ごとの React fiber 走査が
  * コメント用 Chromium の renderer を圧迫し、読み取りタイムアウト → ブラウザ
- * 再起動 → 再オープンでさらに負荷が上がるループになっていた。5 秒へ緩める。
+ * 再起動 → 再オープンでさらに負荷が上がるループになっていた。10 秒へ緩める。
  */
-export const DEFAULT_NICONAMA_COMMENT_READ_INTERVAL_MS = 5_000;
+export const DEFAULT_NICONAMA_COMMENT_READ_INTERVAL_MS = 10_000;
 
 /**
  * 番組が終了 / オフライン表示の間、次枠を拾うためにページを開き直す間隔の初期値。
  * 実際は失敗が続くと指数バックオフする（`niconamaCommentSource.ts`）。
  */
-export const NICONAMA_OFFLINE_RELOAD_INTERVAL_MS = 60_000;
+export const NICONAMA_OFFLINE_RELOAD_INTERVAL_MS = 120_000;

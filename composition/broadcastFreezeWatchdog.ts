@@ -124,10 +124,10 @@ export const DEFAULT_ANOMALY_ALERT_REPEAT_MS =
  * 最深ラングが screen / browser / OBS を再起動するたびにコメント用 Chromium
  * と配信ページの再オープンが負荷をさらに上げるループになった（再起動 60 回、
  * 再読込 111 回）。単発の負荷スパイクでフルスタック再起動しないよう、
- * 6 窓（20 秒周期なら約 2 分）連続で劣化が続いたときだけ回復へ進む。
+ * 12 窓（20 秒周期なら約 4 分）連続で劣化が続いたときだけ回復へ進む。
  * 外部の 15 分周期よりは十分早く、長時間の劣化は逃さない。
  */
-export const DEGRADED_CYCLES_REQUIRED = 6;
+export const DEGRADED_CYCLES_REQUIRED = 12;
 
 /**
  * 回復ラングが触る systemd unit。unit 名は VPS の実構成のもの。
