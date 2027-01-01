@@ -172,7 +172,7 @@
       ansible.builtin.systemd:
         name: makamujo-xvfb
         enabled: true
-        state: restarted
+        state: started
         daemon_reload: true
 
     - name: Enable and start makamujo-x11vnc
