@@ -1,4 +1,0 @@
-{"task":"- [comment 4988789617 by nahcnuj] このファイルがこのプロジェクトの根幹であるはずだが、（おそらくアプリケーション側で）散り散りになっている"}
-{"task":"- [comment 4988928562 by conahcnuj] 本PRは設計合意の明文化のみでコード変更はありません。企画レコードの所有と進行判断は `MakaMujo` に集約する方針を `architecture/README.md` と `lib/Agent/index.ts` のクラスコメントに明記済みで、application 側に散在する実装の集約はこのPRの範囲外です。"}
-{"task":"- [comment 4989151259 by conahcnuj] 本PRは設計合意の明文化のみでコード変更はありません。企画レコードの所有と進行判断を `MakaMujo` に集約する方針は `architecture/README.md` と `lib/Agent/index.ts` のクラスコメントに記載済みです。application 側の実装集約は別途の作業として扱います。"}
-{"task":"- [comment 4989357469 by conahcnuj] 本PRは設計合意の明文化のみ（コード変更なし）です。`MakaMujo` への企画レコード所有・進行判断の集約方針は `architecture/README.md` と `lib/Agent/index.ts` に記載済みで、application 側の実装集約は本PRの範囲外です。"}
