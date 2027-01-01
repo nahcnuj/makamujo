@@ -60,9 +60,11 @@ test("the sign-in display is a dedicated :11 Xvfb, not the streaming display :10
   const unit = readFileSync(LOGIN_XVFB_UNIT_FILE, "utf-8");
 
   expect(unit).toContain("ExecStart=/usr/bin/Xvfb :11");
-  expect(unit).toContain("1280x1024x24");
-  // The resident comment browser owns this display. Stopping noVNC must not
-  // take Xvfb (and the headed browser on it) down.
+  // :11 is shared with the OBS window in the split-display design (capture
+  // stays on :10), so it matches the 1280x720 stream size.
+  expect(unit).toContain("1280x720x24");
+  // The resident comment browser and OBS share this display. Stopping noVNC
+  // must not take Xvfb (and the headed browser / OBS window on it) down.
   expect(unit).not.toContain("PartOf=makamujo-novnc.service");
   expect(unit).not.toContain(":10");
   expect(unit).not.toContain("makamujo-xvfb.service");
@@ -160,7 +162,7 @@ test("noVNC and the sign-in display are installed but never enabled at boot", ()
   }
 });
 
-test("the deploy playbook installs the updated sign-in display unit without starting it", () => {
+test("the deploy playbook installs and restarts the resident sign-in display unit", () => {
   const deploy = readFileSync("ansible/playbooks/2_makamujo.yml", "utf-8");
 
   // CD runs only this playbook, so the PartOf-free login-xvfb unit has to be
@@ -182,22 +184,27 @@ test("the deploy playbook installs the updated sign-in display unit without star
     deploy.indexOf("wait_for", infraIndex),
   );
   expect(infraBlock).toContain("makamujo-x11vnc.service");
+  // Split-display design: :11 now also hosts the OBS window, so login-xvfb is
+  // resident streaming infra and is restarted on deploy like :10. Only the
+  // noVNC viewer units stay on-demand (started by reserve.ts for sign-in).
+  expect(infraBlock).toContain("makamujo-login-xvfb.service");
   for (const unit of [
     "makamujo-novnc.service",
-    "makamujo-login-xvfb.service",
     "makamujo-login-x11vnc.service",
   ]) {
     expect(infraBlock).not.toContain(unit);
   }
 
-  // Installing is fine; enabling/starting the viewer or display at deploy time
-  // is not. The comment browser starts the display on demand.
+  // Restarting the resident display at deploy time is intended; starting the
+  // noVNC viewer is not. reserve.ts starts the viewer only for sign-in.
   for (const unit of [
     "makamujo-novnc.service",
     "makamujo-login-x11vnc.service",
   ]) {
     expect(deploy).not.toContain(unit);
   }
+  // login-xvfb is handled once, as resident infra above; the app-unit list
+  // must not restart it a second time.
   const appUnitIndex = deploy.indexOf("Enable and start makamujo app units");
   expect(appUnitIndex).toBeGreaterThanOrEqual(0);
   expect(deploy.slice(appUnitIndex)).not.toContain(
