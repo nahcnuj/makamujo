@@ -155,7 +155,8 @@ export const observeCompositeFreezeCycle = (
   // retried occasionally instead of continuously, while a fresh freeze still
   // climbs the ladder at the base cooldown.
   const effectiveCooldownMs = Math.min(
-    config.recoveryCooldownMs * 2 ** Math.max(0, (state.recoveriesRun ?? 0) - 2),
+    config.recoveryCooldownMs *
+      2 ** Math.max(0, (state.recoveriesRun ?? 0) - 2),
     15 * 60_000,
   );
   const cooldownActive =

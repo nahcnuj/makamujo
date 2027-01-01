@@ -95,7 +95,10 @@ describe("loadCompositeFreezeState", () => {
       stalledSinceMs: 30_000,
     };
     saveCompositeFreezeState(filePath, state);
-    expect(loadCompositeFreezeState(filePath)).toEqual({ ...state, recoveriesRun: 0 });
+    expect(loadCompositeFreezeState(filePath)).toEqual({
+      ...state,
+      recoveriesRun: 0,
+    });
   });
 
   it("starts fresh when the file is corrupt", () => {
