@@ -141,30 +141,70 @@ export function createVtubeStudioSender(
   const nextRequestID = () =>
     `${prefix}-${Date.now().toString(36)}-${++requestCounter}`;
 
-  const sanitizeWsUrl = (url: string): string | null => {
+  type AllowedVtsWsUrl =
+    | "ws://localhost:8001"
+    | "ws://127.0.0.1:8001"
+    | "ws://[::1]:8001"
+    | "wss://localhost:8001"
+    | "wss://127.0.0.1:8001"
+    | "wss://[::1]:8001";
+
+  const sanitizeWsUrl = (url: string): AllowedVtsWsUrl | null => {
+    let parsed: URL;
     try {
-      const parsed = new URL(url);
-      const port = parsed.port === "" ? "8001" : parsed.port;
-      if (port !== "8001") return null;
-      // Allow only the documented local VTube Studio API endpoint.
-      // Return constant strings (not derived from input) to avoid taint/SSRF.
-      if (parsed.protocol === "ws:") {
-        if (parsed.hostname === "localhost") return "ws://localhost:8001";
-        if (parsed.hostname === "127.0.0.1") return "ws://127.0.0.1:8001";
-        if (parsed.hostname === "::1" || parsed.hostname === "[::1]") {
-          return "ws://[::1]:8001";
-        }
-      }
-      if (parsed.protocol === "wss:") {
-        if (parsed.hostname === "localhost") return "wss://localhost:8001";
-        if (parsed.hostname === "127.0.0.1") return "wss://127.0.0.1:8001";
-        if (parsed.hostname === "::1" || parsed.hostname === "[::1]") {
-          return "wss://[::1]:8001";
-        }
-      }
-      return null;
+      parsed = new URL(url);
     } catch {
       return null;
+    }
+    const port = parsed.port === "" ? "8001" : parsed.port;
+    if (port !== "8001") return null;
+    // Allow only the documented local VTube Studio API endpoint.
+    // Return constant strings (not derived from input) to avoid taint/SSRF.
+    if (parsed.protocol === "ws:") {
+      if (parsed.hostname === "localhost") return "ws://localhost:8001";
+      if (parsed.hostname === "127.0.0.1") return "ws://127.0.0.1:8001";
+      if (parsed.hostname === "::1" || parsed.hostname === "[::1]") {
+        return "ws://[::1]:8001";
+      }
+    }
+    if (parsed.protocol === "wss:") {
+      if (parsed.hostname === "localhost") return "wss://localhost:8001";
+      if (parsed.hostname === "127.0.0.1") return "wss://127.0.0.1:8001";
+      if (parsed.hostname === "::1" || parsed.hostname === "[::1]") {
+        return "wss://[::1]:8001";
+      }
+    }
+    return null;
+  };
+
+  const connectAllowedVts = (url: AllowedVtsWsUrl): WebSocketLike => {
+    // Use literal URLs at the sink so static analysis cannot treat the
+    // connection target as user-controlled (SSRF / request forgery).
+    switch (url) {
+      case "ws://localhost:8001":
+        return options.webSocketFactory
+          ? options.webSocketFactory("ws://localhost:8001")
+          : new WebSocket("ws://localhost:8001");
+      case "ws://127.0.0.1:8001":
+        return options.webSocketFactory
+          ? options.webSocketFactory("ws://127.0.0.1:8001")
+          : new WebSocket("ws://127.0.0.1:8001");
+      case "ws://[::1]:8001":
+        return options.webSocketFactory
+          ? options.webSocketFactory("ws://[::1]:8001")
+          : new WebSocket("ws://[::1]:8001");
+      case "wss://localhost:8001":
+        return options.webSocketFactory
+          ? options.webSocketFactory("wss://localhost:8001")
+          : new WebSocket("wss://localhost:8001");
+      case "wss://127.0.0.1:8001":
+        return options.webSocketFactory
+          ? options.webSocketFactory("wss://127.0.0.1:8001")
+          : new WebSocket("wss://127.0.0.1:8001");
+      case "wss://[::1]:8001":
+        return options.webSocketFactory
+          ? options.webSocketFactory("wss://[::1]:8001")
+          : new WebSocket("wss://[::1]:8001");
     }
   };
 
@@ -183,9 +223,7 @@ export function createVtubeStudioSender(
       return;
     }
     try {
-      socket = options.webSocketFactory
-        ? options.webSocketFactory(safeWsUrl)
-        : new WebSocket(safeWsUrl);
+      socket = connectAllowedVts(safeWsUrl);
     } catch {
       options.logger?.warn("[Live2D] failed to open VTube Studio socket");
       return;
