@@ -57,12 +57,12 @@ describe("createProgramOperationWiring", () => {
     expect(wiring.policy.now?.()).toBe(1_700_000_000_000);
     expect(wiring.policy.rules).toEqual([]);
 
-    wiring.policy.publish?.(undefined);
+    wiring.policy.publish();
     expect(published).toHaveLength(0);
     wiring.bindPublish(() => {
       published.push("published");
     });
-    wiring.policy.publish?.(undefined);
+    wiring.policy.publish();
     expect(published).toEqual(["published"]);
 
     const record = {

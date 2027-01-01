@@ -1,14 +1,14 @@
 /**
  * 配信ページのコメント行から読んだ生データを、既存のコメントパイプライン
- * （`MakaMujo.listen`）が受け取る `CommentData` へ変換する。
+ * （`CommentApplicationService.listen`）が受け取る `CommentData` へ変換する。
  *
  * ここは純粋関数だけで、Playwright / DOM には依存しない。ページ側で React の
  * コメント一覧が持つ resource から取り出した値を渡す。
  */
 
 import type { AgentComment } from "automated-gameplay-transmitter";
+import type { CommentData } from "../../application/types";
 import type { WatchPageProgram } from "../broadcasting/watchPageProgram";
-import type { CommentData } from "./CommentData";
 import {
   isCruiseQuoteStart,
   isStreamEndOneMinute,

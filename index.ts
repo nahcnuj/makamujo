@@ -52,7 +52,6 @@ import {
   loadCompositeFreezeState,
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
-import { createCookieClickerSaveStore } from "./lib/application/cookieClickerSaveStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
 import { createProgramOperationWiring } from "./lib/application/programOperationWiring";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
@@ -61,7 +60,6 @@ import {
   STREAM_BASELINE_BASENAME,
   saveStreamBaseline,
 } from "./lib/application/streamBaselineStore";
-import { createVigilantFiestaHighscoreStore } from "./lib/application/vigilantFiestaHighscoreStore";
 import {
   isNoVncReserveOwned,
   runSystemctl,
@@ -204,6 +202,7 @@ let streamBaseline: StreamBaseline = initialStreamBaseline;
 const persistStreamBaseline = (): void => {
   saveStreamBaseline(streamBaselinePath, streamBaseline);
 };
+
 const programOperationWiring = createProgramOperationWiring({
   notify: createWebhookNotifier({
     url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
@@ -221,8 +220,6 @@ const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
     };
     persistStreamBaseline();
   },
-  vigilantFiestaStore: createVigilantFiestaHighscoreStore(),
-  cookieClickerSave: createCookieClickerSaveStore(),
   programOperationsPolicy: programOperationWiring.policy,
 });
 
@@ -889,8 +886,7 @@ try {
 // Use a classic repeating timer (composition/idleSpeechTimer) for idle speech.
 startIdleSpeechTimer(streamer, 1_000);
 
-// Agent-led program operation: schedule-driven tick. The agent owns the decisions;
-// this timer only gives it a chance to act.
+// Agent-led program operation: schedule-driven tick. The agent owns the decisions.
 streamer.startProgramOperationTick();
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
