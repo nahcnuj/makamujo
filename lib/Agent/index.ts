@@ -10,15 +10,6 @@
  */
 
 import {
-  existsSync,
-  mkdirSync,
-  readFileSync as readTextFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, resolve } from "node:path";
-import {
   Action,
   type AgentComment,
   type State,
@@ -96,7 +87,6 @@ import {
 import {
   createPendingApprovalReport,
   createProgramReport,
-  formatProgramReport,
   type ProgramReport,
 } from "../domain/program/report";
 import {
@@ -1521,134 +1511,3 @@ export type ProgramOperationsPolicy = {
 };
 
 export const PROGRAM_OPERATION_TICK_MS = 60_000;
-export const PROGRAM_OPERATION_STATE_BASENAME = "program-operations.json";
-
-export const parseProgramOperationState = (
-  raw: unknown,
-): ProgramOperationState => {
-  const record =
-    raw && typeof raw === "object"
-      ? (raw as Record<string, unknown>)
-      : undefined;
-  if (record === undefined) return createEmptyProgramOperationState();
-  const programs = Array.isArray(record.programs) ? record.programs : [];
-  const completedScheduleActions = Array.isArray(
-    record.completedScheduleActions,
-  )
-    ? record.completedScheduleActions.filter(
-        (value): value is string => typeof value === "string",
-      )
-    : [];
-  const reports = Array.isArray(record.reports) ? record.reports : [];
-  return {
-    programs: programs as ProgramOperationState["programs"],
-    completedScheduleActions,
-    reports: reports as ProgramOperationState["reports"],
-  };
-};
-
-export const loadProgramOperationState = (
-  filePath: string,
-): ProgramOperationState => {
-  if (!existsSync(filePath)) return createEmptyProgramOperationState();
-  try {
-    return parseProgramOperationState(
-      JSON.parse(readTextFileSync(filePath, "utf8")),
-    );
-  } catch (err) {
-    console.warn(
-      "[WARN] failed to read program operation state, starting fresh:",
-      err instanceof Error ? err.message : String(err),
-    );
-    return createEmptyProgramOperationState();
-  }
-};
-
-export const saveProgramOperationState = (
-  filePath: string,
-  state: ProgramOperationState,
-): void => {
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(tempPath, JSON.stringify(state), "utf8");
-    renameSync(tempPath, filePath);
-  } catch (err) {
-    try {
-      if (existsSync(tempPath)) unlinkSync(tempPath);
-    } catch {}
-    throw err;
-  }
-};
-
-export const createProgramOperationFileStore = (
-  filePath: string,
-): ProgramOperationStore => ({
-  load: () => loadProgramOperationState(filePath),
-  save: (state) => saveProgramOperationState(filePath, state),
-});
-
-/** Human-facing notification port, structurally compatible with HealthNotifier. */
-export type ProgramOperationNotifier = (alert: {
-  kind: "program-operation";
-  summary: string;
-  detail: string;
-  detectedAtMs: number;
-}) => void | Promise<void>;
-
-export type ProgramOperationWiring = {
-  policy: ProgramOperationsPolicy;
-  bindPublish: (publish: () => void) => void;
-};
-
-/**
- * Construct the policy ports injected into MakaMujo. No lifecycle or schedule
- * decisions live here; all of those belong to MakaMujo itself.
- */
-export const createProgramOperationWiring = (
-  options: {
-    cwd?: string;
-    notify?: ProgramOperationNotifier;
-    log?: Pick<Console, "info">;
-    store?: ProgramOperationsPolicy["store"];
-    now?: () => number;
-    rules?: readonly ProgramScheduleRule[];
-  } = {},
-): ProgramOperationWiring => {
-  const log = options.log ?? console;
-  const cwd = options.cwd ?? process.cwd();
-  const store =
-    options.store ??
-    createProgramOperationFileStore(
-      resolve(cwd, "var", PROGRAM_OPERATION_STATE_BASENAME),
-    );
-  let publish: () => void = () => {};
-
-  const policy: ProgramOperationsPolicy = {
-    // 年次ルール（#1792）を差し込むまで、本番ルールは空。機構だけを有効にする。
-    rules: options.rules ?? [],
-    store,
-    publish: () => {
-      publish();
-    },
-    report: async (report: ProgramReport) => {
-      log.info("[PROGRAM-OPERATION]", JSON.stringify(report));
-      await options.notify?.({
-        kind: "program-operation",
-        summary: report.headline,
-        detail: formatProgramReport(report),
-        detectedAtMs: options.now?.() ?? Date.now(),
-      });
-    },
-  };
-  if (options.now !== undefined) {
-    policy.now = options.now;
-  }
-
-  return {
-    policy,
-    bindPublish: (next) => {
-      publish = next;
-    },
-  };
-};

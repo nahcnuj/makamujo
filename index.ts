@@ -37,7 +37,6 @@ import {
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
-import { createProgramOperationWiring } from "./lib/Agent";
 import {
   ANOMALY_ALERT_STATE_BASENAME,
   loadAnomalyAlertState,
@@ -55,6 +54,7 @@ import {
 } from "./lib/application/compositeFreezeStateStore";
 import { createCookieClickerSaveStore } from "./lib/application/cookieClickerSaveStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
+import { createProgramOperationWiring } from "./lib/application/programOperationWiring";
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,
