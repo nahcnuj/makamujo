@@ -555,7 +555,7 @@ describe("startNiconamaCommentSource", () => {
     );
   });
 
-  it("waits for the offline reload interval before opening the page again", async () => {
+  it("backs off watch-page reloads exponentially when no live program is read", async () => {
     let current = 0;
     const stub = createStubBrowser([
       reading({ program: program({ isLive: false, status: "ENDED" }) }),
@@ -569,11 +569,93 @@ describe("startNiconamaCommentSource", () => {
     await source.readOnce();
     expect(stub.calls.opened).toBe(1);
 
+    // 60s base, then 120s, 240s, 480s, capped at 15 min.
+    for (const [at, expectedOpens] of [
+      [60_000, 2],
+      [120_000, 2],
+      [180_000, 3],
+      [420_000, 4],
+      [900_000, 5],
+      [1_800_000, 6],
+      [2_700_000, 7],
+    ] as const) {
+      current = at;
+      await source.readOnce();
+      expect(stub.calls.opened).toBe(expectedOpens);
+    }
+
+    await source.stop();
+  });
+
+  it("backs off reloads of an unreadable page under load too", async () => {
+    let current = 0;
+    const stub = createStubBrowser([
+      reading({ readable: false, pageUrl: "about:blank", pageTitle: "" }),
+    ]);
+    const source = startSource(stub, { now: () => current });
+
+    await source.ready;
+    expect(stub.calls.opened).toBe(1);
+
     current = 60_000;
     await source.readOnce();
-    await source.stop();
-
     expect(stub.calls.opened).toBe(2);
+
+    current = 120_000;
+    await source.readOnce();
+    expect(stub.calls.opened).toBe(2);
+
+    current = 180_000;
+    await source.readOnce();
+    await source.stop();
+    expect(stub.calls.opened).toBe(3);
+  });
+
+  it("resets the reload backoff once a live program is read", async () => {
+    let current = 0;
+    let live = false;
+    let opened = 0;
+    const browser: CommentPageBrowser = {
+      open: async () => {
+        opened += 1;
+      },
+      read: async () =>
+        reading({
+          readable: true,
+          program: program({ isLive: live }),
+        }),
+      isAlive: () => true,
+      discard: async () => {},
+    };
+    const source = startSource(
+      {
+        calls: { created: 1, opened: 0, reads: 0, discarded: 0 },
+        create: async () => browser,
+      },
+      { now: () => current },
+    );
+
+    await source.ready;
+    expect(opened).toBe(1);
+
+    current = 60_000;
+    await source.readOnce();
+    expect(opened).toBe(2);
+    current = 180_000;
+    await source.readOnce();
+    expect(opened).toBe(3);
+
+    // Live program arrives: backoff resets to the base 60s.
+    live = true;
+    current = 200_000;
+    await source.readOnce();
+    expect(opened).toBe(3);
+
+    live = false;
+    current = 240_000;
+    await source.readOnce();
+    expect(opened).toBe(4);
+    await source.stop();
   });
 
   it("does not bind the cursor while the table exists but resources are empty", async () => {

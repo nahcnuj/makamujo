@@ -13,6 +13,7 @@ import {
   isWatchPageReadable,
   judgePictureMotion,
   PICTURE_BLACK_FRAME_RATIO,
+  PICTURE_STILL_FPS_THRESHOLD,
   type PictureMotion,
   type PlayableVideo,
   startVideoPlayback,
@@ -114,7 +115,13 @@ describe("judgePictureMotion", () => {
   });
 
   it("treats a picture just above the still threshold as moving", () => {
-    // 4 changed frames in 3s ~ 1.3 fps < 立ったか borderline?
+    // 2027-01-01: load 18-25 dropped the delivered picture to 10-16 fps;
+    // the old 24 fps still threshold looped full-stack restarts. A 10 fps
+    // moving picture must not be judged still.
+    expect(PICTURE_STILL_FPS_THRESHOLD).toBe(8);
+    expect(judgePictureMotion(motion({ changedFrames: 30 }))).toBe("moving");
+    expect(judgePictureMotion(motion({ changedFrames: 24 }))).toBe("moving");
+    expect(judgePictureMotion(motion({ changedFrames: 23 }))).toBe("still");
     expect(judgePictureMotion(motion({ changedFrames: 100 }))).toBe("moving");
   });
 
