@@ -39,40 +39,6 @@ const startAction = {
   name: "click",
   target: { type: "id", id: "btn-start" },
 } as const;
-<<<<<<< HEAD:lib/Agent/gameplay.test.ts
-=======
-
-/** Drive the post-open consent sight → 同意する → start sequence. */
-const advanceThroughConsentAndStart = (
-  solve: Solve,
-  opened: Action.Action,
-): Action.Action => {
-  const consentSight = solve({
-    name: "result",
-    succeeded: true,
-    action: opened,
-  });
-  expect(consentSight).toEqual({ name: "noop" });
-
-  const consentClick = solve({
-    name: "idle",
-    url: getGameHomeUrl(),
-    state: { screen: "title", score: 0, level: 1, consentRequired: true },
-  });
-  expect(consentClick).toEqual({
-    name: "click",
-    target: { type: "id", id: "consent-accept" },
-  });
-
-  const started = solve({
-    name: "result",
-    succeeded: true,
-    action: consentClick,
-  });
-  expect(started).toEqual(startAction);
-  return started;
-};
->>>>>>> origin/main:lib/application/GameplayApplicationService.test.ts
 
 /** Drive the post-open consent sight → 同意する → start sequence. */
 const advanceThroughConsentAndStart = (
@@ -158,11 +124,7 @@ describe("MakaMujo gameplay browser session restarts", () => {
   });
 
   it("enriches sight with exact rational best scores", () => {
-<<<<<<< HEAD:lib/Agent/gameplay.test.ts
     const { agent, solve } = createHarness();
-=======
-    const { session, solve } = createHarness();
->>>>>>> origin/main:lib/application/GameplayApplicationService.test.ts
     solve({ name: "initialized" });
     const opened = solve({ name: "initialized" });
     const started = advanceThroughConsentAndStart(solve, opened);
@@ -178,12 +140,7 @@ describe("MakaMujo gameplay browser session restarts", () => {
         level: 1,
       },
     });
-<<<<<<< HEAD:lib/Agent/gameplay.test.ts
     expect(agent.playing?.state.sessionBest).toBe("1/3");
     expect(agent.playing?.state.allTimeBest).toBeDefined();
-=======
-    expect(session.playing?.state.sessionBest).toBe("1/3");
-    expect(session.playing?.state.allTimeBest).toBeDefined();
->>>>>>> origin/main:lib/application/GameplayApplicationService.test.ts
   });
 });

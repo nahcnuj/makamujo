@@ -14,12 +14,8 @@ export type HealthAlertKind =
   | "unrecovered-freeze"
   | "ssh-unreachable"
   | "service-down"
-<<<<<<< HEAD
   | "stream-unhealthy"
   | "program-operation";
-=======
-  | "stream-unhealthy";
->>>>>>> origin/main
 
 export interface HealthAlert {
   kind: HealthAlertKind;

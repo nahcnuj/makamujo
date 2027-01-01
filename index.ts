@@ -52,13 +52,9 @@ import {
   loadCompositeFreezeState,
   saveCompositeFreezeState,
 } from "./lib/application/compositeFreezeStateStore";
-<<<<<<< HEAD
 import { createCookieClickerSaveStore } from "./lib/application/cookieClickerSaveStore";
 import { createWebhookNotifier } from "./lib/application/healthNotification";
 import { createProgramOperationWiring } from "./lib/application/programOperationWiring";
-=======
-import { createWebhookNotifier } from "./lib/application/healthNotification";
->>>>>>> origin/main
 import type { StreamBaseline } from "./lib/application/streamBaselineStore";
 import {
   loadStreamBaselineWithRecovery,
