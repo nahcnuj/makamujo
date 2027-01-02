@@ -1,0 +1,20 @@
+[Unit]
+Description=Makamujo x11vnc on :10
+After=makamujo-xvfb.service
+Requires=makamujo-xvfb.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/x11vnc -display :10 -forever -shared -rfbport 5900 -localhost -nopw -xkb
+Restart=on-failure
+RestartSec=2
+# x11vnc polls :10 even with no viewer attached; keep it below the
+# game browser, OBS and Xvfb so monitoring never steals frame CPU.
+CPUAccounting=yes
+CPUWeight=50
+Nice=10
+# x11vnc exits 2 on SIGTERM, which would otherwise show as "failed"
+SuccessExitStatus=2 SIGTERM
+
+[Install]
+WantedBy=multi-user.target

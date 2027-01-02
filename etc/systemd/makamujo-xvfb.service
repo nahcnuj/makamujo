@@ -1,0 +1,19 @@
+[Unit]
+Description=Makamujo streaming display :10 (1280x720)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/Xvfb :10 -screen 0 1280x720x24 -ac +extension GLX +render -noreset
+Restart=on-failure
+RestartSec=2
+# OBS's xshm capture blocks on a synchronous X11 reply from :10.
+# At the default Nice=0 / CPUWeight=100 this single-threaded server
+# is out-ranked by both Nice=-10 consumers and can stall the whole
+# composite while audio keeps playing (2027-01-02, issue #1958).
+CPUAccounting=yes
+CPUWeight=1000
+Nice=-10
+
+[Install]
+WantedBy=multi-user.target
