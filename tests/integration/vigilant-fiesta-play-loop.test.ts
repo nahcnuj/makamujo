@@ -1,23 +1,23 @@
 /**
- * Optional Chromium integration against the real (frozen) vigilant-fiesta
- * program page. Uses `it.skip` when Chromium cannot launch.
- * Deterministic coverage lives in:
- *   lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/play-loop.harness.test.ts
+ * Chromium integration against the live Mathch-Three program page
+ * (`https://www.nahcnuj.work/vigilant-fiesta/`). Uses `it.skip` when Chromium
+ * cannot launch.
  */
 import { afterAll, describe, expect, it } from "bun:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Action } from "automated-gameplay-transmitter";
 import {
+  DEFAULT_GAME_HOME_URL,
   getGameHomeUrl,
   sight,
 } from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
 import { solver } from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver";
-import { startVigilantFiestaProgramMockServer } from "../fixtures/vigilant-fiesta-program-mock";
 
+// `?e2e=1` enables the real program's built-in deterministic RNG.
+const baseUrl = `${DEFAULT_GAME_HOME_URL}?e2e=1`;
 process.env.VIGILANT_FIESTA_FREE_TALK_MS = "80";
+process.env.VIGILANT_FIESTA_HOME_URL = baseUrl;
 
-let stopServer: (() => Promise<void>) | undefined;
-let baseUrl = "";
 let browser: import("playwright").Browser | undefined;
 
 // Launch Chromium before registering tests so we can use the standard `it.skip`
@@ -45,14 +45,8 @@ try {
 
 const itWithChromium = browser ? it : it.skip;
 
-const started = await startVigilantFiestaProgramMockServer();
-baseUrl = `${started.url}?e2e=1`;
-stopServer = started.close;
-process.env.VIGILANT_FIESTA_HOME_URL = baseUrl;
-
 afterAll(async () => {
   await browser?.close().catch(() => {});
-  await stopServer?.().catch(() => {});
   delete process.env.VIGILANT_FIESTA_HOME_URL;
   delete process.env.VIGILANT_FIESTA_FREE_TALK_MS;
 });
@@ -122,15 +116,7 @@ const applyAction = async (
       return true;
     }
     if (action.name === "press") {
-      await page.evaluate((key) => {
-        window.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      }, action.key);
+      await page.keyboard.press(action.key);
       return true;
     }
     return false;
@@ -139,7 +125,7 @@ const applyAction = async (
   }
 };
 
-describe("vigilant-fiesta agent play loop (chromium + real program page)", () => {
+describe("vigilant-fiesta agent play loop (chromium + live Mathch-Three)", () => {
   itWithChromium(
     "starts, plays keys, free-talks after game over, then retries",
     async () => {
@@ -206,6 +192,8 @@ describe("vigilant-fiesta agent play loop (chromium + real program page)", () =>
             if (state.screen === "result") {
               sawResultScreen = true;
               resultScoreRational = state.scoreRational;
+              expect(Number.isFinite(state.score)).toBe(true);
+              expect(state.score).toBeGreaterThanOrEqual(0);
             }
             if (sawRetry && state.screen === "playing") {
               returnedToPlayingAfterRetry = true;
@@ -235,11 +223,9 @@ describe("vigilant-fiesta agent play loop (chromium + real program page)", () =>
         expect(sawStart).toBe(true);
         expect(sawPress).toBe(true);
         expect(sawResultScreen).toBe(true);
-        // Real game score depends on deterministic e2e RNG play; just require a score was reported.
-        expect(
-          typeof resultScoreRational === "string" ||
-            resultScoreRational === undefined,
-        ).toBe(true);
+        // The live game's score depends on the solver's random inputs, so just
+        // require that the result screen reported a score.
+        expect(resultScoreRational).toBeString();
         expect(sawRetry).toBe(true);
         expect(returnedToPlayingAfterRetry).toBe(true);
         // The real game keeps consent controls in the footer; the key assertion is that
