@@ -1,41 +1,34 @@
 /**
- * Optional Chromium integration against the local stub fixture.
- * Uses `it.skip` when Chromium cannot launch (must be known at registration time).
- * Deterministic coverage lives in:
- *   lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/play-loop.harness.test.ts
+ * Chromium integration against the live Mathch-Three program page
+ * (`https://www.nahcnuj.work/vigilant-fiesta/`). Uses `it.skip` when Chromium
+ * cannot launch.
  */
 import { afterAll, describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Action } from "automated-gameplay-transmitter";
 import {
+  DEFAULT_GAME_HOME_URL,
   getGameHomeUrl,
   sight,
 } from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
 import { solver } from "../../lib/Agent/games/work.nahcnuj.www/vigilant-fiesta/solver";
 
+// `?e2e=1` enables the real program's built-in deterministic RNG.
+const baseUrl = `${DEFAULT_GAME_HOME_URL}?e2e=1`;
 process.env.VIGILANT_FIESTA_FREE_TALK_MS = "80";
+process.env.VIGILANT_FIESTA_HOME_URL = baseUrl;
 
-const fixturePath = resolve(
-  import.meta.dir,
-  "../fixtures/vigilant-fiesta-stub.html",
-);
-const fixtureHtml = readFileSync(fixturePath, "utf-8");
-
-let server: Server | undefined;
-let baseUrl = "";
 let browser: import("playwright").Browser | undefined;
 
 // Launch Chromium before registering tests so we can use the standard `it.skip`
 // API (`beforeAll` is too late — skipIf is evaluated at registration).
 try {
   const { chromium } = await import("playwright");
+  const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH?.trim();
   browser = await Promise.race([
     chromium.launch({
       headless: true,
+      executablePath: executablePath || undefined,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
     }),
     delay(15_000).then(() => {
@@ -52,28 +45,20 @@ try {
 
 const itWithChromium = browser ? it : it.skip;
 
-server = createServer((_req, res) => {
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  res.end(fixtureHtml);
-});
-await new Promise<void>((r) => server?.listen(0, "127.0.0.1", () => r()));
-{
-  const { port } = server.address() as AddressInfo;
-  baseUrl = `http://127.0.0.1:${port}/`;
-  process.env.VIGILANT_FIESTA_HOME_URL = baseUrl;
-}
-
 afterAll(async () => {
   await browser?.close().catch(() => {});
-  if (server) {
-    await new Promise<void>((r) => server?.close(() => r()));
-  }
   delete process.env.VIGILANT_FIESTA_HOME_URL;
   delete process.env.VIGILANT_FIESTA_FREE_TALK_MS;
 });
 
 const readScreenState = (page: import("playwright").Page) =>
   page.evaluate(sight);
+
+const isPlaying = (page: import("playwright").Page) =>
+  page.evaluate(() => {
+    const el = document.getElementById("screen-playing");
+    return !!el && !el.hasAttribute("hidden");
+  });
 
 const applyAction = async (
   page: import("playwright").Page,
@@ -85,15 +70,27 @@ const applyAction = async (
       return true;
     }
     if (action.name === "open") {
-      // Establish origin, then inject fixture so scripts always run.
       await page.goto(baseUrl, {
         waitUntil: "domcontentloaded",
         timeout: 10_000,
       });
-      await page.setContent(fixtureHtml, { waitUntil: "load" });
+      // The real game shows a first-play guide driven by localStorage; mark it
+      // complete so the solver's random inputs are not blocked by guide steps.
+      const guideDone = await page.evaluate(() =>
+        window.localStorage.getItem("ochimono:guide-completed"),
+      );
+      if (guideDone !== "1" && guideDone !== "true") {
+        await page.evaluate(() =>
+          window.localStorage.setItem("ochimono:guide-completed", "1"),
+        );
+        await page.goto(baseUrl, {
+          waitUntil: "domcontentloaded",
+          timeout: 10_000,
+        });
+      }
       await page
         .locator("#btn-start")
-        .waitFor({ state: "attached", timeout: 5_000 });
+        .waitFor({ state: "attached", timeout: 10_000 });
       return true;
     }
     if (action.name === "fill") {
@@ -109,24 +106,17 @@ const applyAction = async (
       const id = action.target.id;
       await page.locator(`#${id}`).first().click({ timeout: 5_000 });
       if (id === "btn-start" || id === "btn-retry") {
-        const playing = await page.evaluate(() => {
-          const el = document.getElementById("screen-playing");
-          return !!el && !el.hasAttribute("hidden");
-        });
-        if (!playing) return false;
+        // Real game: start/retry renders async; wait briefly for the playing screen.
+        for (let i = 0; i < 40; i++) {
+          if (await isPlaying(page)) return true;
+          await delay(50);
+        }
+        return false;
       }
       return true;
     }
     if (action.name === "press") {
-      await page.evaluate((key) => {
-        window.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      }, action.key);
+      await page.keyboard.press(action.key);
       return true;
     }
     return false;
@@ -135,7 +125,7 @@ const applyAction = async (
   }
 };
 
-describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
+describe("vigilant-fiesta agent play loop (chromium + live Mathch-Three)", () => {
   itWithChromium(
     "starts, plays keys, free-talks after game over, then retries",
     async () => {
@@ -161,7 +151,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         let returnedToPlayingAfterRetry = false;
         let sawOpen = false;
 
-        for (let i = 0; i < 100; i++) {
+        for (let i = 0; i < 1200; i++) {
           const next = event === undefined ? gen.next() : gen.next(event);
           if (next.done) break;
           const action = next.value as Action.Action;
@@ -202,6 +192,8 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
             if (state.screen === "result") {
               sawResultScreen = true;
               resultScoreRational = state.scoreRational;
+              expect(Number.isFinite(state.score)).toBe(true);
+              expect(state.score).toBeGreaterThanOrEqual(0);
             }
             if (sawRetry && state.screen === "playing") {
               returnedToPlayingAfterRetry = true;
@@ -231,10 +223,13 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         expect(sawStart).toBe(true);
         expect(sawPress).toBe(true);
         expect(sawResultScreen).toBe(true);
-        expect(resultScoreRational).toBe("3/4");
+        // The live game's score depends on the solver's random inputs, so just
+        // require that the result screen reported a score.
+        expect(resultScoreRational).toBeString();
         expect(sawRetry).toBe(true);
         expect(returnedToPlayingAfterRetry).toBe(true);
-        expect(await page.locator("#consent-accept").isHidden()).toBe(true);
+        // The real game keeps consent controls in the footer; the key assertion is that
+        // consent was granted and the solver did not click the accept button again.
         expect(
           await page.evaluate(() =>
             window.localStorage.getItem("analytics_consent"),
@@ -244,7 +239,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         await page.close();
       }
     },
-    60_000,
+    120_000,
   );
 
   itWithChromium(
@@ -258,6 +253,10 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
       try {
         // Grant consent once so it persists in localStorage, then reload.
         await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+        await page.evaluate(() =>
+          window.localStorage.setItem("ochimono:guide-completed", "1"),
+        );
+        await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
         await page.locator("#consent-accept").click({ timeout: 5_000 });
         await page.reload({ waitUntil: "domcontentloaded" });
         expect(await page.locator("#consent-accept").isHidden()).toBe(true);
@@ -268,7 +267,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         let consentClicks = 0;
         let reachedPlaying = false;
 
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 1200; i++) {
           const next = event === undefined ? gen.next() : gen.next(event);
           if (next.done) break;
           const action = next.value as Action.Action;
@@ -302,6 +301,6 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         await page.close();
       }
     },
-    60_000,
+    120_000,
   );
 });

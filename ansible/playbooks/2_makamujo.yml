@@ -181,6 +181,15 @@
           ansible.builtin.systemd:
             daemon_reload: true
 
+        - name: Install makamujo :10 display and VNC units from repo
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../etc/systemd/{{ item }}"
+            dest: "/etc/systemd/system/{{ item }}"
+            mode: "0644"
+          loop:
+            - makamujo-xvfb.service
+            - makamujo-x11vnc.service
+
         - name: Restart streaming infra
           ansible.builtin.systemd:
             name: "{{ item }}"

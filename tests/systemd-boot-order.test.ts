@@ -15,31 +15,12 @@ const browserUnit = readFileSync(
   "utf-8",
 );
 const obsUnit = readFileSync("etc/systemd/makamujo-obs.service", "utf-8");
+const xvfbUnit = readFileSync("etc/systemd/makamujo-xvfb.service", "utf-8");
+const x11vncUnit = readFileSync("etc/systemd/makamujo-x11vnc.service", "utf-8");
 const desktopPlaybook = readFileSync(
   "ansible/playbooks/0_desktop.yml",
   "utf-8",
 );
-
-/** Extract the systemd unit embedded in an Ansible `content: |` block. */
-const embeddedUnit = (playbook: string, taskName: string): string => {
-  const taskIndex = playbook.indexOf(`- name: ${taskName}`);
-  const contentIndex = playbook.indexOf("content: |", taskIndex);
-  const lines = playbook
-    .slice(contentIndex + "content: |".length)
-    .replace(/^\n/, "")
-    .split("\n");
-  const unitLines: string[] = [];
-  for (const line of lines) {
-    if (line.startsWith("          ")) {
-      unitLines.push(line.slice(10));
-    } else if (line.trim() === "" && unitLines.length > 0) {
-      unitLines.push("");
-    } else {
-      break;
-    }
-  }
-  return unitLines.join("\n");
-};
 
 describe("automatic start after a server reboot", () => {
   it("enables every app unit at boot independently of the bundle unit", () => {
@@ -168,30 +149,61 @@ describe("CPU budget for the picture pipeline", () => {
     // OBS's xshm_video_tick waits synchronously on xcb_shm_get_image_reply;
     // a Nice=0 / CPUWeight=100 Xvfb loses to both Nice=-10 consumers and can
     // stall the entire composite (issue #1958).
-    const xvfb = embeddedUnit(
-      desktopPlaybook,
-      "Install makamujo Xvfb unit (:10 1280x720)",
-    );
-    expect(unitDirectives(xvfb, "CPUAccounting")).toContain("yes");
-    expect(unitDirectives(xvfb, "CPUWeight")).toEqual(
+    expect(unitDirectives(xvfbUnit, "CPUAccounting")).toContain("yes");
+    expect(unitDirectives(xvfbUnit, "CPUWeight")).toEqual(
       unitDirectives(browserUnit, "CPUWeight"),
     );
-    expect(unitDirectives(xvfb, "Nice")).toEqual(
+    expect(unitDirectives(xvfbUnit, "Nice")).toEqual(
       unitDirectives(browserUnit, "Nice"),
     );
 
     // x11vnc polls :10 even without a viewer; monitoring must never out-rank
     // the display, browser or encoder.
-    const x11vnc = embeddedUnit(
-      desktopPlaybook,
-      "Install makamujo x11vnc unit (share :10 on localhost:5900)",
+    expect(Number(unitDirectives(x11vncUnit, "CPUWeight")[0])).toBeLessThan(
+      Number(unitDirectives(xvfbUnit, "CPUWeight")[0]),
     );
-    expect(Number(unitDirectives(x11vnc, "CPUWeight")[0])).toBeLessThan(
-      Number(unitDirectives(xvfb, "CPUWeight")[0]),
+    expect(Number(unitDirectives(x11vncUnit, "Nice")[0])).toBeGreaterThan(
+      Number(unitDirectives(xvfbUnit, "Nice")[0]),
     );
-    expect(Number(unitDirectives(x11vnc, "Nice")[0])).toBeGreaterThan(
-      Number(unitDirectives(xvfb, "Nice")[0]),
+  });
+
+  it("installs the :10 display and VNC units from repo files, not inline playbook content", () => {
+    for (const unit of ["makamujo-xvfb.service", "makamujo-x11vnc.service"]) {
+      const destIndex = desktopPlaybook.indexOf(
+        `dest: /etc/systemd/system/${unit}`,
+      );
+      expect(destIndex).toBeGreaterThanOrEqual(0);
+      const taskStart = desktopPlaybook
+        .slice(0, destIndex)
+        .lastIndexOf("- name:");
+      const taskEnd = desktopPlaybook.indexOf("\n    - name:", destIndex);
+      const task = desktopPlaybook.slice(taskStart, taskEnd);
+      expect(task).toContain(
+        `src: "{{ playbook_dir }}/../../etc/systemd/${unit}"`,
+      );
+      expect(task).not.toContain("content: |");
+    }
+
+    // CD runs only 2_makamujo.yml, so it must refresh these repo files too
+    // before restarting the streaming infra.
+    const deploy = readFileSync("ansible/playbooks/2_makamujo.yml", "utf-8");
+    const installIndex = deploy.indexOf(
+      "Install makamujo :10 display and VNC units from repo",
     );
+    const restartIndex = deploy.indexOf("- name: Restart streaming infra");
+    expect(installIndex).toBeGreaterThanOrEqual(0);
+    expect(installIndex).toBeLessThan(restartIndex);
+    const installBlock = deploy.slice(installIndex, restartIndex);
+    // Copy from the controller's checkout, not `remote_src` from
+    // /opt/src/makamujo: the provisioned CI image can still hold an older
+    // checkout that lacks these units (2027-01-02, PR #1952).
+    expect(installBlock).toContain(
+      'src: "{{ playbook_dir }}/../../etc/systemd/{{ item }}"',
+    );
+    expect(installBlock).not.toContain("remote_src:");
+    for (const unit of ["makamujo-xvfb.service", "makamujo-x11vnc.service"]) {
+      expect(installBlock).toContain(unit);
+    }
   });
 });
 

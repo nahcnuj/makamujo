@@ -12,11 +12,13 @@
 
 補助:
 
-- `xorg10.service` / `x11vnc-10.service` — リポジトリ同梱の永続 DISPLAY `:10` と VNC。
-  本番の `:10` は ansible が導入する `makamujo-xvfb.service` で、`makamujo.service`
-  はそちらを `Wants=` する。回復ラング（`composition/broadcastFreezeWatchdog.ts`）も
-  `makamujo-xvfb.service` を再起動し、最深ラングではアプリ三連
-  （screen / browser / obs）もまとめて再起動する。
+- `makamujo-xvfb.service` / `makamujo-x11vnc.service` — 本番の永続 DISPLAY `:10`
+  と VNC。このファイルから ansible が配備し、`makamujo.service` は
+  `makamujo-xvfb.service` を `Wants=` する。回復ラング
+  （`composition/broadcastFreezeWatchdog.ts`）も `makamujo-xvfb.service` を
+  再起動し、最深ラングではアプリ三連（screen / browser / obs）もまとめて
+  再起動する。
+- `xorg10.service` / `x11vnc-10.service` — ローカル開発向けの永続 DISPLAY `:10` と VNC。
 - `makamujo-screen.service` は `makamujo-xvfb.service` を `Wants=` で束ねる
   （`Requires=` にしない）。systemd は明示的な restart を `Requires=` の下流へ
   伝播するので、`Requires=` のままだと xvfb の再起動が screen（watchdog の
