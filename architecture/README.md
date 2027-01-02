@@ -620,6 +620,15 @@ issue が作られないように `continue-on-error` を使う）。
   `makamujo-browser.service` を `CPUQuota=200% / Nice=-10`、
   `makamujo-obs.service` を `CPUQuota=300%` として、絵を生む側が OBS の
   ソフトウェア合成・エンコードに飢えないようにした。
+  それでも #1956 / #1958 で still / 0 fps が続いたのは、`Nice` だけ揃えて
+  cgroup v2 の `CPUWeight` をゲームブラウザ側の既定値 100 のまま
+  OBS の 1000 に対して残していたためだった。CPU が飽和すると weight 比で
+  配分されるので、絵を生むブラウザは OBS の 1/10 の CPU しか得られず、
+  音声と media clock は進むのに映像だけが 0〜20 fps へ落ち、外部チェックの
+  スタック再起動が 1 日 96 回に達した。ブラウザの `CPUWeight` を OBS と同じ
+  1000 へ揃え、OBS の XSHM 取得が同期待ちする単一スレッドの :10 Xvfb にも
+  `CPUAccounting=yes / CPUWeight=1000 / Nice=-10` を与え、監視用の x11vnc を
+  下方へ離すことで CPU 配分を絵を生む側へ戻した（#1958）。
   測れない窓（広告が流れた、tainted、比較が少なすぎる）は判定できない。
   同じ測定が、対象 `<video>` の media clock（`currentTime`）が窓の間に進んだ
   秒数 `clockAdvancedSeconds` も返す。放映中かはこの前進（
