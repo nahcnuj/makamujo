@@ -14,6 +14,7 @@ import {
 import { resolveInsideRoot } from "../../lib/security/paths";
 import { compileTailwindCss, createCssResponse } from "../../lib/tailwind";
 import * as agentState from "./api/agent-state";
+import * as programOperations from "./api/program-operations";
 import * as speechHistory from "./api/speech-history";
 import robotsTxt from "./robots.txt";
 
@@ -276,6 +277,17 @@ export const app = new Hono()
   )
   .get("/console/robots.txt", () => robotsTxt.clone())
   .get("/console/api/agent-state", () => agentState.GET())
+  .get("/console/api/program-operations", () => programOperations.GET())
+  .post("/console/api/program-operations/:id/approve", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const gate = (body as { gate?: unknown })?.gate;
+    return programOperations.approve(c.req.param("id"), gate);
+  })
+  .post("/console/api/program-operations/:id/cancel", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const note = (body as { note?: unknown })?.note;
+    return programOperations.cancel(c.req.param("id"), note);
+  })
   .get("/console/api/speech-history", (c) => speechHistory.GET(c.req.raw))
   .get("/console/index.css", async (c) => {
     const css = await compileTailwindCss("console/src/index.css");

@@ -6,6 +6,8 @@ import { removeTemporaryDirectory } from "../temporaryDirectory";
 import {
   applyGameScreenZoom,
   type BroadcastLayoutOptions,
+  buildBroadcastLayoutCss,
+  buildGameBrowserLaunchArgs,
   chromiumProfileOwnerPid,
   cleanupChromiumLockFiles,
   createClickByElementId,
@@ -13,6 +15,8 @@ import {
   createRedirectToHomeHandler,
   DEFAULT_EVALUATE_TIMEOUT_MS,
   EvaluateTimeoutError,
+  GAME_SCREEN_AREA_WIDTH,
+  GAME_SCREEN_ZOOM_FACTOR,
   isChromiumProfileInUse,
   isProcessAlive,
   isVigilantFiestaGameUrl,
@@ -333,11 +337,11 @@ describe("createRedirectToHomeHandler", () => {
 });
 
 describe("createClickByElementId", () => {
-  const makeLocatorLike = (onClick: () => void) => {
+  const makeLocatorLike = (onClick: (opts?: { timeout?: number }) => void) => {
     const locator = {
       first: () => locator,
-      click: async (_opts?: { timeout?: number }) => {
-        onClick();
+      click: async (opts?: { timeout?: number }) => {
+        onClick(opts);
       },
     };
     return locator;
@@ -346,11 +350,13 @@ describe("createClickByElementId", () => {
   it("should click the element matching the given ID", async () => {
     let clickedSelector = "";
     let clicked = false;
+    let receivedTimeout: number | undefined;
     const page = {
       locator: (selector: string) => {
         clickedSelector = selector;
-        return makeLocatorLike(() => {
+        return makeLocatorLike((opts) => {
           clicked = true;
+          receivedTimeout = opts?.timeout;
         });
       },
     };
@@ -359,6 +365,7 @@ describe("createClickByElementId", () => {
 
     expect(clickedSelector).toBe("#bigCookie");
     expect(clicked).toBeTrue();
+    expect(receivedTimeout).toBe(10_000);
   });
 
   it("should use first() so that duplicate IDs do not cause a strict mode error", async () => {
@@ -427,6 +434,27 @@ describe("resolveEvaluateTimeoutMs", () => {
   });
 });
 
+describe("buildBroadcastLayoutCss", () => {
+  it("scales the game's unified #game-content with the broadcast zoom", () => {
+    const css = buildBroadcastLayoutCss(GAME_SCREEN_ZOOM_FACTOR);
+    expect(css).toContain(`html{zoom:${GAME_SCREEN_ZOOM_FACTOR}!important}`);
+    expect(css).toContain(
+      `width:${GAME_SCREEN_AREA_WIDTH / GAME_SCREEN_ZOOM_FACTOR}px!important`,
+    );
+    // The game's #160 update scales title, HUD and board together via an
+    // inline transform on #game-content; neutralize it so makamujo's zoom is
+    // the single scaling factor for all of them.
+    expect(css).toContain("#game-content{transform:none!important");
+  });
+
+  it("falls back to zoom 1 for non-finite or non-positive values", () => {
+    expect(buildBroadcastLayoutCss(Number.NaN)).toContain(
+      "html{zoom:1!important}",
+    );
+    expect(buildBroadcastLayoutCss(-2)).toContain("html{zoom:1!important}");
+  });
+});
+
 describe("applyGameScreenZoom", () => {
   it("applies the Agent-provided magnification to the page", async () => {
     let received: BroadcastLayoutOptions | undefined;
@@ -479,5 +507,23 @@ describe("applyGameScreenZoom default", () => {
     };
     await applyGameScreenZoom(page);
     expect(received?.zoom).toBe(1);
+  });
+});
+
+describe("buildGameBrowserLaunchArgs", () => {
+  it("disables the software GPU process that competes with OBS on the GPU-less VPS", () => {
+    // 2027-01-02 (#1953): the game browser was the only Chromium without
+    // --disable-gpu, so its llvmpipe GPU process added load on top of OBS's
+    // software rendering and starved the picture source.
+    const args = buildGameBrowserLaunchArgs(
+      { width: 1280, height: 720 },
+      HOME_URL,
+    );
+    expect(args).toContain("--disable-gpu");
+    expect(args).toContain("--window-size=1280,720");
+    expect(args).toContain("--disable-background-timer-throttling");
+    expect(args).toContain("--disable-backgrounding-occluded-windows");
+    expect(args).toContain("--disable-renderer-backgrounding");
+    expect(args).toContain(`--app=${HOME_URL}`);
   });
 });

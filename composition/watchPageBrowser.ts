@@ -109,7 +109,8 @@ export const PICTURE_STILL_FPS_THRESHOLD = 8; // 2027-01-01: 24fps threshold jud
  * 24 fps 未満を異常として検知し続けていたのに、watchdog は非黒かつわずかに
  * 動く窓をすべて「曖昧なメニュー静止」とみなして回復を差し控えていた。
  * ここを 2 fps に分けることで、ノイズ程度の微動は従来どおり守りつつ、
- * はっきり動いているのに遅い劣化映像は回復の根拠にできる。
+ * はっきり動いているのに遅い劣化映像は「曖昧なメニュー静止」から切り分ける
+ * （2027-01-02 #1956 以降、劣化は警告ログのみで再起動しない）。
  */
 export const AMBIGUOUS_STILL_MAX_CHANGED_FPS = 2;
 
@@ -223,7 +224,8 @@ export const isUnresponsivePlaybackMotion = (motion: PictureMotion): boolean =>
  * 黒画面・フレーム未描画・再生無応答など描画/再生自体が壊れている静止は曖昧で
  * なく、従来どおり回復対象にする。さらに、非黒でも 2 fps を超えて実際に
  * 動いている窓は「止まったメニュー」ではなく「遅すぎる配信」（#1863）なので
- * 曖昧に数えず、回復ラングへ進める。
+ * 曖昧に数えないが、高負荷の CPU 飢餓でも起きるため watchdog は回復せず警告
+ * ログだけを出す（#1956）。
  */
 export const isAmbiguousStaticPicture = (motion: PictureMotion): boolean => {
   const sampledFrames = motion.sampledFrames ?? 0;
@@ -292,8 +294,9 @@ export const judgePictureMotion = (
  *
  * メニュー静止（曖昧）と真っ黒 / フレーム未描画（明確な故障）の間の、
  * 「ゆっくり動き続ける崩れかけの絵」を指す。2026-12-30 はこの状態が長く
- * 続いた末に黒画面へ落ちた（#1863）ので、単発の揺れで再起動しないよう
- * 複数窓連続で観測してから回復ラングへ渡す（watchdog 側で数える）。
+ * 続いた末に黒画面へ落ちた（#1863）が、GPU の無い VPS では高負荷による
+ * CPU 飢餓でも同じ絵になり、再起動が負荷を増やしてループした（#1931/#1956）。
+ * いまは watchdog が複数窓連続で観測したら警告を出すだけで回復しない。
  */
 export const isDegradedPictureMotion = (motion: PictureMotion): boolean =>
   (motion.sampledFrames ?? 0) >= 2 &&

@@ -4,11 +4,14 @@ set -euo pipefail
 project_root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "${project_root}"
 
+# shellcheck source=lib/program-mock.sh
+source "$(dirname "$0")/lib/program-mock.sh"
+
 script_dir=$(cd "$(dirname "$0")" && pwd)
 out_file=${1:-"${script_dir}/vigilant-fiesta-start.png"}
 baseline="${script_dir}/baseline/vigilant-fiesta-start.png"
 stream_url=${RTMPS_CAPTURE_URL:-rtmps://127.0.0.1:1936/live/stream}
-game_home_url="https://www.nahcnuj.work/vigilant-fiesta/?e2e=1"
+game_home_url="${program_mock_url}?e2e=1"
 max_attempts=90
 retry_seconds=2
 title_button_filter="crop=400:20:320:330,geq=r='255*gt(g(X,Y)-r(X,Y),10)*gt(g(X,Y)-b(X,Y),5)':g='255*gt(g(X,Y)-r(X,Y),10)*gt(g(X,Y)-b(X,Y),5)':b='255*gt(g(X,Y)-r(X,Y),10)*gt(g(X,Y)-b(X,Y),5)',signalstats,metadata=print"
@@ -97,20 +100,17 @@ board_yavg() {
     | sed -n 's/.*YAVG=\([0-9.]*\).*/\1/p' | tail -n 1 || true
 }
 
+start_program_mock
 rm -f "${out_file}"
 previous_frame=$(mktemp --suffix=.png)
 current_frame=$(mktemp --suffix=.png)
-trap 'rm -f "${previous_frame}" "${current_frame}"' EXIT
+trap 'rm -f "${previous_frame}" "${current_frame}"; stop_program_mock' EXIT
 
 docker compose exec -T makamujo systemctl set-environment \
   VIGILANT_FIESTA_TITLE_DWELL_MS=0 GAME_ACTIVITY_TIMEOUT_MS=7200000 \
-  GAME_HOME_URL="${game_home_url}" VIGILANT_FIESTA_HOME_URL="${game_home_url}" \
   VIGILANT_FIESTA_VRT_FREEZE=1
-docker compose exec -T makamujo systemctl stop makamujo-browser.service
-docker compose exec -T makamujo sh -c \
-  'find /tmp -mindepth 1 -maxdepth 1 -type d -name "makamujo-game-*" -exec rm -rf -- {} +'
-docker compose exec -T makamujo systemctl restart makamujo-screen.service
-docker compose exec -T makamujo systemctl start makamujo-browser.service
+set_program_mock_url "${game_home_url}"
+restart_program_mock_consumers
 
 attempts=0
 failure='could not capture a play-start frame'

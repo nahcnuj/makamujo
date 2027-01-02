@@ -319,4 +319,51 @@ describe("setStreamStateFromMetaApiResponse", () => {
 
     expect(setSupportAnnouncements).toHaveBeenCalledWith([]);
   });
+
+  it("updates program operation announcement from the payload", () => {
+    const setStreamState = mock((_: AgentState | undefined) => {});
+    const setCommentCount = mock((_: number | undefined) => {});
+    const setPreviousStreamCommentCount = mock((_: number | undefined) => {});
+    const setProgramOperation = mock((_: unknown) => {});
+    const announcement = {
+      id: "yearly-test:1-running-10000",
+      programId: "yearly-test:1",
+      title: "流行語大賞",
+      phase: "running" as const,
+      headline: "「流行語大賞」開催中！",
+      speech: "ただいまから「流行語大賞」を始めます。",
+      at: 10_000,
+    };
+
+    setStreamStateFromMetaApiResponse(
+      { programOperation: announcement },
+      setStreamState,
+      setCommentCount,
+      setPreviousStreamCommentCount,
+      undefined,
+      undefined,
+      setProgramOperation,
+    );
+
+    expect(setProgramOperation).toHaveBeenCalledWith(announcement);
+  });
+
+  it("clears program operation announcement when the payload omits it", () => {
+    const setStreamState = mock((_: AgentState | undefined) => {});
+    const setCommentCount = mock((_: number | undefined) => {});
+    const setPreviousStreamCommentCount = mock((_: number | undefined) => {});
+    const setProgramOperation = mock((_: unknown) => {});
+
+    setStreamStateFromMetaApiResponse(
+      {},
+      setStreamState,
+      setCommentCount,
+      setPreviousStreamCommentCount,
+      undefined,
+      undefined,
+      setProgramOperation,
+    );
+
+    expect(setProgramOperation).toHaveBeenCalledWith(undefined);
+  });
 });

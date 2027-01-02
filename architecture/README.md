@@ -143,16 +143,16 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 ### 契約（モジュール）
 
-| モジュール                                           | 層               | 役割                                                                                                                                                                                                                                |
-| ---------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib/domain/broadcasting/watchPageProgram.ts`        | domain（純関数） | `parseWatchPageProgram` / `watchPageProgramKey` / `normalizeProgramUrl`。埋め込み JSON から番組情報を取り出す                                                                                                                       |
-| `lib/domain/comments/watchPageComments.ts`           | domain（純関数） | `RawWatchPageComment`、分類（`classifyWatchPageComment`）、`CommentData` 変換（`toWatchPageCommentData` / `toWatchPageAgentComments`）、`advanceCommentCursor` / カーソル型                                                         |
-| `lib/application/commentCursorStore.ts`              | application      | コメントカーソルの `var/comment-cursor.json` へのロード / アトミック保存                                                                                                                                                            |
-| `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                       |
-| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。永続プロファイルと Chromium プロセスの所有者。headed で表示 `:11` に起動し、CDP エンドポイントを `var/` に公開する。React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                 |
-| `lib/Browser/commentBrowserEndpoint.ts`              | lib              | 常駐コメントブラウザの CDP エンドポイント（`var/niconama-comment-browser.json`、localhost のみ）の読み書きと、同一プロファイル / 生存 PID / `DevToolsActivePort` の検証                                                             |
-| `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン中は一定間隔で開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
-| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergeWatchPageProgramInfo` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                               |
+| モジュール                                           | 層               | 役割                                                                                                                                                                                                                                               |
+| ---------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lib/domain/broadcasting/watchPageProgram.ts`        | domain（純関数） | `parseWatchPageProgram` / `watchPageProgramKey` / `normalizeProgramUrl`。埋め込み JSON から番組情報を取り出す                                                                                                                                      |
+| `lib/domain/comments/watchPageComments.ts`           | domain（純関数） | `RawWatchPageComment`、分類（`classifyWatchPageComment`）、`CommentData` 変換（`toWatchPageCommentData` / `toWatchPageAgentComments`）、`advanceCommentCursor` / カーソル型                                                                        |
+| `lib/application/commentCursorStore.ts`              | application      | コメントカーソルの `var/comment-cursor.json` へのロード / アトミック保存                                                                                                                                                                           |
+| `composition/commentPageBrowser.ts`                  | composition      | ブラウザ実体の契約（`open` / `read` / `isAlive` / `discard`）                                                                                                                                                                                      |
+| `composition/chromiumCommentPageBrowser.ts`          | composition      | Playwright 実装。永続プロファイルと Chromium プロセスの所有者。headed で表示 `:11` に起動し、CDP エンドポイントを `var/` に公開する。React fiber の `resource` から読む（DOM フォールバック付き）。サインアウト検知                                |
+| `lib/Browser/commentBrowserEndpoint.ts`              | lib              | 常駐コメントブラウザの CDP エンドポイント（`var/niconama-comment-browser.json`、localhost のみ）の読み書きと、同一プロファイル / 生存 PID / `DevToolsActivePort` の検証                                                                            |
+| `composition/niconamaCommentSource.ts`               | composition      | 採取ループ。ページは開いたまま読み直し、読み取り失敗しても開いたまま。ブラウザ実体 / `open` 失敗で作り直し。オフライン / 未読の間は指数バックオフで開き直し。カーソル進捗を永続化し、新着コメントを `onComments` へ渡す。番組変化は `onProgram` へ |
+| `lib/domain/publication/assemblePublishedPayload.ts` | domain（純関数） | `watchPageProgramToPublished` / `mergeWatchPageProgramInfo` / `mergePublishedProgramInfo`。watch ページの番組情報を公開ペイロードの `niconama` へ反映                                                                                              |
 
 `index.ts` が `startNiconamaCommentSource` を 1 回呼び、新着コメントは
 `AgentComment[]`（各要素の `data` が `CommentData`）にして
@@ -221,7 +221,10 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 - 公開ペイロードへの反映は `mergeWatchPageProgramInfo` で、POST /api/meta が
   持たない項目だけを補う。番組 URL が変わったときだけページ側の値を採用する。
   数値統計（`total`）は落とさない。
-- オフライン表示中は一定間隔でページを開き直して次枠を待つ。
+- オフライン表示中 / ページが読めない間はページを開き直して次枠を待つが、
+  再オープンが続くと間隔を 2 倍ずつ指数バックオフする（初期 120 秒、上限
+  60 分）。生放送を読めた時点で初期間隔へ戻す（#1931: 高負荷下での
+  再読込 111 回がさらに負荷を上げるループを断つ）。
 
 ### プロファイル共有とサインアウト検知
 
@@ -326,14 +329,14 @@ Chromium 実ブラウザで開いて VPS 単体で読む。既存のコメント
 
 ### 環境変数
 
-| 変数                                          | 既定                              | 意味                                                                                                            |
-| --------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効。unit では `1`）  | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止）。本番は systemd unit で有効化 |
-| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                                                  |
-| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `2000`                            | コメント採取周期                                                                                                |
-| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `60000`                           | オフライン表示中の再オープン間隔                                                                                |
-| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                                                |
-| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                                                |
+| 変数                                          | 既定                              | 意味                                                                                                                           |
+| --------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `NICONAMA_COMMENT_SOURCE_ENABLED`             | （未設定 = 無効。unit では `1`）  | `1` でコメント取得を有効化。有効時は PUT / のコメント転送を止める（二重処理防止）。本番は systemd unit で有効化                |
+| `NICONAMA_WATCH_PAGE_DISABLED`                | （未設定 = 有効）                 | `1` でコメント取得も無効化（統計と同じ無効化）                                                                                 |
+| `NICONAMA_COMMENT_READ_INTERVAL_MS`           | `10000`                           | コメント採取周期（高負荷時の fiber 走査を抑えるため 2027-01-01 に 2 秒から延長）                                               |
+| `NICONAMA_COMMENT_OFFLINE_RELOAD_INTERVAL_MS` | `120000`                          | オフライン / 読めない表示中の再オープン間隔の初期値。失敗が続くと 2 倍ずつ指数バックオフ（上限 60 分）、生放送を読むとリセット |
+| `NICONAMA_COMMENT_PROFILE_DIR`                | `./playwright/.auth/`             | コメント用ブラウザの永続プロファイルディレクトリ                                                                               |
+| `NICONAMA_WATCH_PAGE_URL`                     | `DEFAULT_NICONAMA_WATCH_PAGE_URL` | 読み取る配信ページ URL（テスト専用の差し替え口）                                                                               |
 
 ### デプロイ後の確認と切り戻し
 
@@ -603,7 +606,29 @@ issue が作られないように `continue-on-error` を使う）。
   unit test 済み関数（`isCapturableMediaSource`, `isInAdContainer`）を
   文字列化して注入して借りる。判定は
   `composition/watchPageBrowser.ts` の `judgePictureMotion`:
-  changed fps が `PICTURE_STILL_FPS_THRESHOLD`（既定 24）を下回る窓が `still`。
+  changed fps が `PICTURE_STILL_FPS_THRESHOLD`（既定 8）を下回る窓が `still`。
+  2027-01-01 の高負荷（load 18-25）では配信が 10〜16 fps で動き続けたため、
+  従来的な 24 fps しきい値は「動いている絵」を静止と判定してフルスタック再起動を
+  繰り返し、コメント用 Chromium の再起動 60 回・watch page 再読込 111 回を
+  引き起こした（#1931）。しきい値を 8 fps へ下げ、さらに実負荷を下げるため
+  コメント / 統計ブラウザを 1280x720 + `--disable-gpu` + `--mute-audio` に揃え、
+  コメント採取周期を 10 秒へ延ばした。
+  2027-01-02 も :10 が 1280x720 のまま load 15 前後で still / degraded が続いた
+  ため（#1953）、根拠となる実負荷をさらに下げた: ゲームブラウザにも
+  `--disable-gpu` を付け（Xvfb :10 の llvmpipe GPU プロセスを無くす）、OBS の
+  CEF overlay source（`browser_source`）を 30 fps から 10 fps へ絞り、
+  `makamujo-browser.service` を `CPUQuota=200% / Nice=-10`、
+  `makamujo-obs.service` を `CPUQuota=300%` として、絵を生む側が OBS の
+  ソフトウェア合成・エンコードに飢えないようにした。
+  それでも #1956 / #1958 で still / 0 fps が続いたのは、`Nice` だけ揃えて
+  cgroup v2 の `CPUWeight` をゲームブラウザ側の既定値 100 のまま
+  OBS の 1000 に対して残していたためだった。CPU が飽和すると weight 比で
+  配分されるので、絵を生むブラウザは OBS の 1/10 の CPU しか得られず、
+  音声と media clock は進むのに映像だけが 0〜20 fps へ落ち、外部チェックの
+  スタック再起動が 1 日 96 回に達した。ブラウザの `CPUWeight` を OBS と同じ
+  1000 へ揃え、OBS の XSHM 取得が同期待ちする単一スレッドの :10 Xvfb にも
+  `CPUAccounting=yes / CPUWeight=1000 / Nice=-10` を与え、監視用の x11vnc を
+  下方へ離すことで CPU 配分を絵を生む側へ戻した（#1958）。
   測れない窓（広告が流れた、tainted、比較が少なすぎる）は判定できない。
   同じ測定が、対象 `<video>` の media clock（`currentTime`）が窓の間に進んだ
   秒数 `clockAdvancedSeconds` も返す。放映中かはこの前進（
@@ -640,9 +665,16 @@ issue が作られないように `continue-on-error` を使う）。
   ただし「曖昧」は本当に止まった絵（エンコードノイズ・点滅カーソル程度の
   2 fps 以下の微動）に限る（2026-12-30 の #1863）。2 fps を超えて実際に
   動いているのに 24 fps に届かない非黒の窓は、正当なメニューではなく
-  劣化した配信（`isDegradedPictureMotion`）なので、`DEGRADED_CYCLES_REQUIRED`
-  （2 窓）連続で観測したら回復ラングへ渡す。12/30 は 2〜23 fps の劣化が
-  ほぼ終日続いた末に真っ黒へ崩れたので、崩れる前に composite を作り直す。
+  劣化した配信（`isDegradedPictureMotion`）として `DEGRADED_CYCLES_REQUIRED`
+  （12 窓）連続で観測すると警告ログを出す。2026-12-30 は 2〜23 fps の劣化が
+  ほぼ終日続いた末に真っ黒へ崩れたため、2027-01-01 は連続劣化を回復ラングへ
+  渡していたが、GPU の無い VPS では load 18-25 の CPU 飢餓そのものが劣化を
+  生み、最深ラングが OBS / Xorg / コメント用 Chromium / 配信ページを再起動・
+  再読込するたびにさらに負荷が上がる正のフィードバックになった（#1931:
+  再起動 60 回・再読込 111 回、#1956: 再起動 96 回・再読込 161 回で still
+  判定が継続）。いまは劣化ストリークでは再起動せず警告のみとし、ラングも
+  進めない。真っ黒 / 0 fps / 再生無応答の明確な故障は従来どおり 1 窓で
+  回復ラングへ渡す。
 
   **なぜ 2026-12-16 は回復しなかったか（再発防止の結論）**: 12:45 回以降見えて
   いたのは非黒のメニュー静止だったので、上の判定は「曖昧」として回復を止めた。
@@ -940,7 +972,8 @@ application service や別の manager クラスは作らず、企画レコード
   スケジュール判定、発表文、報告文は純関数として別レイヤに置くが、それらを
   呼んで状態を進めるのは `MakaMujo` 自身のメソッドだけである。
 - 実装は段階分けし、中核・永続化ポート・ランタイム配線までをこの設計の対象とする。
-  console の承認 UI は残作業で、現時点では API と通知から承認する。
+  認証済みコンソール配下の承認 API と配信画面の発表パネルは接続済みで、
+  コンソールに専用の承認画面を置くことは残作業とする。
 
 ### ライフサイクルと承認ゲート
 
@@ -1017,10 +1050,14 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
    同じ場所で `createProgramOperationWiring` から得たポリシー（store・publish・
    report）を渡すだけ。`MakaMujo.startProgramOperationTick()` の timer は
    `tickProgramOperations` を呼ぶだけにする。発表は
-   `PublishedStreamPayload.programOperation` → `AgentContext` → 配信画面の既存
-   パネルへ接続し、報告は `HealthNotifier` へ接続する。
-4. **承認 UI（残作業）**: 認証済みコンソール配下に承認画面をマウントし、
+   `PublishedStreamPayload.programOperation` → `AgentContext` →
+   `src/components/ProgramAnnouncementPanel.tsx` → `GamePanel` へ接続し、
+   報告は `HealthNotifier` へ接続する。TTL 経過の発表は描画しない。
+4. **承認 API（済） / 承認画面（残作業）**: 認証済みコンソール配下に
+   `GET /console/api/program-operations` と `approve` / `cancel` を
+   `routes/console/api/program-operations.ts` から配線し、放送側の
    `approveProgramOperation` / `cancelProgramOperation` を呼ぶだけにする。
+   コンソールの専用承認画面は残作業で、現時点ではこの API と通知から承認する。
 
 #1792 の年次企画とはルールの所有権を分けたまま、`ProgramScheduleRule` を通して
 接続する。
@@ -1041,7 +1078,7 @@ CI は実ファイル・TTS・ブラウザ・ネットワークなしで、fake 
 | Console access / status plan / SSE frames | `lib/domain/console/`                                                                                                                                                                                                                                        | 済（Basic auth 純関数含む） |
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
-| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`（承認 UI は残作業）                                                                                                                                                                                              | 中核・配線済み              |
+| エージェント主体の番組運営                | `lib/domain/program/`, `lib/Agent/index.ts`, `composition/programOperationWiring.ts`, `src/components/ProgramAnnouncementPanel.tsx`, `routes/console/api/program-operations.ts`（コンソールの承認画面は残作業）                                     | 中核・配線済み              |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
 
 ## 関連

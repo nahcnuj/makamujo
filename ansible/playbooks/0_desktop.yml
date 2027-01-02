@@ -68,6 +68,7 @@
         state: present
 
     - name: Install makamujo Xvfb unit (:10 1280x720)
+      notify: Restart makamujo-xvfb
       ansible.builtin.copy:
         dest: /etc/systemd/system/makamujo-xvfb.service
         mode: "0644"
@@ -81,6 +82,13 @@
           ExecStart=/usr/bin/Xvfb :10 -screen 0 1280x720x24 -ac +extension GLX +render -noreset
           Restart=on-failure
           RestartSec=2
+          # OBS's xshm capture blocks on a synchronous X11 reply from :10.
+          # At the default Nice=0 / CPUWeight=100 this single-threaded server
+          # is out-ranked by both Nice=-10 consumers and can stall the whole
+          # composite while audio keeps playing (2027-01-02, issue #1958).
+          CPUAccounting=yes
+          CPUWeight=1000
+          Nice=-10
 
           [Install]
           WantedBy=multi-user.target
@@ -100,6 +108,11 @@
           ExecStart=/usr/bin/x11vnc -display :10 -forever -shared -rfbport 5900 -localhost -nopw -xkb
           Restart=on-failure
           RestartSec=2
+          # x11vnc polls :10 even with no viewer attached; keep it below the
+          # game browser, OBS and Xvfb so monitoring never steals frame CPU.
+          CPUAccounting=yes
+          CPUWeight=50
+          Nice=10
           # x11vnc exits 2 on SIGTERM, which would otherwise show as "failed"
           SuccessExitStatus=2 SIGTERM
 
@@ -158,8 +171,24 @@
       ansible.builtin.systemd:
         name: makamujo-xvfb
         enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Apply notified Xvfb restart before checking resolution
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the running :10 resolution
+      ansible.builtin.shell: xdpyinfo -display :10 2>/dev/null | grep -o '[0-9]*x[0-9]* pixels' | head -1
+      register: makamujo_x10_resolution
+      changed_when: false
+      failed_when: false
+
+    - name: Restart Xvfb when :10 is not 1280x720 yet
+      ansible.builtin.systemd:
+        name: makamujo-xvfb.service
         state: restarted
         daemon_reload: true
+      when: makamujo_x10_resolution.stdout != '1280x720 pixels'
 
     - name: Enable and start makamujo-x11vnc
       ansible.builtin.systemd:
@@ -302,5 +331,11 @@
     - name: Restart makamujo-pipewire
       ansible.builtin.systemd:
         name: makamujo-pipewire
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart makamujo-xvfb
+      ansible.builtin.systemd:
+        name: makamujo-xvfb.service
         state: restarted
         daemon_reload: true

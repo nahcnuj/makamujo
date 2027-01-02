@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mathch-Three</title>
+  <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48" type="image/x-icon">
+  <meta name="description" content="数式を組んで消す、落ち物パズル。数字と演算子を並べてスコアを稼ごう。">
+  <link rel="canonical" href="https://www.nahcnuj.work/vigilant-fiesta/">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="apple-touch-icon" href="favicon.ico">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mathch-Three">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Mathch-Three">
+  <meta property="og:title" content="Mathch-Three">
+  <meta property="og:description" content="数式を組んで消す、落ち物パズル。数字と演算子を並べてスコアを稼ごう。">
+  <meta property="og:url" content="https://www.nahcnuj.work/vigilant-fiesta/">
+  <meta property="og:image" content="https://www.nahcnuj.work/vigilant-fiesta/ogp.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="ja_JP">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Mathch-Three">
+  <meta name="twitter:description" content="数式を組んで消す、落ち物パズル。数字と演算子を並べてスコアを稼ごう。">
+  <meta name="twitter:image" content="https://www.nahcnuj.work/vigilant-fiesta/ogp.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="ad-side-left" class="ad-gutter" aria-label="ad" hidden><div class="ad-slot ad-side"><ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-1645913691678081" data-ad-slot="2208436912" data-ad-format="auto" data-full-width-responsive="true"></ins></div></aside>
+  <div id="app">
+    <div id="game-content">
+    <header id="site-header">
+      <h1 id="site-title">
+        <span style="font-family:serif;font-weight:normal"><span style="font-style:italic;margin-right:-0.3em">Math</span>ch-Three</span>
+      </h1>
+    </header>
+
+    <div id="screen-stack">
+    <section id="screen-title" class="screen" data-screen="title">
+      <p class="blurb">数式を組んで消す、落ち物パズル。</p>
+      <div class="rule-example" data-rule-example aria-label="ルール例">
+        <span class="rule-cell" data-kind="num" data-value="7">7</span>
+        <span class="rule-cell" data-kind="op" data-value="*">×</span>
+        <span class="rule-cell" data-kind="num" data-value="6">6</span>
+        <span class="rule-arrow">→</span>
+        <span class="rule-score">+42</span>
+      </div>
+      <p class="rule-caption">縦横に「数・演算・数」がそろうと消えてスコアに</p>
+      <label class="player-name-label" for="player-name-title">名前（空欄で匿名）</label>
+      <input id="player-name-title" class="player-name-input" type="text" maxlength="24" autocomplete="nickname" placeholder="匿名" />
+      <button type="button" id="btn-start">スタート</button>
+      <section id="controls-help" aria-label="操作方法">
+        <h2 class="controls-heading">操作方法</h2>
+        <div class="controls-carousel" data-controls-carousel>
+          <div class="controls-track" data-controls-track>
+            <article class="controls-slide" data-scheme="touch">
+              <p class="controls-scheme-label">タッチ</p>
+              <ul class="controls-list">
+                <li>左右スワイプ … 左右に移動</li>
+                <li>タップ・下スワイプ … 時計回りに回転</li>
+                <li>上スワイプ … ハードドロップ</li>
+              </ul>
+            </article>
+            <article class="controls-slide" data-scheme="keys">
+              <p class="controls-scheme-label">十字キー</p>
+              <ul class="controls-list">
+                <li><kbd>←</kbd> <kbd>→</kbd> … 左右に移動</li>
+                <li><kbd>↓</kbd> … 時計回りに回転</li>
+                <li><kbd>↑</kbd> … ハードドロップ</li>
+              </ul>
+            </article>
+          </div>
+          <div class="controls-dots" data-controls-dots hidden></div>
+        </div>
+      </section>
+      <div class="ad-slot" id="ad-title" aria-label="広告">
+        <ins class="adsbygoogle"
+             style="display:block"
+             data-ad-client="ca-pub-1645913691678081"
+             data-ad-slot="2208436912"
+             data-ad-format="auto"
+             data-full-width-responsive="true"></ins>
+      </div>
+    </section>
+
+    <section id="screen-playing" class="screen hidden" data-screen="playing" hidden>
+      <div id="play-layout">
+        <aside id="hud-left" aria-label="スコア">
+          <div id="overlay">
+            <span id="score">Score: 0</span>
+            <span id="level">Level: 0</span>
+          </div>
+          <div id="next-panel">
+            <div class="next-title">Next</div>
+            <div id="next-blocks">
+              <span id="next-pivot" class="next-cell"></span>
+              <span id="next-secondary" class="next-cell"></span>
+            </div>
+          </div>
+        </aside>
+        <div id="game-container"></div>
+      </div>
+
+      <div id="guide-overlay" class="guide-overlay hidden" hidden>
+        <div class="guide-card">
+          <p class="guide-step" data-guide-step>1 / 4</p>
+          <p class="guide-text" data-guide-text>ブロックを右へ移動</p>
+          <p class="guide-hint" data-guide-hint>→ キー</p>
+        </div>
+      </div>
+
+      <div id="result-overlay" class="result-overlay hidden" hidden>
+        <div class="result-card">
+          <h2>ゲームオーバー</h2>
+          <div class="result-summary">
+            <img id="result-board" class="result-board" alt="最終盤面" width="120" height="150" />
+            <div class="score-retry">
+              <p id="result-score">Score: 0</p>
+              <button type="button" id="btn-retry" disabled>もう一度</button>
+            </div>
+            <div id="share-buttons" class="share-buttons"></div>
+          </div>
+          <section class="ranking" aria-label="ハイスコアランキング">
+            <h3 class="ranking-title">ランキング</h3>
+            <p id="ranking-season" class="ranking-season"></p>
+            <div class="ranking-board">
+              <div class="ranking-top-wrap">
+                <ol id="highscore-list" class="highscore-list"></ol>
+                <div id="ranking-ad-overlay" class="ranking-ad-overlay" hidden>
+                  <button type="button" id="ranking-ad-close" class="ranking-ad-close" aria-label="広告を閉じる">×</button>
+                  <div class="ad-slot ranking-ad-slot" id="ad-result" aria-label="広告">
+                    <ins class="adsbygoogle"
+                         style="display:block"
+                         data-ad-client="ca-pub-1645913691678081"
+                         data-ad-slot="2208436912"
+                         data-ad-format="auto"
+                         data-full-width-responsive="true"></ins>
+                  </div>
+                </div>
+              </div>
+              <ol id="highscore-self" class="highscore-list highscore-self" aria-label="自分の順位"></ol>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+    </div>
+
+    </div>
+    <div id="consent-popup" class="consent-popup" role="dialog" aria-modal="true"
+         aria-labelledby="consent-popup-title" aria-describedby="consent-popup-message" hidden>
+      <div class="consent-popup-card">
+        <h2 id="consent-popup-title">アクセス解析・ランキング集計について</h2>
+        <div id="analytics-consent" class="consent-controls" hidden>
+          <p id="consent-popup-message">
+            このサイトでは、アクセス解析および週次ランキング集計のため Google アナリティクスを利用しています。
+            アクセス情報やスコア・プレイ記録のデータ送信に同意しますか？
+          </p>
+          <button type="button" id="consent-popup-toggle" aria-expanded="false" aria-controls="consent-popup-details">詳細</button>
+          <div id="consent-popup-details" class="privacy-details" hidden>
+            <p>
+              このサイトでは、アクセス解析および週次ランキングの集計のため Google アナリティクスを利用しています。
+              Cookie 等を通じて収集したアクセス情報やスコア・プレイ記録は、ランキングの作成に用いられるほか、Google が保有する対象データと関連付けて処理される場合があります。
+              Google によるデータの収集・利用の詳細は
+              <a href="https://policies.google.com/technologies/partner-sites?hl=ja" target="_blank" rel="noopener noreferrer">Google のサービスを使用するサイトやアプリから収集した情報の Google による使用</a>
+              をご確認ください。
+              データ収集を終了する場合は
+              <a href="https://tools.google.com/dlpage/gaoptout?hl=ja" target="_blank" rel="noopener noreferrer">Google アナリティクス オプトアウト アドオン</a>
+              をご利用いただけます。
+            </p>
+          </div>
+          <div class="consent-popup-actions">
+            <button type="button" id="consent-accept">同意する</button>
+            <button type="button" id="consent-decline">同意しない</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer id="site-footer" class="privacy-note" aria-label="プライバシー情報">
+      <div class="consent-controls">
+        <p id="consent-status" role="status">アクセス解析・ランキング集計のデータ送信には同意が必要です。</p>
+        <button type="button" id="privacy-toggle" aria-expanded="false" aria-controls="privacy-details">詳細</button>
+        <button type="button" id="consent-settings">同意設定</button>
+      </div>
+      <div id="privacy-details" class="privacy-details" hidden>
+        <p>
+          このサイトでは、アクセス解析および週次ランキングの集計のため Google アナリティクスを利用しています。
+          Cookie 等を通じて収集したアクセス情報やスコア・プレイ記録は、ランキングの作成に用いられるほか、Google が保有する対象データと関連付けて処理される場合があります。
+          Google によるデータの収集・利用の詳細は
+          <a href="https://policies.google.com/technologies/partner-sites?hl=ja" target="_blank" rel="noopener noreferrer">Google のサービスを使用するサイトやアプリから収集した情報の Google による使用</a>
+          をご確認ください。
+          データ収集を終了する場合は
+          <a href="https://tools.google.com/dlpage/gaoptout?hl=ja" target="_blank" rel="noopener noreferrer">Google アナリティクス オプトアウト アドオン</a>
+          をご利用いただけます。
+        </p>
+      </div>
+    </footer>
+  </div>
+    <aside id="ad-side-right" class="ad-gutter" aria-label="ad" hidden>
+      <div class="ad-slot ad-side">
+        <!-- admax -->
+        <div class="admax-ads" data-admax-id="340a84e6c25c136683dd02c382afa6f6" style="display:inline-block;width:160px;height:600px;"></div>
+        <!-- admax -->
+      </div>
+    </aside>
+<script type="module" src="js/main.js"></script>
+  <script>
+    (function () {
+      const GA_ID = 'G-RMH8Q8RB96';
+      const CONSENT_KEY = 'analytics_consent';
+      const status = document.getElementById('consent-status');
+      const accept = document.getElementById('consent-accept');
+      const decline = document.getElementById('consent-decline');
+      const toggle = document.getElementById('privacy-toggle');
+      const details = document.getElementById('privacy-details');
+      const popup = document.getElementById('consent-popup');
+      const controls = document.getElementById('analytics-consent');
+      const popupToggle = document.getElementById('consent-popup-toggle');
+      const popupDetails = document.getElementById('consent-popup-details');
+      const settings = document.getElementById('consent-settings');
+      const footer = document.getElementById('site-footer');
+      let loaded = false;
+      let gaScript = null;
+
+      function readConsent() {
+        try { return window.localStorage.getItem(CONSENT_KEY); } catch { return null; }
+      }
+      function writeConsent(value) {
+        try { window.localStorage.setItem(CONSENT_KEY, value); } catch {}
+      }
+      function loadGa() {}
+      function renderFooterState(consent) {
+        const decided = consent === 'granted' || consent === 'denied';
+        footer.classList.toggle('consent-decided', decided);
+        status.hidden = decided;
+        toggle.hidden = decided;
+        settings.hidden = !decided;
+        if (decided) closeDetails();
+      }
+      function render() {
+        const consent = readConsent();
+        if (consent === 'granted') {
+          loadGa();
+          accept.hidden = true;
+          decline.hidden = false;
+          decline.textContent = '同意を取り消す';
+        } else if (consent === 'denied') {
+          accept.hidden = false;
+          accept.textContent = '同意する';
+          decline.hidden = true;
+        } else {
+          status.textContent =
+            'アクセス解析・ランキング集計のデータ送信には同意が必要です';
+          accept.hidden = false;
+          accept.textContent = '同意する';
+          decline.hidden = false;
+          decline.textContent = '同意しない';
+        }
+        renderFooterState(consent);
+      }
+      function closePopupDetails() {
+        popupToggle.setAttribute('aria-expanded', 'false');
+        popupToggle.textContent = '詳細';
+        popupDetails.hidden = true;
+      }
+      function openPopup() {
+        closePopupDetails();
+        controls.hidden = false;
+        popup.hidden = false;
+        (accept.hidden ? decline : accept).focus();
+      }
+      function closePopup(returnFocus) {
+        closePopupDetails();
+        controls.hidden = true;
+        popup.hidden = true;
+        if (returnFocus) settings.focus();
+      }
+      toggle.addEventListener('click', function () {
+        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+        toggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        toggle.textContent = expanded ? '詳細' : '閉じる';
+        details.hidden = expanded;
+      });
+      popupToggle.addEventListener('click', function () {
+        const expanded = popupToggle.getAttribute('aria-expanded') === 'true';
+        popupToggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        popupToggle.textContent = expanded ? '詳細' : '閉じる';
+        popupDetails.hidden = expanded;
+      });
+      function closeDetails() {
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = '詳細';
+        details.hidden = true;
+      }
+      settings.addEventListener('click', function () {
+        render();
+        openPopup();
+      });
+      accept.addEventListener('click', function () {
+        writeConsent('granted');
+        closeDetails();
+        render();
+        closePopup(true);
+      });
+      decline.addEventListener('click', function () {
+        writeConsent('denied');
+        if (loaded) {
+          window.gtag('consent', 'update', { analytics_storage: 'denied' });
+          if (gaScript && gaScript.parentNode) {
+            gaScript.parentNode.removeChild(gaScript);
+          }
+        }
+        closeDetails();
+        render();
+        closePopup(true);
+      });
+      render();
+      if (readConsent() === null) {
+        openPopup();
+      } else {
+        closePopup();
+      }
+    })();
+  </script>
+</body>
+</html>

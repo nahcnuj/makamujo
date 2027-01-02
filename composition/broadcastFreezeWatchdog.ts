@@ -114,15 +114,19 @@ export const DEFAULT_ANOMALY_ALERT_REPEAT_MS =
   ANOMALY_ALERT_DEFAULT_CONFIG.alertRepeatMs;
 
 /**
- * 劣化した（非黒でゆっくり動く）映像を何窓連続で見たら回復ラングを打つか。
+ * 劣化した（非黒でゆっくり動く）映像がこの窓数連続したら警告ログを出す。
  *
- * 真っ黒 / フレーム未描画は 1 窓で明確な故障として扱うが、2〜23 fps の
- * 劣化映像はプレイヤーの一時的なリバッファでも起こりうる。2026-12-30 の
- * #1863 ではこの劣化がほぼ終日続いて最終的に黒画面へ落ちたため、2 窓
- * （20 秒周期なら約 40 秒）連続で劣化を観測したら回復へ進む。外部の
- * 15 分周期より十分早く、単発の揺れで配信を再起動しない。
+ * 2026-12-30 の #1863 では劣化が続いた末に黒画面へ落ちたため、2027-01-01 は
+ * 連続劣化を回復ラングの根拠にしていた。しかし GPU の無い VPS では load
+ * 18-25 の CPU 飢餓そのものが 10〜16 fps の劣化映像を生み、回復のために
+ * OBS / Xorg / ブラウザ / 配信サーバを再起動するたびに Chromium と配信ページ
+ * の再オープンがさらに負荷を上げる正のフィードバックになった（#1931:
+ * 再起動 60 回・再読込 111 回、#1956: 96 回・161 回で still 判定が継続）。
+ * いまは劣化ストリークを回復の根拠にせず、この間隔で状況を警告するだけに
+ * 留める。真っ黒 / 0 fps / 再生無応答といった明確な故障は従来どおり 1 窓で
+ * 回復ラングを昇格させる。
  */
-export const DEGRADED_CYCLES_REQUIRED = 2;
+export const DEGRADED_CYCLES_REQUIRED = 12;
 
 /**
  * 回復ラングが触る systemd unit。unit 名は VPS の実構成のもの。
@@ -596,13 +600,22 @@ export const startBroadcastFreezeWatchdog = (
         judged === "still" && isAmbiguousStaticPicture(measured);
       const degraded = judged === "still" && isDegradedPictureMotion(measured);
       consecutiveDegradedCycles = degraded ? consecutiveDegradedCycles + 1 : 0;
-      // メニュー等の正当な静止と、1 窓だけの劣化は回復の根拠にしない。
-      // 非黒の劣化が連続したら「遅すぎる配信」としてラングを上げ、
-      // 黒画面に崩れる前に composite を作り直す（#1863）。
+      // メニュー等の正当な静止は回復の根拠にしない。非黒の劣化（遅いが動く）
+      // は高負荷でも起き、回復の再起動が負荷を増やしてループになる
+      // (2027-01-01: 96回/161回, 2027-01-02 も継続) ため、自動回復しない。
+      // 真の停止（黒/0fps/無応答）は従来どおり回復する。
+      const degradedStreak =
+        degraded && consecutiveDegradedCycles >= DEGRADED_CYCLES_REQUIRED;
+      if (
+        degradedStreak &&
+        consecutiveDegradedCycles % DEGRADED_CYCLES_REQUIRED === 0
+      ) {
+        log.warn(
+          `[WARN] the delivered picture is degraded (slow under load) for ${consecutiveDegradedCycles} windows; skipping recovery to avoid a restart loop`,
+        );
+      }
       const actionableStill =
-        judged === "still" &&
-        !ambiguousStill &&
-        (!degraded || consecutiveDegradedCycles >= DEGRADED_CYCLES_REQUIRED);
+        judged === "still" && !ambiguousStill && !degraded;
       const motionForPolicy = actionableStill
         ? "still"
         : judged === "moving"

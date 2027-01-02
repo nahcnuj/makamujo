@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { ProgramAnnouncement } from "../domain/program/announcement";
+import {
+  PROGRAM_ANNOUNCEMENT_TTL_MS,
+  type ProgramAnnouncement,
+} from "../domain/program/announcement";
 import type { ProgramReport } from "../domain/program/report";
 import type { ProgramScheduleRule } from "../domain/program/schedule";
 import {
@@ -79,7 +82,18 @@ const createHarness = () => {
     programOperationsPolicy: policy,
   });
 
-  return { agent, backing, clock, ttsTexts, published, reports, store, policy };
+  return {
+    agent,
+    backing,
+    clock,
+    ttsTexts,
+    published,
+    reports,
+    store,
+    policy,
+    stubTalkModel,
+    tts,
+  };
 };
 
 describe("MakaMujo program operations (agent-owned)", () => {
@@ -213,5 +227,91 @@ describe("MakaMujo program operations (agent-owned)", () => {
 
   it("exposes the default tick interval constant", () => {
     expect(PROGRAM_OPERATION_TICK_MS).toBe(60_000);
+  });
+
+  it("notifies humans once per pending approval gate through the report port", async () => {
+    const h = createHarness();
+    await h.agent.tickProgramOperations(PLAN_AT);
+    await h.agent.tickProgramOperations(PLAN_AT + 60_000);
+
+    const pending = h.reports.filter(
+      (r) => r.id === `${PROGRAM_ID}-pending-plan`,
+    );
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.headline).toContain("承認待ち");
+    expect(pending[0]?.outcome).toBe("needsAttention");
+  });
+
+  it("does not replay a scheduled plan after a restart", async () => {
+    const h = createHarness();
+    await h.agent.tickProgramOperations(PLAN_AT);
+    expect(await h.agent.approveProgramOperation(PROGRAM_ID, "plan")).toBe(
+      true,
+    );
+
+    const restarted = MakaMujo.empty(
+      h.stubTalkModel,
+      {
+        speech: async () => {},
+      },
+      {
+        programOperationsPolicy: h.policy,
+      },
+    );
+    await restarted.tickProgramOperations(PLAN_AT);
+    await restarted.tickProgramOperations(ANNOUNCE_AT);
+
+    const snapshot = restarted.getProgramOperationsSnapshot(ANNOUNCE_AT);
+    expect(snapshot.programs).toHaveLength(1);
+    expect(snapshot.programs[0]?.phase).toBe("preparing");
+    expect(snapshot.pendingApprovals[0]?.gate).toBe("announcement");
+  });
+
+  it("hides the announcement after its TTL expires", async () => {
+    const h = createHarness();
+    await h.agent.tickProgramOperations(PLAN_AT);
+    await h.agent.approveProgramOperation(PROGRAM_ID, "plan");
+    await h.agent.tickProgramOperations(ANNOUNCE_AT);
+    await h.agent.approveProgramOperation(PROGRAM_ID, "announcement");
+    await h.agent.tickProgramOperations(START_AT);
+
+    expect(
+      h.agent.getProgramOperationsSnapshot(START_AT).announcement?.headline,
+    ).toContain("流行語大賞");
+    expect(
+      h.agent.getProgramOperationsSnapshot(
+        START_AT + PROGRAM_ANNOUNCEMENT_TTL_MS,
+      ).announcement,
+    ).toBeUndefined();
+  });
+
+  it("keeps program state and announcement when speech delivery fails", async () => {
+    const h = createHarness();
+    h.tts.speech = async () => {
+      throw new Error("tts unavailable");
+    };
+    await h.agent.tickProgramOperations(PLAN_AT);
+    await h.agent.approveProgramOperation(PROGRAM_ID, "plan");
+    await h.agent.tickProgramOperations(ANNOUNCE_AT);
+    await h.agent.approveProgramOperation(PROGRAM_ID, "announcement");
+    await h.agent.tickProgramOperations(START_AT);
+
+    const snapshot = h.agent.getProgramOperationsSnapshot(START_AT);
+    expect(snapshot.programs[0]?.phase).toBe("running");
+    expect(snapshot.announcement?.phase).toBe("running");
+    expect(h.published.at(-1)?.headline).toContain("流行語大賞");
+    expect(h.backing.state.programs[0]?.phase).toBe("running");
+  });
+
+  it("allows a human to cancel regardless of the approval gate", async () => {
+    const h = createHarness();
+    await h.agent.tickProgramOperations(PLAN_AT);
+    expect(
+      await h.agent.cancelProgramOperation(PROGRAM_ID, "企画を見送る"),
+    ).toBe(true);
+    const snapshot = h.agent.getProgramOperationsSnapshot(PLAN_AT);
+    expect(snapshot.programs[0]?.phase).toBe("cancelled");
+    expect(snapshot.pendingApprovals).toEqual([]);
+    expect(h.backing.state.programs[0]?.phase).toBe("cancelled");
   });
 });
