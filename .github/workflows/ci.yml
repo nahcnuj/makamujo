@@ -359,7 +359,7 @@ jobs:
             | docker compose exec -T makamujo tar -xf - -C /opt/src/makamujo
           docker compose exec -T makamujo bash -c 'cd /opt/src/makamujo && /root/.bun/bin/bun install --production --frozen-lockfile'
           docker compose exec -T makamujo bash -c 'cd /opt/src/makamujo && /root/.bun/bin/bunx playwright install chromium' || true
-          docker compose exec -T makamujo systemctl set-environment VIGILANT_FIESTA_TITLE_DWELL_MS=3600000 GAME_ACTIVITY_TIMEOUT_MS=7200000
+          docker compose exec -T makamujo systemctl set-environment VIGILANT_FIESTA_TITLE_DWELL_MS=3600000 GAME_ACTIVITY_TIMEOUT_MS=7200000 VIGILANT_FIESTA_VRT_FREEZE=1
           # The provisioned image is cached by infrastructure files only, so it
           # can carry an overlay page cached by OBS's browser source from an
           # earlier revision. Clearing the Playwright XDG cache alone leaves
