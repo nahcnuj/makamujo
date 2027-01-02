@@ -47,9 +47,12 @@ stop_program_mock() {
 
 set_program_mock_url() {
   local game_home_url=$1
+  # Disable the live niconama watch page during VRT so real broadcast stats
+  # (viewers / comments / ad+gift pts) do not leak into the captured overlay.
   docker compose exec -T makamujo systemctl set-environment \
     GAME_HOME_URL="${game_home_url}" \
-    VIGILANT_FIESTA_HOME_URL="${game_home_url}"
+    VIGILANT_FIESTA_HOME_URL="${game_home_url}" \
+    NICONAMA_WATCH_PAGE_DISABLED=1
 }
 
 wait_for_overlay_ready() {
