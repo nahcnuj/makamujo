@@ -12,8 +12,6 @@ services:
     privileged: true
     cgroup: host
     environment:
-      # Freeze the vigilant-fiesta title screen during VRT capture so the
-      # player-name input (filled in production) does not change the baseline.
       VIGILANT_FIESTA_VRT_FREEZE: "1"
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
