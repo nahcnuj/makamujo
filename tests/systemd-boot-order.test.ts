@@ -194,9 +194,13 @@ describe("CPU budget for the picture pipeline", () => {
     expect(installIndex).toBeGreaterThanOrEqual(0);
     expect(installIndex).toBeLessThan(restartIndex);
     const installBlock = deploy.slice(installIndex, restartIndex);
+    // Copy from the controller's checkout, not `remote_src` from
+    // /opt/src/makamujo: the provisioned CI image can still hold an older
+    // checkout that lacks these units (2027-01-02, PR #1952).
     expect(installBlock).toContain(
-      'src: "{{ makamujo_src }}/etc/systemd/{{ item }}"',
+      'src: "{{ playbook_dir }}/../../etc/systemd/{{ item }}"',
     );
+    expect(installBlock).not.toContain("remote_src:");
     for (const unit of ["makamujo-xvfb.service", "makamujo-x11vnc.service"]) {
       expect(installBlock).toContain(unit);
     }

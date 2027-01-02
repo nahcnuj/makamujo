@@ -183,9 +183,8 @@
 
         - name: Install makamujo :10 display and VNC units from repo
           ansible.builtin.copy:
-            src: "{{ makamujo_src }}/etc/systemd/{{ item }}"
+            src: "{{ playbook_dir }}/../../etc/systemd/{{ item }}"
             dest: "/etc/systemd/system/{{ item }}"
-            remote_src: true
             mode: "0644"
           loop:
             - makamujo-xvfb.service
