@@ -601,13 +601,22 @@ export const startBroadcastFreezeWatchdog = (
         judged === "still" && isAmbiguousStaticPicture(measured);
       const degraded = judged === "still" && isDegradedPictureMotion(measured);
       consecutiveDegradedCycles = degraded ? consecutiveDegradedCycles + 1 : 0;
-      // メニュー等の正当な静止と、1 窓だけの劣化は回復の根拠にしない。
-      // 非黒の劣化が連続したら「遅すぎる配信」としてラングを上げ、
-      // 黒画面に崩れる前に composite を作り直す（#1863）。
+      // メニュー等の正当な静止は回復の根拠にしない。非黒の劣化（遅いが動く）
+      // は高負荷でも起き、回復の再起動が負荷を増やしてループになる
+      // (2027-01-01: 96回/161回, 2027-01-02 も継続) ため、自動回復しない。
+      // 真の停止（黒/0fps/無応答）は従来どおり回復する。
+      const degradedStreak =
+        degraded && consecutiveDegradedCycles >= DEGRADED_CYCLES_REQUIRED;
+      if (
+        degradedStreak &&
+        consecutiveDegradedCycles % DEGRADED_CYCLES_REQUIRED === 0
+      ) {
+        log.warn(
+          `[WARN] the delivered picture is degraded (slow under load) for ${consecutiveDegradedCycles} windows; skipping recovery to avoid a restart loop`,
+        );
+      }
       const actionableStill =
-        judged === "still" &&
-        !ambiguousStill &&
-        (!degraded || consecutiveDegradedCycles >= DEGRADED_CYCLES_REQUIRED);
+        judged === "still" && !ambiguousStill && !degraded;
       const motionForPolicy = actionableStill
         ? "still"
         : judged === "moving"
@@ -639,22 +648,33 @@ export const startBroadcastFreezeWatchdog = (
         );
       }
       if (decision.action !== undefined) {
-        const stalledForSeconds =
-          state.stalledSinceMs === undefined
-            ? 0
-            : Math.max(0, Math.round((nowMs - state.stalledSinceMs) / 1000));
-        log.warn(
-          `[WARN] the delivered picture has been still for ${stalledForSeconds}s; recovering with "${decision.action}"`,
-        );
-        try {
-          await recover(decision.action);
-          consecutiveRecoveryFailures = 0;
-        } catch (error) {
-          consecutiveRecoveryFailures += 1;
-          log.error(
-            `[ERROR] recovery "${decision.action}" failed (${consecutiveRecoveryFailures} consecutive failure(s)):`,
-            error instanceof Error ? error.message : String(error),
+        if (degradedStreak) {
+          // A degraded (slow, non-black, moving) picture is usually CPU
+          // starvation, not a wedged component. Restarting OBS/xorg/browser
+          // adds load and caused restart loops (2027-01-01/02: 96 restarts,
+          // 161 reloads). Log and back off instead; true freezes (black/0fps/
+          // unresponsive) still climb the full ladder below.
+          log.warn(
+            `[WARN] the delivered picture is degraded (slow under load) for ${consecutiveDegradedCycles} windows; skipping recovery "${decision.action}" to avoid a restart loop`,
           );
+        } else {
+          const stalledForSeconds =
+            state.stalledSinceMs === undefined
+              ? 0
+              : Math.max(0, Math.round((nowMs - state.stalledSinceMs) / 1000));
+          log.warn(
+            `[WARN] the delivered picture has been still for ${stalledForSeconds}s; recovering with "${decision.action}"`,
+          );
+          try {
+            await recover(decision.action);
+            consecutiveRecoveryFailures = 0;
+          } catch (error) {
+            consecutiveRecoveryFailures += 1;
+            log.error(
+              `[ERROR] recovery "${decision.action}" failed (${consecutiveRecoveryFailures} consecutive failure(s)):`,
+              error instanceof Error ? error.message : String(error),
+            );
+          }
         }
       }
       if (
