@@ -9,6 +9,11 @@ import {
   GAME_SCREEN_AREA_HEIGHT,
   GAME_SCREEN_AREA_WIDTH,
 } from "../../lib/Browser/chromium";
+import {
+  readVigilantFiestaLayoutMockHtml,
+  startVigilantFiestaLayoutMockServer,
+} from "../fixtures/vigilant-fiesta-layout-mock";
+import { startVigilantFiestaProgramMockServer } from "../fixtures/vigilant-fiesta-program-mock";
 
 const GAME_SCREEN_ZOOM = GAME_SCREEN_ZOOM_FACTOR;
 const GAME_CENTER = GAME_SCREEN_AREA_WIDTH / 2;
@@ -20,61 +25,9 @@ const VRT_BASELINE_PATH = resolve(
 );
 const VRT_BASELINE_DATA_URL = `data:image/png;base64,${readFileSync(VRT_BASELINE_PATH).toString("base64")}`;
 
-const GAME_PAGE = `<!doctype html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<style>
-* { box-sizing: border-box; }
-html,body{margin:0;padding:0;min-height:100vh;background:#0f1419;color:#fff;font-family:system-ui,sans-serif}
-body{display:flex;align-items:flex-start;justify-content:center;padding:0.75rem}
-#app{margin:0 auto;width:min(100%,40rem);position:relative}
-#site-header{text-align:center;margin-bottom:0.75rem}
-#site-title{margin:0;font-size:1.6rem}
-.screen{text-align:center;padding:0.5rem 0 1rem}
-.screen.hidden,.screen[hidden]{display:none!important}
-#screen-playing{padding:0;text-align:left;position:relative;margin-bottom:1.25rem;touch-action:none}
-#play-layout{display:grid;grid-template-columns:1fr;grid-template-areas:"hud" "board";gap:0.75rem;justify-items:center}
-#hud-left{grid-area:hud;width:min(100%,22rem);display:flex;flex-direction:row;flex-wrap:wrap;align-items:stretch;justify-content:center;gap:0.5rem}
-#hud-left > div{background:#ff0000;padding:0.55rem 0.75rem;border-radius:0.75rem}
-#game-container{grid-area:board;justify-self:center;background:#1a222c;border-radius:8px;overflow:hidden;line-height:0}
-.ad-gutter,.ad-slot{width:160px;min-height:100vh;background:#000}
-</style>
-</head>
-<body>
-<aside id="ad-side-left" class="ad-gutter ad-slot">AD</aside>
-<div id="app">
-<header id="site-header"><h1 id="site-title">Mathch-Three</h1></header>
-<section id="screen-title" class="screen" data-screen="title">
-<button type="button" id="btn-start">スタート</button>
-</section>
-<section id="screen-playing" class="screen hidden" data-screen="playing" hidden>
-<main id="play-layout">
-<aside id="hud-left" aria-label="スコア">
-<div id="overlay">Score: 0</div>
-<div id="next-panel">Next</div>
-</aside>
-<div id="game-container"><canvas id="game-board" width="400" height="400"></canvas></div>
-</main>
-</section>
-</div>
-<aside id="ad-side-right" class="ad-gutter ad-slot">AD</aside>
-<script>
-document.getElementById("btn-start").addEventListener("click", () => {
-  const title = document.getElementById("screen-title");
-  const playing = document.getElementById("screen-playing");
-  const canvas = document.getElementById("game-board");
-  title.hidden = true;
-  title.classList.add("hidden");
-  playing.hidden = false;
-  playing.classList.remove("hidden");
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#0000ff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-});
-</script>
-</body>
-</html>`;
+// Local mock of the vigilant-fiesta #160 layout. Using it instead of the live
+// program page keeps geometry assertions deterministic across game updates.
+const GAME_PAGE = readVigilantFiestaLayoutMockHtml();
 
 type Rect = {
   left: number;
@@ -449,16 +402,10 @@ itWithChromium(
 itWithChromium(
   "centers the broadcast browser's rendered HUD and board after starting the game",
   async () => {
-    const server = Bun.serve({
-      port: 0,
-      fetch: () =>
-        new Response(GAME_PAGE, {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        }),
-    });
+    const server = await startVigilantFiestaLayoutMockServer();
     const originalHomeUrl = process.env.GAME_HOME_URL;
     const originalHeadless = process.env.CHROMIUM_HEADLESS;
-    process.env.GAME_HOME_URL = `http://127.0.0.1:${server.port}/`;
+    process.env.GAME_HOME_URL = server.url;
     process.env.CHROMIUM_HEADLESS = "1";
     let gameBrowser: Awaited<ReturnType<typeof create>> | undefined;
     try {
@@ -526,7 +473,96 @@ itWithChromium(
       }
     } finally {
       await gameBrowser?.close().catch(() => {});
-      server.stop(true);
+      await server.close();
+      if (originalHomeUrl === undefined) {
+        delete process.env.GAME_HOME_URL;
+      } else {
+        process.env.GAME_HOME_URL = originalHomeUrl;
+      }
+      if (originalHeadless === undefined) {
+        delete process.env.CHROMIUM_HEADLESS;
+      } else {
+        process.env.CHROMIUM_HEADLESS = originalHeadless;
+      }
+    }
+  },
+);
+
+type UnifiedContentLayout = {
+  inlineTransform: string;
+  transform: string;
+  titleCenter: number;
+  hudCenter: number;
+  boardCenter: number;
+};
+
+itWithChromium(
+  "neutralizes the #160 #game-content self-scaling on the frozen program page",
+  async () => {
+    const activeBrowser = browser;
+    if (!activeBrowser) return;
+
+    const server = await startVigilantFiestaProgramMockServer();
+    const originalHomeUrl = process.env.GAME_HOME_URL;
+    const originalHeadless = process.env.CHROMIUM_HEADLESS;
+    process.env.GAME_HOME_URL = `${server.url}?e2e=1`;
+    process.env.CHROMIUM_HEADLESS = "1";
+    let gameBrowser: Awaited<ReturnType<typeof create>> | undefined;
+    try {
+      gameBrowser = await create(
+        undefined,
+        { width: 1280, height: 720 },
+        { gameScreenZoom: GAME_SCREEN_ZOOM_FACTOR },
+      );
+      const readLayout = async (): Promise<UnifiedContentLayout> => {
+        const measured = await gameBrowser?.evaluate(
+          (): UnifiedContentLayout => {
+            const centerOf = (selector: string): number => {
+              const element = document.querySelector(selector);
+              if (!element) throw new Error(`missing ${selector}`);
+              const rect = element.getBoundingClientRect();
+              return (rect.left + rect.right) / 2;
+            };
+            const content = document.querySelector("#game-content");
+            if (!(content instanceof HTMLElement)) {
+              throw new Error("missing #game-content");
+            }
+            return {
+              inlineTransform: content.style.transform,
+              transform: getComputedStyle(content).transform,
+              titleCenter: centerOf("#site-header"),
+              hudCenter: centerOf("#hud-left"),
+              boardCenter: centerOf("#game-container"),
+            };
+          },
+        );
+        if (!measured) throw new Error("missing #game-content geometry");
+        return measured;
+      };
+
+      await gameBrowser.clickByElementId("consent-decline");
+      await delay(300);
+      const titleLayout = await readLayout();
+      // The program page's fitGameToViewport() applies its own inline scale.
+      expect(titleLayout.inlineTransform).toContain("scale(");
+      expect(titleLayout.transform).toBe("none");
+      expect(titleLayout.titleCenter).toBeCloseTo(GAME_CENTER, 1);
+
+      await gameBrowser.clickByElementId("btn-start");
+      await delay(300);
+      const playingLayout = await readLayout();
+      expect(playingLayout.inlineTransform).toContain("scale(");
+      expect(playingLayout.transform).toBe("none");
+      for (const center of [
+        playingLayout.titleCenter,
+        playingLayout.hudCenter,
+        playingLayout.boardCenter,
+      ]) {
+        expect(center).toBeCloseTo(GAME_CENTER, 1);
+      }
+    } finally {
+      await gameBrowser?.close().catch(() => {});
+      await server.close();
       if (originalHomeUrl === undefined) {
         delete process.env.GAME_HOME_URL;
       } else {

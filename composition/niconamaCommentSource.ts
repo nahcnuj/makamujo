@@ -125,6 +125,16 @@ const programSignature = (program: WatchPageProgram): string =>
 /** Bounded wait when stop() races an in-flight read. */
 const STOP_IN_FLIGHT_TIMEOUT_MS = 10_000;
 
+/**
+ * 読み直しが続くときの指数バックオフ上限。
+ *
+ * 2027-01-01 正午以降、高負荷（load 18-25）でページが読めないたびに 60 秒
+ * ごと重い配信ページを開き直し、再読込 111 回・コメント用 Chromium 再起動
+ * 60 回になっていた。開き直し自体が負荷を上げて読めなさを長引かせるため、
+ * 失敗を重ねるほど間隔を倍増させ、生放送を読めた時点でリセットする。
+ */
+export const MAX_STALE_RELOAD_INTERVAL_MS = 60 * 60_000;
+
 export const startNiconamaCommentSource = (
   options: NiconamaCommentSourceOptions,
 ): NiconamaCommentSource => {
@@ -172,6 +182,7 @@ export const startNiconamaCommentSource = (
   let cursor = options.loadCursor?.() ?? { ...EMPTY_COMMENT_CURSOR };
   let lastProgramSignature: string | undefined;
   let lastOpenAt = 0;
+  let staleReloads = 0;
   let signedIn: boolean | undefined;
   /** 行はあるが resource が空だった番組。次に列挙できたら最初の一群を拾う。 */
   let deferredPrimeProgramId: string | undefined;
@@ -237,12 +248,17 @@ export const startNiconamaCommentSource = (
   const reloadWhenStale = async (
     current: CommentPageBrowser,
   ): Promise<void> => {
-    if (now() - lastOpenAt < offlineReloadIntervalMs) {
+    const interval = Math.min(
+      offlineReloadIntervalMs * 2 ** staleReloads,
+      MAX_STALE_RELOAD_INTERVAL_MS,
+    );
+    if (now() - lastOpenAt < interval) {
       return;
     }
+    staleReloads += 1;
     lastOpenAt = now();
     log.log(
-      `[INFO] the watch page has no live program; reopening it to wait for the next one: ${watchPageUrl}`,
+      `[INFO] the watch page has no live program; reopening it to wait for the next one (attempt ${staleReloads}, next interval ${Math.min(interval * 2, MAX_STALE_RELOAD_INTERVAL_MS) / 1000}s): ${watchPageUrl}`,
     );
     try {
       await current.open(watchPageUrl);
@@ -319,6 +335,9 @@ export const startNiconamaCommentSource = (
       }
 
       reportProgram(program);
+      if (program.isLive === true) {
+        staleReloads = 0;
+      }
       if (program.isLive === false) {
         // 終了直後のページに残っているコメントは新着ではない。次枠を待つ。
         await reloadWhenStale(current);
