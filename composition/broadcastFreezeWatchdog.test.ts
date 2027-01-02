@@ -189,17 +189,25 @@ describe("startBroadcastFreezeWatchdog", () => {
     expect(options.recoveries).toEqual([]);
   });
 
-  it("recovers a slowly animating non-black picture before it collapses to black", async () => {
-    // 2026-12-30 (#1863): 外部の健康チェックは 2〜23 fps の劣化映像を繰り返し
-    // 異常と判定していたが、非黒でわずかに動くため watchdog はメニュー静止と
-    // みなして回復を差し控えていた。連続した劣化窓を回復の根拠にする。
+  it("does not restart the stack for a slowly animating non-black picture under load", async () => {
+    // 2026-12-30 (#1863) wanted early recovery before collapse to black, but on
+    // the GPU-less VPS degraded frames are usually CPU starvation. Restarting
+    // OBS/xorg/browser/screen adds load and caused restart storms (2027-01-01:
+    // 96 restarts, 161 reloads; 2027-01-02 still degraded). Log only; a real
+    // collapse (black / 0fps / unresponsive) is still recovered by the tests
+    // below.
+    const warnings: string[] = [];
     const options = createWatcherOptions(
       [
         ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED).fill(degraded),
         moving,
         ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED).fill(degraded),
       ],
-      { intervalMs: 5, config: { cyclesRequired: 1, recoveryCooldownMs: 0 } },
+      {
+        intervalMs: 5,
+        config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
+        log: { ...silentLog, warn: (...args) => warnings.push(args.join(" ")) },
+      },
     );
     const watchdog = startBroadcastFreezeWatchdog(options);
     for (let i = 0; i < DEGRADED_CYCLES_REQUIRED * 2 + 1; i++) {
@@ -207,7 +215,45 @@ describe("startBroadcastFreezeWatchdog", () => {
     }
     watchdog.stop();
 
-    expect(options.recoveries).toEqual(["obs", "obs"]);
+    expect(options.recoveries).toEqual([]);
+    expect(
+      warnings.some(
+        (m) => m.includes("degraded") && m.includes("skipping recovery"),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not advance the recovery ladder during a long degraded streak", async () => {
+    // Skipping degraded recoveries must also leave the persisted ladder where
+    // it was: when the picture finally collapses to black, recovery still
+    // starts at the gentlest rung (`obs`) instead of jumping straight to
+    // xorg/browser/screen restarts after minutes of skipped recoveries.
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions(
+      [
+        ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED * 3).fill(degraded),
+        blackStill,
+        blackStill,
+      ],
+      {
+        intervalMs: 5,
+        config: { cyclesRequired: 1, recoveryCooldownMs: 60_000 },
+      },
+    );
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let i = 0; i < DEGRADED_CYCLES_REQUIRED * 3 + 2; i++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual(["obs"]);
   });
 
   it("does not recover on a brief degraded spell under load that recovers on its own", async () => {
