@@ -37,7 +37,11 @@ CPUAccounting=yes
 # must not be capped to one core or out-ranked by OBS's software rendering
 # (2027-01-02: load ~15 with a still/degraded picture, issue #1953).
 CPUQuota=200%
-CPUWeight=100
+# cgroup v2 shares CPU by CPUWeight, not by Nice. Leaving this at the default
+# 100 while OBS has 1000 gave OBS 10x the CPU of the very browser producing
+# the frames XSHM captures, so the picture starved to 0-20 fps while audio
+# and the media clock kept advancing (2027-01-02, issue #1958).
+CPUWeight=1000
 Nice=-10
 TasksMax=512
 
