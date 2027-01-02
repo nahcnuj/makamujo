@@ -41,6 +41,8 @@ export interface CompositeFreezeState {
    * watchdog on an off-air cycle).
    */
   stalledSinceMs: number | undefined;
+  /** Recoveries run since the picture last moved; drives cooldown backoff. */
+  recoveriesRun?: number;
 }
 
 export const createCompositeFreezeState = (): CompositeFreezeState => ({
@@ -48,6 +50,7 @@ export const createCompositeFreezeState = (): CompositeFreezeState => ({
   recoveryIndex: 0,
   lastRecoveryAtMs: undefined,
   stalledSinceMs: undefined,
+  recoveriesRun: 0,
 });
 /**
  * One cycle's measurement of the delivered picture.
@@ -151,12 +154,9 @@ export const observeCompositeFreezeCycle = (
   // every five minutes, capped at fifteen), so a long unrecovered freeze is
   // retried occasionally instead of continuously, while a fresh freeze still
   // climbs the ladder at the base cooldown.
-  const stalledForMs =
-    state.stalledSinceMs === undefined
-      ? 0
-      : Math.max(0, cycle.nowMs - state.stalledSinceMs);
   const effectiveCooldownMs = Math.min(
-    config.recoveryCooldownMs * 2 ** Math.floor(stalledForMs / (5 * 60_000)),
+    config.recoveryCooldownMs *
+      2 ** Math.max(0, (state.recoveriesRun ?? 0) - 2),
     15 * 60_000,
   );
   const cooldownActive =
@@ -189,6 +189,7 @@ export const observeCompositeFreezeCycle = (
       // Keep the original anchor across the streak reset: the watchdog uses it
       // to report a picture that stays broken after the deepest rung.
       stalledSinceMs: state.stalledSinceMs ?? cycle.nowMs,
+      recoveriesRun: (state.recoveriesRun ?? 0) + 1,
     },
     action: COMPOSITE_FREEZE_RECOVERIES[rungIndex],
   };

@@ -6,6 +6,7 @@ import { removeTemporaryDirectory } from "../temporaryDirectory";
 import {
   applyGameScreenZoom,
   type BroadcastLayoutOptions,
+  buildBroadcastLayoutCss,
   chromiumProfileOwnerPid,
   cleanupChromiumLockFiles,
   createClickByElementId,
@@ -13,6 +14,8 @@ import {
   createRedirectToHomeHandler,
   DEFAULT_EVALUATE_TIMEOUT_MS,
   EvaluateTimeoutError,
+  GAME_SCREEN_AREA_WIDTH,
+  GAME_SCREEN_ZOOM_FACTOR,
   isChromiumProfileInUse,
   isProcessAlive,
   isVigilantFiestaGameUrl,
@@ -333,11 +336,11 @@ describe("createRedirectToHomeHandler", () => {
 });
 
 describe("createClickByElementId", () => {
-  const makeLocatorLike = (onClick: () => void) => {
+  const makeLocatorLike = (onClick: (opts?: { timeout?: number }) => void) => {
     const locator = {
       first: () => locator,
-      click: async (_opts?: { timeout?: number }) => {
-        onClick();
+      click: async (opts?: { timeout?: number }) => {
+        onClick(opts);
       },
     };
     return locator;
@@ -346,11 +349,13 @@ describe("createClickByElementId", () => {
   it("should click the element matching the given ID", async () => {
     let clickedSelector = "";
     let clicked = false;
+    let receivedTimeout: number | undefined;
     const page = {
       locator: (selector: string) => {
         clickedSelector = selector;
-        return makeLocatorLike(() => {
+        return makeLocatorLike((opts) => {
           clicked = true;
+          receivedTimeout = opts?.timeout;
         });
       },
     };
@@ -359,6 +364,7 @@ describe("createClickByElementId", () => {
 
     expect(clickedSelector).toBe("#bigCookie");
     expect(clicked).toBeTrue();
+    expect(receivedTimeout).toBe(10_000);
   });
 
   it("should use first() so that duplicate IDs do not cause a strict mode error", async () => {
@@ -424,6 +430,27 @@ describe("resolveEvaluateTimeoutMs", () => {
     expect(
       resolveEvaluateTimeoutMs({ BROWSER_EVALUATE_TIMEOUT_MS: "abc" }),
     ).toBe(DEFAULT_EVALUATE_TIMEOUT_MS);
+  });
+});
+
+describe("buildBroadcastLayoutCss", () => {
+  it("scales the game's unified #game-content with the broadcast zoom", () => {
+    const css = buildBroadcastLayoutCss(GAME_SCREEN_ZOOM_FACTOR);
+    expect(css).toContain(`html{zoom:${GAME_SCREEN_ZOOM_FACTOR}!important}`);
+    expect(css).toContain(
+      `width:${GAME_SCREEN_AREA_WIDTH / GAME_SCREEN_ZOOM_FACTOR}px!important`,
+    );
+    // The game's #160 update scales title, HUD and board together via an
+    // inline transform on #game-content; neutralize it so makamujo's zoom is
+    // the single scaling factor for all of them.
+    expect(css).toContain("#game-content{transform:none!important");
+  });
+
+  it("falls back to zoom 1 for non-finite or non-positive values", () => {
+    expect(buildBroadcastLayoutCss(Number.NaN)).toContain(
+      "html{zoom:1!important}",
+    );
+    expect(buildBroadcastLayoutCss(-2)).toContain("html{zoom:1!important}");
   });
 });
 

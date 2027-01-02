@@ -52,6 +52,7 @@ describe("parseCompositeFreezeState", () => {
       recoveryIndex: 1,
       lastRecoveryAtMs: 1_800_000,
       stalledSinceMs: 1_500_000,
+      recoveriesRun: 0,
     });
   });
 
@@ -94,7 +95,10 @@ describe("loadCompositeFreezeState", () => {
       stalledSinceMs: 30_000,
     };
     saveCompositeFreezeState(filePath, state);
-    expect(loadCompositeFreezeState(filePath)).toEqual(state);
+    expect(loadCompositeFreezeState(filePath)).toEqual({
+      ...state,
+      recoveriesRun: 0,
+    });
   });
 
   it("starts fresh when the file is corrupt", () => {
@@ -150,6 +154,7 @@ describe("saveCompositeFreezeState", () => {
       recoveryIndex: 1,
       lastRecoveryAtMs: 180_000,
       stalledSinceMs: undefined,
+      recoveriesRun: 0,
     });
   });
 });

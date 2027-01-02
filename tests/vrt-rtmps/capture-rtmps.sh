@@ -9,6 +9,9 @@ set -euo pipefail
 project_root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "${project_root}"
 
+# shellcheck source=lib/program-mock.sh
+source "$(dirname "$0")/lib/program-mock.sh"
+
 out_file=${1:-"$(dirname "$0")/capture-rtmps.png"}
 stream_url=${RTMPS_CAPTURE_URL:-rtmps://127.0.0.1:1936/live/stream}
 
@@ -44,6 +47,17 @@ if command -v docker >/dev/null 2>&1 && docker compose ps -q makamujo >/dev/null
     docker compose exec -T makamujo systemctl start makamujo-browser.service 2>/dev/null || true
   fi
 fi
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker is required" >&2
+  exit 1
+fi
+
+# Capture from the frozen local copy of the program page instead of the live
+# site so the title screen is reproducible across external game updates.
+start_program_mock
+trap 'stop_program_mock' EXIT
+set_program_mock_url "${program_mock_url}"
+restart_program_mock_consumers
 
 # OBS may take a while to come up after provisioning. Retry until a real
 # 1280x720 frame is available instead of accepting an empty first frame.
@@ -55,7 +69,7 @@ fi
 # transitional play frame is never compared to the title baseline.
 error_log=$(mktemp)
 prev_frame=$(mktemp --suffix=.png)
-trap 'rm -f "${error_log}" "${prev_frame}"' EXIT
+trap 'stop_program_mock; rm -f "${error_log}" "${prev_frame}"' EXIT
 first_error=''
 attempts=0
 max_attempts=90

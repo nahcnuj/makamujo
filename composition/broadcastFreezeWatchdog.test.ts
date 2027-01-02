@@ -193,13 +193,16 @@ describe("startBroadcastFreezeWatchdog", () => {
     // 2026-12-30 (#1863): 外部の健康チェックは 2〜23 fps の劣化映像を繰り返し
     // 異常と判定していたが、非黒でわずかに動くため watchdog はメニュー静止と
     // みなして回復を差し控えていた。連続した劣化窓を回復の根拠にする。
-    expect(DEGRADED_CYCLES_REQUIRED).toBe(2);
     const options = createWatcherOptions(
-      [degraded, degraded, moving, degraded, degraded],
+      [
+        ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED).fill(degraded),
+        moving,
+        ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED).fill(degraded),
+      ],
       { intervalMs: 5, config: { cyclesRequired: 1, recoveryCooldownMs: 0 } },
     );
     const watchdog = startBroadcastFreezeWatchdog(options);
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < DEGRADED_CYCLES_REQUIRED * 2 + 1; i++) {
       await waitTick();
     }
     watchdog.stop();
@@ -207,15 +210,22 @@ describe("startBroadcastFreezeWatchdog", () => {
     expect(options.recoveries).toEqual(["obs", "obs"]);
   });
 
-  it("does not recover on a single degraded window that recovers on its own", async () => {
-    const options = createWatcherOptions([degraded, moving, moving], {
-      intervalMs: 5,
-      config: { cyclesRequired: 1, recoveryCooldownMs: 0 },
-    });
+  it("does not recover on a brief degraded spell under load that recovers on its own", async () => {
+    // 2027-01-01: 高負荷で 10〜16 fps に落ちる窓が続いても、回復ラングが
+    // フルスタックを再起動するとさらに負荷が上がるループになる。しきい値
+    // 未満の連続なら再起動しない。
+    const options = createWatcherOptions(
+      [
+        ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED - 1).fill(degraded),
+        moving,
+        moving,
+      ],
+      { intervalMs: 5, config: { cyclesRequired: 1, recoveryCooldownMs: 0 } },
+    );
     const watchdog = startBroadcastFreezeWatchdog(options);
-    await waitTick();
-    await waitTick();
-    await waitTick();
+    for (let i = 0; i < DEGRADED_CYCLES_REQUIRED + 1; i++) {
+      await waitTick();
+    }
     watchdog.stop();
 
     expect(options.recoveries).toEqual([]);
@@ -512,12 +522,14 @@ describe("startBroadcastFreezeWatchdog", () => {
         recoveryIndex: 0,
         lastRecoveryAtMs: undefined,
         stalledSinceMs: expect.any(Number),
+        recoveriesRun: 0,
       },
       {
         stillCycles: 2,
         recoveryIndex: 0,
         lastRecoveryAtMs: undefined,
         stalledSinceMs: expect.any(Number),
+        recoveriesRun: 0,
       },
     ]);
   });
@@ -550,6 +562,7 @@ describe("startBroadcastFreezeWatchdog", () => {
       recoveryIndex: 0,
       lastRecoveryAtMs: undefined,
       stalledSinceMs: undefined,
+      recoveriesRun: 0,
     });
   });
 

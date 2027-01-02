@@ -185,10 +185,11 @@
         "screen": 0,
         "show_cursor": false,
         "advanced": true,
-        "cut_top": 40,
-        "cut_left": 1280,
+        "server": ":10",
+        "cut_top": 0,
+        "cut_left": 0,
         "cut_right": 0,
-        "cut_bot": 680
+        "cut_bot": 0
       },
       "mixers": 0,
       "sync": 0,

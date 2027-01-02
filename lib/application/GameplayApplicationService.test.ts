@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { Action, State } from "automated-gameplay-transmitter";
 import { getGameHomeUrl } from "../Agent/games/work.nahcnuj.www/vigilant-fiesta/server";
+import {
+  PLAYER_NAME,
+  PLAYER_NAME_TARGET,
+} from "../Agent/games/work.nahcnuj.www/vigilant-fiesta/solver";
 import { AgentSession } from "./AgentSession";
 import { GameplayApplicationService } from "./GameplayApplicationService";
 
@@ -36,7 +40,7 @@ const startAction = {
   target: { type: "id", id: "btn-start" },
 } as const;
 
-/** Drive the post-open consent sight → 同意する → start sequence. */
+/** Drive the post-open consent sight → 同意する → fill name → start sequence. */
 const advanceThroughConsentAndStart = (
   solve: Solve,
   opened: Action.Action,
@@ -58,10 +62,21 @@ const advanceThroughConsentAndStart = (
     target: { type: "id", id: "consent-accept" },
   });
 
-  const started = solve({
+  const fillName = solve({
     name: "result",
     succeeded: true,
     action: consentClick,
+  });
+  expect(fillName).toEqual({
+    name: "fill",
+    value: PLAYER_NAME,
+    on: PLAYER_NAME_TARGET,
+  });
+
+  const started = solve({
+    name: "result",
+    succeeded: true,
+    action: fillName,
   });
   expect(started).toEqual(startAction);
   return started;

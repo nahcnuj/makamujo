@@ -44,9 +44,9 @@ if [ -z "${DISPLAY:-}" ] && [ -z "$_DISPLAY_EXPLICIT" ]; then
   fi
 fi
 
-# Prefer :10 (makamujo-xvfb) when available and nothing was forced
-if [ -z "$_DISPLAY_EXPLICIT" ] && [ -S /tmp/.X11-unix/X10 ]; then
-  export DISPLAY=:10
+# OBS window lives on :11; the XSHM source captures :10 (scene server setting).
+if [ -z "$_DISPLAY_EXPLICIT" ] && [ -S /tmp/.X11-unix/X11 ]; then
+  export DISPLAY=:11
 fi
 
 if [ -n "${DISPLAY:-}" ] && [ -z "$_XAUTHORITY_EXPLICIT" ]; then
@@ -85,15 +85,8 @@ else
   echo "WARNING: bun not found; skipping the OBS single-instance guard" >&2
 fi
 
-# Keep OBS's own windows (including dialogs that open at the centre of :10)
-# out of the top-right region the Display Capture crops into the broadcast.
-# The guard is best-effort: without bun/xdotool OBS still starts, the watchdog
-# and the single-instance guard above remain the primary defences.
+# OBS window is on :11 and capture is :10, so no window guard is needed.
 _WINDOW_GUARD_PID=''
-if command -v bun >/dev/null 2>&1; then
-  bun "${SCRIPT_PATH}/obs-window-guard.ts" &
-  _WINDOW_GUARD_PID=$!
-fi
 
 _cleanup_window_guard() {
   if [ -n "${_WINDOW_GUARD_PID}" ]; then
@@ -108,7 +101,7 @@ rm -rf \
   "${HOME}/.var/app/com.obsproject.Studio/config/obs-studio/.sentinel" \
   "${OBS_STUDIO}/.sentinel" 2>/dev/null || true
 "${OBS_STUDIO}" \
-    --geometry 1280x560+0+900 \
+    --geometry 1280x720+0+0 \
     --startstreaming \
     --disable-shutdown-check \
     --disable-missing-files-check \
