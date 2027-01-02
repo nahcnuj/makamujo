@@ -83,8 +83,14 @@ export const resolveTitleDwellMs = (
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 };
 
+/**
+ * Frozen VRT capture must not alter the committed RTMPS baseline, so the player
+ * name is left blank there (see tests/vrt-rtmps/capture-rtmps.sh).
+ */
 const isVrtCaptureFrozen = (env: NodeJS.ProcessEnv = process.env): boolean =>
   env.VIGILANT_FIESTA_VRT_FREEZE === "1";
+
+const shouldFillPlayerName = (): boolean => !isVrtCaptureFrozen();
 
 export const States = {
   initialize: (): Extract<GameState, { type: "initialize" }> => ({
@@ -142,12 +148,12 @@ const toStartPhase = (
 const toFillNamePhase = (
   nowMs: number,
 ): Extract<GameState, { type: "initialize" }> =>
-  isVrtCaptureFrozen()
-    ? toStartPhase(nowMs)
-    : {
+  shouldFillPlayerName()
+    ? {
         type: "initialize",
         phase: "fillName",
-      };
+      }
+    : toStartPhase(nowMs);
 
 const pickPlayAction = (): Action.Action => {
   if (isVrtCaptureFrozen()) return Action.noop;
@@ -222,7 +228,7 @@ export function stepInitialize(
       return { state };
     }
     case "fillName": {
-      if (isVrtCaptureFrozen()) {
+      if (!shouldFillPlayerName()) {
         return { state: toStartPhase(nowMs) };
       }
       if (event === undefined) {
@@ -395,7 +401,7 @@ export function stepIdle(
       };
     }
     case "fillName": {
-      if (isVrtCaptureFrozen()) {
+      if (!shouldFillPlayerName()) {
         return {
           state: { type: "idle", phase: "sight", freeTalkUntil: undefined },
           action: Action.noop,

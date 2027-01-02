@@ -764,4 +764,36 @@ describe("vigilant-fiesta solver generator — full play cycle", () => {
       expect(stay.value).toEqual(Action.open(getGameHomeUrl()));
     }
   });
+
+  it("never fills the player name during frozen RTMPS VRT capture", () => {
+    // Same environment as tests/vrt-rtmps/capture-rtmps.sh: keep the committed
+    // baseline unchanged by holding the blank title screen without name input.
+    process.env.VIGILANT_FIESTA_VRT_FREEZE = "1";
+    process.env.VIGILANT_FIESTA_TITLE_DWELL_MS = "120000";
+    const gen = solver({ type: "initialize" });
+    const actions: Action.Action[] = [];
+    // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+    const step = (event?: any) => {
+      const r = event === undefined ? gen.next() : gen.next(event);
+      if (!r.done && r.value) actions.push(r.value as Action.Action);
+      return r;
+    };
+
+    let r = step();
+    expect(r.value).toEqual(Action.open(getGameHomeUrl()));
+    r = step(ok(Action.open(getGameHomeUrl())));
+    expect(r.value).toEqual(Action.noop);
+    r = step(idleAt("title", { consentRequired: true }));
+    expect(r.value).toEqual(Action.clickByElementId("consent-accept"));
+    r = step(ok(Action.clickByElementId("consent-accept")));
+
+    // Repeated title sights, as the real browser loop delivers them.
+    for (let i = 0; i < 3; i++) {
+      expect(r.value).toEqual(Action.noop);
+      r = step(idleAt("title", { consentRequired: false }));
+    }
+    expect(r.value).toEqual(Action.noop);
+    expect(actions.some((a) => a.name === "fill")).toBe(false);
+    expect(actions.some((a) => a.name === "press")).toBe(false);
+  });
 });
