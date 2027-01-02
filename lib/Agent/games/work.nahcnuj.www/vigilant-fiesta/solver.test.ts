@@ -257,6 +257,46 @@ describe("vigilant-fiesta stepInitialize", () => {
     expect(startClick.action).toEqual(Action.clickByElementId("btn-start"));
   });
 
+  it("skips player-name fill and holds title during VRT capture", () => {
+    process.env.VIGILANT_FIESTA_VRT_FREEZE = "1";
+    process.env.VIGILANT_FIESTA_TITLE_DWELL_MS = "120000";
+    const now = 10_000;
+    const afterConsent = stepInitialize(
+      { type: "initialize", phase: "consent" },
+      ok(Action.clickByElementId("consent-accept")),
+      now,
+    );
+    expect(afterConsent.state).toEqual({
+      type: "initialize",
+      phase: "start",
+      dwellUntil: now + 120000,
+    });
+    expect(
+      stepInitialize(
+        { type: "initialize", phase: "start", dwellUntil: now + 120000 },
+        undefined,
+        now + 200000,
+      ),
+    ).toEqual({
+      state: { type: "initialize", phase: "start", dwellUntil: now + 120000 },
+      action: Action.noop,
+    });
+    expect(
+      stepInitialize({ type: "initialize", phase: "fillName" }, undefined, now)
+        .state,
+    ).toEqual({ type: "initialize", phase: "start", dwellUntil: now + 120000 });
+  });
+
+  it("clicks start without filling the name during VRT capture when no dwell is configured", () => {
+    process.env.VIGILANT_FIESTA_VRT_FREEZE = "1";
+    process.env.VIGILANT_FIESTA_TITLE_DWELL_MS = "0";
+    const out = stepInitialize(
+      { type: "initialize", phase: "start" },
+      undefined,
+    );
+    expect(out.action).toEqual(Action.clickByElementId("btn-start"));
+  });
+
   it("enters idle after start click result", () => {
     const out = stepInitialize(
       { type: "initialize", phase: "start" },
@@ -435,6 +475,30 @@ describe("vigilant-fiesta stepIdle", () => {
       idleAt("playing") as any,
     );
     expect(out.action).toEqual(Action.noop);
+  });
+
+  it("skips player-name fill during VRT capture", () => {
+    process.env.VIGILANT_FIESTA_VRT_FREEZE = "1";
+    process.env.VIGILANT_FIESTA_TITLE_DWELL_MS = "0";
+    const out = stepIdle(
+      { type: "idle", phase: "sight" },
+      // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+      idleAt("title") as any,
+    );
+    expect(out.action).toEqual(Action.clickByElementId("btn-start"));
+    expect(out.state).toEqual({ type: "idle", phase: "act" });
+  });
+
+  it("holds title screen during VRT capture when dwell is configured", () => {
+    process.env.VIGILANT_FIESTA_VRT_FREEZE = "1";
+    process.env.VIGILANT_FIESTA_TITLE_DWELL_MS = "120000";
+    const out = stepIdle(
+      { type: "idle", phase: "sight" },
+      // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+      idleAt("title") as any,
+    );
+    expect(out.action).toEqual(Action.noop);
+    expect(out.state).toEqual({ type: "idle", phase: "sight" });
   });
 
   it("returns to sight after act", () => {

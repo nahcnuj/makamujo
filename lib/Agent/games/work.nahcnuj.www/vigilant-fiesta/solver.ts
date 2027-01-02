@@ -139,10 +139,15 @@ const toStartPhase = (
   };
 };
 
-const toFillNamePhase = (): Extract<GameState, { type: "initialize" }> => ({
-  type: "initialize",
-  phase: "fillName",
-});
+const toFillNamePhase = (
+  nowMs: number,
+): Extract<GameState, { type: "initialize" }> =>
+  isVrtCaptureFrozen()
+    ? toStartPhase(nowMs)
+    : {
+        type: "initialize",
+        phase: "fillName",
+      };
 
 const pickPlayAction = (): Action.Action => {
   if (isVrtCaptureFrozen()) return Action.noop;
@@ -204,19 +209,22 @@ export function stepInitialize(
             action: Action.clickByElementId("consent-accept"),
           };
         }
-        return { state: toFillNamePhase() };
+        return { state: toFillNamePhase(nowMs) };
       }
       if (event.name === "result") {
         // Consent click done → fill player name next. On failure stay in consent
         // with no action so the outer loop re-sights before retrying.
         if (event.succeeded) {
-          return { state: toFillNamePhase() };
+          return { state: toFillNamePhase(nowMs) };
         }
         return { state };
       }
       return { state };
     }
     case "fillName": {
+      if (isVrtCaptureFrozen()) {
+        return { state: toStartPhase(nowMs) };
+      }
       if (event === undefined) {
         return { state, action: fillPlayerNameAction() };
       }
@@ -226,6 +234,9 @@ export function stepInitialize(
     case "start": {
       const dwellUntil = state.dwellUntil ?? 0;
       if (nowMs < dwellUntil) {
+        return { state, action: Action.noop };
+      }
+      if (isVrtCaptureFrozen() && resolveTitleDwellMs() > 0) {
         return { state, action: Action.noop };
       }
       if (event === undefined) {
@@ -302,6 +313,18 @@ export function stepIdle(
             action: Action.clickByElementId("consent-accept"),
           };
         }
+        if (isVrtCaptureFrozen()) {
+          if (resolveTitleDwellMs() > 0) {
+            return {
+              state: { type: "idle", phase: "sight" },
+              action: Action.noop,
+            };
+          }
+          return {
+            state: { type: "idle", phase: "act" },
+            action: Action.clickByElementId("btn-start"),
+          };
+        }
         return {
           state: { type: "idle", phase: "fillName" },
           action: fillPlayerNameAction(),
@@ -372,6 +395,12 @@ export function stepIdle(
       };
     }
     case "fillName": {
+      if (isVrtCaptureFrozen()) {
+        return {
+          state: { type: "idle", phase: "sight", freeTalkUntil: undefined },
+          action: Action.noop,
+        };
+      }
       if (event === undefined) {
         return { state, action: fillPlayerNameAction() };
       }
