@@ -121,6 +121,18 @@ describe("automatic start after a server reboot", () => {
   });
 });
 
+describe("CPU budget for the picture pipeline", () => {
+  it("gives the game browser headroom at the same priority as OBS", () => {
+    // 2027-01-02 (#1953): OBS at Nice=-10 / CPUQuota=400% out-ranked the game
+    // browser (Nice=-5 / CPUQuota=100%), so software CEF + encoding starved
+    // the very frames XSHM was capturing.
+    expect(unitDirectives(browserUnit, "CPUQuota")).toContain("200%");
+    expect(unitDirectives(browserUnit, "Nice")).toContain("-10");
+    expect(unitDirectives(obsUnit, "CPUQuota")).toContain("300%");
+    expect(unitDirectives(obsUnit, "Nice")).toContain("-10");
+  });
+});
+
 describe("scheduled external health check", () => {
   const workflow = readFileSync(".github/workflows/stream-health.yml", "utf-8");
 

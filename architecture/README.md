@@ -613,6 +613,13 @@ issue が作られないように `continue-on-error` を使う）。
   引き起こした（#1931）。しきい値を 8 fps へ下げ、さらに実負荷を下げるため
   コメント / 統計ブラウザを 1280x720 + `--disable-gpu` + `--mute-audio` に揃え、
   コメント採取周期を 10 秒へ延ばした。
+  2027-01-02 も :10 が 1280x720 のまま load 15 前後で still / degraded が続いた
+  ため（#1953）、根拠となる実負荷をさらに下げた: ゲームブラウザにも
+  `--disable-gpu` を付け（Xvfb :10 の llvmpipe GPU プロセスを無くす）、OBS の
+  CEF overlay source（`browser_source`）を 30 fps から 10 fps へ絞り、
+  `makamujo-browser.service` を `CPUQuota=200% / Nice=-10`、
+  `makamujo-obs.service` を `CPUQuota=300%` として、絵を生む側が OBS の
+  ソフトウェア合成・エンコードに飢えないようにした。
   測れない窓（広告が流れた、tainted、比較が少なすぎる）は判定できない。
   同じ測定が、対象 `<video>` の media clock（`currentTime`）が窓の間に進んだ
   秒数 `clockAdvancedSeconds` も返す。放映中かはこの前進（

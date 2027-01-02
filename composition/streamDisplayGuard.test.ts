@@ -71,6 +71,27 @@ describe("stream display capture region", () => {
       cutTop + STREAM_DISPLAY_CAPTURE_REGION.height,
     );
   });
+
+  it("throttles the software-rendered CEF overlay below the 30fps game capture", () => {
+    // 2027-01-02 (#1953): a 1280x720 CEF browser_source at 30fps ran a second
+    // full-frame browser + color-key compositing pipeline inside OBS on the
+    // GPU-less VPS. The overlay only shows slow-changing text and stats, so
+    // 10fps keeps the picture identical while cutting OBS CPU by ~2/3.
+    const scene = JSON.parse(
+      readFileSync("obs-studio/basic/scenes/Makamujo.json", "utf8"),
+    ) as {
+      sources: Array<{
+        id?: string;
+        settings?: Record<string, unknown>;
+      }>;
+    };
+    const source = scene.sources.find(
+      (candidate) => candidate.id === "browser_source",
+    );
+    const settings = source?.settings ?? {};
+    expect(settings.fps_custom).toBe(true);
+    expect(Number(settings.fps)).toBe(10);
+  });
 });
 
 describe("planStreamDisplayMoves", () => {

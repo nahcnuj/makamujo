@@ -46,7 +46,10 @@ MemoryAccounting=yes
 MemoryHigh=2G
 MemoryMax=3G
 CPUAccounting=yes
-CPUQuota=400%
+# With CEF overlay source throttled to 10fps and the game browser out of the
+# software GPU process, OBS no longer needs a 4-core ceiling; leaving less
+# headroom to the picture producer caused still/degraded frames (issue #1953).
+CPUQuota=300%
 CPUWeight=1000
 Nice=-10
 TasksMax=1024
