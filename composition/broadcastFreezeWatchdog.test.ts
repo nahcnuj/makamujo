@@ -223,6 +223,39 @@ describe("startBroadcastFreezeWatchdog", () => {
     ).toBe(true);
   });
 
+  it("does not advance the recovery ladder during a long degraded streak", async () => {
+    // Skipping degraded recoveries must also leave the persisted ladder where
+    // it was: when the picture finally collapses to black, recovery still
+    // starts at the gentlest rung (`obs`) instead of jumping straight to
+    // xorg/browser/screen restarts after minutes of skipped recoveries.
+    const blackStill: PictureMotion = {
+      ...still,
+      changedFrames: 0,
+      comparedFrames: 60,
+      clockAdvancedSeconds: 0,
+      sampledFrames: 60,
+      blackFrames: 60,
+    };
+    const options = createWatcherOptions(
+      [
+        ...Array<PictureMotion>(DEGRADED_CYCLES_REQUIRED * 3).fill(degraded),
+        blackStill,
+        blackStill,
+      ],
+      {
+        intervalMs: 5,
+        config: { cyclesRequired: 1, recoveryCooldownMs: 60_000 },
+      },
+    );
+    const watchdog = startBroadcastFreezeWatchdog(options);
+    for (let i = 0; i < DEGRADED_CYCLES_REQUIRED * 3 + 2; i++) {
+      await waitTick();
+    }
+    watchdog.stop();
+
+    expect(options.recoveries).toEqual(["obs"]);
+  });
+
   it("does not recover on a brief degraded spell under load that recovers on its own", async () => {
     // 2027-01-01: 高負荷で 10〜16 fps に落ちる窓が続いても、回復ラングが
     // フルスタックを再起動するとさらに負荷が上がるループになる。しきい値

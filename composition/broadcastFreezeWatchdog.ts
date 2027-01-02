@@ -114,18 +114,17 @@ export const DEFAULT_ANOMALY_ALERT_REPEAT_MS =
   ANOMALY_ALERT_DEFAULT_CONFIG.alertRepeatMs;
 
 /**
- * 劣化した（非黒でゆっくり動く）映像を何窓連続で見たら回復ラングを打つか。
+ * 劣化した（非黒でゆっくり動く）映像がこの窓数連続したら警告ログを出す。
  *
- * 真っ黒 / フレーム未描画は 1 窓で明確な故障として扱うが、動きの遅い
- * 非黒映像はプレイヤーの一時的なリバッファやホストの高負荷でも起こりうる。
- * 2026-12-30 の #1863 では劣化がほぼ終日続いて最終的に黒画面へ落ちたため
- * 回復の根拠にする必要があるが、2027-01-01 正午以降は load 18-25 で
- * 10〜16 fps の「動いているのに遅い」絵が繰り返し still/degraded と判定され、
- * 最深ラングが screen / browser / OBS を再起動するたびにコメント用 Chromium
- * と配信ページの再オープンが負荷をさらに上げるループになった（再起動 60 回、
- * 再読込 111 回）。単発の負荷スパイクでフルスタック再起動しないよう、
- * 12 窓（20 秒周期なら約 4 分）連続で劣化が続いたときだけ回復へ進む。
- * 外部の 15 分周期よりは十分早く、長時間の劣化は逃さない。
+ * 2026-12-30 の #1863 では劣化が続いた末に黒画面へ落ちたため、2027-01-01 は
+ * 連続劣化を回復ラングの根拠にしていた。しかし GPU の無い VPS では load
+ * 18-25 の CPU 飢餓そのものが 10〜16 fps の劣化映像を生み、回復のために
+ * OBS / Xorg / ブラウザ / 配信サーバを再起動するたびに Chromium と配信ページ
+ * の再オープンがさらに負荷を上げる正のフィードバックになった（#1931:
+ * 再起動 60 回・再読込 111 回、#1956: 96 回・161 回で still 判定が継続）。
+ * いまは劣化ストリークを回復の根拠にせず、この間隔で状況を警告するだけに
+ * 留める。真っ黒 / 0 fps / 再生無応答といった明確な故障は従来どおり 1 窓で
+ * 回復ラングを昇格させる。
  */
 export const DEGRADED_CYCLES_REQUIRED = 12;
 
@@ -648,33 +647,22 @@ export const startBroadcastFreezeWatchdog = (
         );
       }
       if (decision.action !== undefined) {
-        if (degradedStreak) {
-          // A degraded (slow, non-black, moving) picture is usually CPU
-          // starvation, not a wedged component. Restarting OBS/xorg/browser
-          // adds load and caused restart loops (2027-01-01/02: 96 restarts,
-          // 161 reloads). Log and back off instead; true freezes (black/0fps/
-          // unresponsive) still climb the full ladder below.
-          log.warn(
-            `[WARN] the delivered picture is degraded (slow under load) for ${consecutiveDegradedCycles} windows; skipping recovery "${decision.action}" to avoid a restart loop`,
+        const stalledForSeconds =
+          state.stalledSinceMs === undefined
+            ? 0
+            : Math.max(0, Math.round((nowMs - state.stalledSinceMs) / 1000));
+        log.warn(
+          `[WARN] the delivered picture has been still for ${stalledForSeconds}s; recovering with "${decision.action}"`,
+        );
+        try {
+          await recover(decision.action);
+          consecutiveRecoveryFailures = 0;
+        } catch (error) {
+          consecutiveRecoveryFailures += 1;
+          log.error(
+            `[ERROR] recovery "${decision.action}" failed (${consecutiveRecoveryFailures} consecutive failure(s)):`,
+            error instanceof Error ? error.message : String(error),
           );
-        } else {
-          const stalledForSeconds =
-            state.stalledSinceMs === undefined
-              ? 0
-              : Math.max(0, Math.round((nowMs - state.stalledSinceMs) / 1000));
-          log.warn(
-            `[WARN] the delivered picture has been still for ${stalledForSeconds}s; recovering with "${decision.action}"`,
-          );
-          try {
-            await recover(decision.action);
-            consecutiveRecoveryFailures = 0;
-          } catch (error) {
-            consecutiveRecoveryFailures += 1;
-            log.error(
-              `[ERROR] recovery "${decision.action}" failed (${consecutiveRecoveryFailures} consecutive failure(s)):`,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
         }
       }
       if (
