@@ -34,6 +34,7 @@ import {
   isNiconamaCommentSourceEnabled,
   startNiconamaCommentSource,
 } from "./composition/niconamaCommentSource";
+import { createProgramOperationWiring } from "./composition/programOperationWiring";
 import { createSignInViewer } from "./composition/signInViewer";
 import { startWatchPageStatisticsSource } from "./composition/watchPageStatisticsSource";
 import { startConsoleServer } from "./console/index";
@@ -202,6 +203,12 @@ const persistStreamBaseline = (): void => {
   saveStreamBaseline(streamBaselinePath, streamBaseline);
 };
 
+const programOperationWiring = createProgramOperationWiring({
+  notify: createWebhookNotifier({
+    url: process.env.MAKAMUJO_HEALTH_WEBHOOK_URL,
+  }),
+});
+
 const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
   onBaselineChange: (baseline) => {
     streamBaseline = {
@@ -213,6 +220,7 @@ const streamer = MakaMujo.fromBaseline(initialStreamBaseline, model, tts, {
     };
     persistStreamBaseline();
   },
+  programOperationsPolicy: programOperationWiring.policy,
 });
 
 // Provide an in-memory fallback agent synchronously so the rest of the
@@ -249,6 +257,10 @@ const broadcastCurrentPayloadLocal = (logContext: string) =>
     wsClients,
   );
 
+programOperationWiring.bindPublish(() => {
+  broadcastCurrentPayloadLocal("onProgramOperation");
+});
+
 const getCurrentStreamPayload = () => {
   return assemblePublishedPayload({
     lastPublished: mergeWatchPageProgramInfo(
@@ -273,6 +285,7 @@ const getCurrentStreamPayload = () => {
     speechState: agent.getSpeech(),
     history: generatedSpeechHistory,
     historySseSize: GENERATED_SPEECH_HISTORY_SSE_SIZE,
+    programOperation: streamer.getProgramOperationsSnapshot().announcement,
   });
 };
 
@@ -510,6 +523,46 @@ const apiApp = new Hono()
       );
       return Response.json({}, { status: 500 });
     }
+  })
+  .get("/api/program-operations", () => {
+    return Response.json(streamer.getProgramOperationsSnapshot());
+  })
+  .post("/api/program-operations/:id/approve", async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      // no body is fine
+    }
+    const gate = (body as { gate?: unknown })?.gate;
+    if (gate !== "plan" && gate !== "announcement" && gate !== "report") {
+      return Response.json(
+        { ok: false, error: "invalid gate" },
+        { status: 400 },
+      );
+    }
+    const ok = await streamer.approveProgramOperation(c.req.param("id"), gate);
+    if (ok) {
+      broadcastCurrentPayloadLocal("onProgramOperationApprove");
+    }
+    return Response.json({ ok });
+  })
+  .post("/api/program-operations/:id/cancel", async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      // no body is fine
+    }
+    const note = (body as { note?: unknown })?.note;
+    const ok = await streamer.cancelProgramOperation(
+      c.req.param("id"),
+      typeof note === "string" && note.length > 0 ? note : undefined,
+    );
+    if (ok) {
+      broadcastCurrentPayloadLocal("onProgramOperationCancel");
+    }
+    return Response.json({ ok });
   });
 
 type WsData = { label: string };
@@ -832,6 +885,9 @@ try {
 
 // Use a classic repeating timer (composition/idleSpeechTimer) for idle speech.
 startIdleSpeechTimer(streamer, 1_000);
+
+// Agent-led program operation: schedule-driven tick. The agent owns the decisions.
+streamer.startProgramOperationTick();
 
 // 統計（視聴者数 / コメント数 / ニコニコ広告ポイント / ギフトポイント）を配信ページの
 // 描画済み画面から読む。配線は composition/watchPageStatisticsSource.ts にあり、

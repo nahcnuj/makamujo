@@ -58,7 +58,7 @@ mock.module("./games/server", () => ({
 // mock.module はプロセス全体に効いて、このファイルが終わっても解除されない。
 // 差し替えはこのファイル内の MakaMujo を動かすためだけのものなので、末尾で
 // 本物のゲームレジストリを再登録する。これをしないと、このファイルより後に
-// 走るテスト（`GameplayApplicationService.test.ts` など）が差し替え後の
+// 走るテスト（`gameplay.test.ts` など）が差し替え後の
 // solver を掴んで、最初の action がいつまでも noop になる。
 afterAll(() => {
   mock.module("./games/server", () => ({
@@ -1081,6 +1081,25 @@ describe("VigilantFiesta game commentary", () => {
     }
     expect(heard).toEqual([]);
     expect(speech).not.toHaveBeenCalled();
+  });
+
+  it("enriches sight with exact rational best scores", () => {
+    const agent = new MakaMujo(stubTalkModel, stubTts);
+
+    agent.play("VigilantFiesta");
+    mockCapturedIpcCallback?.({
+      name: "idle",
+      url: "https://www.nahcnuj.work/vigilant-fiesta/",
+      state: {
+        screen: "playing",
+        score: 1 / 3,
+        scoreRational: "1/3",
+        level: 1,
+      },
+    });
+
+    expect(agent.playing?.state.sessionBest).toBe("1/3");
+    expect(agent.playing?.state.allTimeBest).toBeDefined();
   });
 });
 
