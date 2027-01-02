@@ -25,13 +25,27 @@ case "${stream_url}" in
     ;;
 esac
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "ffmpeg is required" >&2
-  exit 1
-fi
-if ! command -v ffprobe >/dev/null 2>&1; then
-  echo "ffprobe is required" >&2
-  exit 1
+for required_command in ffmpeg ffprobe; do
+  if ! command -v "${required_command}" >/dev/null 2>&1; then
+    echo "${required_command} is required" >&2
+    exit 1
+  fi
+done
+
+# When running against the reproduced compose stack, restart the game browser so
+# this case captures the deterministic title screen (its committed baseline),
+# not a play/transition frame that may already be on air.
+if command -v docker >/dev/null 2>&1 && docker compose ps -q makamujo >/dev/null 2>&1; then
+  if [ -n "$(docker compose ps -q makamujo 2>/dev/null || true)" ]; then
+    docker compose exec -T makamujo systemctl set-environment \
+      VIGILANT_FIESTA_TITLE_DWELL_MS=120000 GAME_ACTIVITY_TIMEOUT_MS=7200000 \
+      VIGILANT_FIESTA_VRT_FREEZE=1 2>/dev/null || true
+    docker compose exec -T makamujo systemctl stop makamujo-browser.service 2>/dev/null || true
+    docker compose exec -T makamujo sh -c \
+      'find /tmp -mindepth 1 -maxdepth 1 -type d -name "makamujo-game-*" -exec rm -rf -- {} +' 2>/dev/null || true
+    docker compose exec -T makamujo systemctl restart makamujo-screen.service 2>/dev/null || true
+    docker compose exec -T makamujo systemctl start makamujo-browser.service 2>/dev/null || true
+  fi
 fi
 if ! command -v docker >/dev/null 2>&1; then
   echo "docker is required" >&2
@@ -50,12 +64,17 @@ restart_program_mock_consumers
 # The reproduced overlay is animated, so also require two consecutive
 # 1280x720 frames to be nearly identical before accepting one. This skips
 # transitional frames that would otherwise make the SSIM comparison flaky.
+# The expected frame is the title screen (green start button visible). If the
+# game has already moved to the play screen, keep waiting so a stale or
+# transitional play frame is never compared to the title baseline.
 error_log=$(mktemp)
 prev_frame=$(mktemp --suffix=.png)
 trap 'stop_program_mock; rm -f "${error_log}" "${prev_frame}"' EXIT
 first_error=''
 attempts=0
 max_attempts=90
+min_stable_ssim=0.95
+min_title_button_luma=35
 while [ "${attempts}" -lt "${max_attempts}" ]; do
   rm -f "${out_file}"
   if ffmpeg -hide_banner -loglevel error -nostdin -y \
@@ -72,6 +91,18 @@ while [ "${attempts}" -lt "${max_attempts}" ]; do
         sleep 2
         continue
       fi
+      title_luma=$(ffmpeg -hide_banner -nostdin -i "${out_file}" \
+        -vf "crop=400:20:320:330,geq=r='255*gt(g(X,Y)-r(X,Y),10)*gt(g(X,Y)-b(X,Y),5)':g='255*gt(g(X,Y)-r(X,Y),10)*gt(g(X,Y)-b(X,Y),5)':b='255*gt(g(X,Y)-r(X,Y),10)*gt(g(X,Y)-b(X,Y),5)',signalstats,metadata=print" \
+        -f null - 2>&1 | sed -n 's/.*YAVG=\([0-9.]*\).*/\1/p' | tail -n 1 || true)
+      # Reject play/transition frames: the title screen's start button must be
+      # visible (this case's baseline is the title screen).
+      if [ -z "${title_luma}" ] || awk -v luma="${title_luma}" -v minimum="${min_title_button_luma}" 'BEGIN { exit !(luma < minimum) }'; then
+        echo "Title button not visible (title YAVG=${title_luma:-unknown}), waiting for title screen" >&2
+        rm -f "${out_file}"
+        attempts=$((attempts + 1))
+        sleep 2
+        continue
+      fi
       if [ -s "${prev_frame}" ]; then
         if cmp -s "${prev_frame}" "${out_file}"; then
           echo "Captured RTMPS frame to ${out_file}"
@@ -82,7 +113,7 @@ while [ "${attempts}" -lt "${max_attempts}" ]; do
             -lavfi '[0:v][1:v]ssim' -f null - >/dev/null 2>"${ssim_log}"; then
           score=$(grep -o 'All:[0-9.]*' "${ssim_log}" | tail -n 1 | cut -d: -f2 || true)
           rm -f "${ssim_log}"
-          if [ -n "${score}" ] && awk -v score="${score}" 'BEGIN { exit !(score >= 0.95) }'; then
+          if [ -n "${score}" ] && awk -v score="${score}" -v minimum="${min_stable_ssim}" 'BEGIN { exit !(score >= minimum) }'; then
             echo "Captured RTMPS frame to ${out_file}"
             exit 0
           fi
@@ -95,7 +126,7 @@ while [ "${attempts}" -lt "${max_attempts}" ]; do
       echo "Unexpected captured frame size: ${dimensions}" >&2
     fi
   elif [ -z "${first_error}" ] && [ -s "${error_log}" ]; then
-    first_error=$(<"${error_log}")
+    first_error=$(cat "${error_log}")
   fi
   attempts=$((attempts + 1))
   sleep 2

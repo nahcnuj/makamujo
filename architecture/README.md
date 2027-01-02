@@ -18,6 +18,7 @@
 | `legacy` vs `main`                                               | orphan main の差分整理と取り込み方針は本 README の実装マップで追跡する（個別文書は持たない）                                                                                                           |
 | [legacy-vs-main-integration.md](./legacy-vs-main-integration.md) | **`legacy` vs `main` 差分整理と取り込み方針**（orphan main、port 済み/未着手）                                                                                                                         |
 | [markov-cli.md](./markov-cli.md)                                 | **markov CLI**（`tools/markov/`）。git `parse-options` と同じ「1 コマンド 1 ファイル、そのコマンドのオプション表だけ解析する」形。表は `--help` の出力（[表の確認方法](./markov-cli.md#表の確認方法)） |
+| [立ち絵の Live2D 連携](#立ち絵の-live2d-連携)                    | 音声（発話状態）駆動の Live2D 標準パラメータ生成と、モデル未配置時の PNG 立ち絵アニメーション / VTube Studio 接続                                                                                      |
 
 ## 読み方（実装エージェント向け）
 
@@ -905,6 +906,54 @@ issue が作られないように `continue-on-error` を使う）。
 | `OBS_SINGLE_INSTANCE_RECLAIM_GRACE_MS`       | `5000`   | reclaim で TERM から KILL へ進む猶予                |
 | `OBS_RECLAIM_STALE_INSTANCE`                 | （unit） | `1` のとき残骸を終了させて起動を奪う                |
 
+## 立ち絵の Live2D 連携
+
+配信画面の立ち絵を、カメラ・顔トラッキングなしで動かす契約。
+Live2D モデルはまだ入手していないため、**モデル未配置でも動く土台**を先に用意し、
+モデル追加時はカメラ・顔トラッキングなしでそのままパラメータを流せるようにする。
+
+### パラメータ生成（モデル非依存）
+
+`src/components/live2d/parameters.ts` が純関数で Live2D / Cubism 標準パラメータを
+生成する。入力は `elapsedMs` と `speaking`（`!silent && speechLines.length > 0`）
+だけで、TTS の発話状態をそのまま口パクへ変換する。
+
+| パラメータ ID                     | 動き                                    |
+| --------------------------------- | --------------------------------------- |
+| `ParamMouthOpenY`                 | 発話中の音節風の開閉（沈黙時は常に 0）  |
+| `ParamEyeLOpen` / `ParamEyeROpen` | 約 4.2 秒周期の短いまばたき（0 = 閉眼） |
+| `ParamAngleX` / `ParamAngleY`     | 呼吸・首の揺れ・発話時の軽い縦揺れ      |
+| `ParamBodyAngleZ`                 | 体の緩やかな横揺れ                      |
+
+`computeCharacterParameters` → `toCubismParameters` が Cubism / VTube Studio 向けの
+値を作り、同じ値を `parametersToCssTransform` が PNG 立ち絵へ落とし込む
+（±3px / ±2deg / ±0.6% に制限し、RTMPS VRT の静止判定・SSIM を崩さない）。
+`prefers-reduced-motion: reduce` のときはアニメーションを止める。
+
+### モデル配置後の接続（Debian）
+
+VTube Studio は Debian ネイティブ版が無く、Proton 経由の公式サポート外である。
+そのため配信画面（Chromium）側から VTube Studio WebSocket API v1 へ接続し、
+`SetModelParameterRequest` で上記パラメータを送る。顔認識（OpenSeeFace 等）も
+カメラも不要で、OBS は Xvfb 上の配信画面をそのまま取り込むためクロマキー設定も不要。
+
+- 有効化: `LIVE2D_VTS_WS_URL`（例 `ws://127.0.0.1:8001`）を `makamujo-screen.service`
+  の環境へ設定する。`Bun.build` の `define` でブラウザバンドルへ埋め込む。
+- 初回接続のみ VTube Studio 側でプラグイン承認（`MakaMujo Live2D Bridge` /
+  `nahcnuj`）が必要。返却された `authenticationToken` は `localStorage`
+  （`makamujo.live2d.vtsToken`）へ保存して再接続に使う。
+- 送信は 30Hz 上限（`VTS_MIN_SEND_INTERVAL_MS`）。ソケット切断・未認証・
+  未設定は警告ログにとどめ、PNG 立ち絵のアニメーションを継続する。
+
+### モデル作成時の制約
+
+Cubism Editor **FREE** 版で書き出す場合、AI 生成データをそのまま使うと上限を
+超えやすい。アートメッシュ 100 / デフォーマ 50 / パーツ 30 / パラメータ 30 /
+テクスチャ 2048px・1 枚以内に削減・統合して `.moc3` を書き出す。
+PRO 版トライアルで上限超えのデータを編集すると期間終了後に保存できなくなるため、
+最初から FREE 版の範囲で調整する。上記 6 パラメータに対応するディフォーマと
+口・目のパーツを最低限用意すれば、カメラなしで発話連動が動く。
+
 ## 実装マップ
 
 | 領域                                      | パス                                                                                                                                                                                                                                                         | 状態                        |
@@ -922,6 +971,7 @@ issue が作られないように `continue-on-error` を使う）。
 | systemd / make install（main から port）  | `Makefile`, `etc/systemd/`                                                                                                                                                                                                                                   | 済                          |
 | Outer console WS bridge                   | `composition/consoleOuterWebSocket.ts`                                                                                                                                                                                                                       | 済                          |
 | Console UI                                | `console/src/AgentStatus/`                                                                                                                                                                                                                                   | ファサード維持              |
+| 立ち絵の Live2D 連携                      | `src/components/live2d/parameters.ts`, `src/components/live2d/vtubeStudio.ts`, `src/components/CharacterSprite.tsx`                                                                                                                                          | 済（モデル待ち）            |
 
 ## 関連
 

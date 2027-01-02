@@ -84,7 +84,7 @@ import { compileTailwindCss, createCssResponse } from "./lib/tailwind";
 import type { SpeechHistoryEntry } from "./routes/api/speech-history";
 import * as speechHistoryRoute from "./routes/api/speech-history";
 import * as index from "./routes/index";
-import { handleCatchAll } from "./src/frontendServer";
+import { frontendDefine, handleCatchAll } from "./src/frontendServer";
 
 let runtimeCleanedUp = false;
 
@@ -543,6 +543,7 @@ async function buildMainFrontend() {
     splitting: true,
     target: "browser",
     minify: process.env.NODE_ENV === "production",
+    define: frontendDefine(),
     // Redirect React imports to hono/jsx/dom so AGT components share the
     // same JSX runtime as the app's own hono/jsx/dom code.
     // This is safe because the AGT components used in this codebase (Box,
