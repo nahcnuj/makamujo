@@ -9,6 +9,9 @@ set -euo pipefail
 project_root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "${project_root}"
 
+# shellcheck source=lib/program-mock.sh
+source "$(dirname "$0")/lib/program-mock.sh"
+
 out_file=${1:-"$(dirname "$0")/capture-rtmps.png"}
 stream_url=${RTMPS_CAPTURE_URL:-rtmps://127.0.0.1:1936/live/stream}
 
@@ -30,6 +33,17 @@ if ! command -v ffprobe >/dev/null 2>&1; then
   echo "ffprobe is required" >&2
   exit 1
 fi
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker is required" >&2
+  exit 1
+fi
+
+# Capture from the frozen local copy of the program page instead of the live
+# site so the title screen is reproducible across external game updates.
+start_program_mock
+trap 'stop_program_mock' EXIT
+set_program_mock_url "${program_mock_url}"
+restart_program_mock_consumers
 
 # OBS may take a while to come up after provisioning. Retry until a real
 # 1280x720 frame is available instead of accepting an empty first frame.
@@ -38,7 +52,7 @@ fi
 # transitional frames that would otherwise make the SSIM comparison flaky.
 error_log=$(mktemp)
 prev_frame=$(mktemp --suffix=.png)
-trap 'rm -f "${error_log}" "${prev_frame}"' EXIT
+trap 'stop_program_mock; rm -f "${error_log}" "${prev_frame}"' EXIT
 first_error=''
 attempts=0
 max_attempts=90
@@ -50,7 +64,19 @@ while [ "${attempts}" -lt "${max_attempts}" ]; do
     dimensions=$(ffprobe -v error -select_streams v:0 \
       -show_entries stream=width,height -of csv=s=x:p=0 "${out_file}")
     if [ "${dimensions}" = "1280x720" ]; then
+      ymax=$(ffmpeg -hide_banner -nostdin -i "${out_file}" -vf "signalstats,metadata=print" -f null - 2>&1 | sed -n 's/.*YMAX=\([0-9.]*\).*/\1/p' | tail -n 1 || true)
+      if [ -z "${ymax}" ] || awk -v y="${ymax}" 'BEGIN { exit !(y < 50) }'; then
+        echo "Frame too dark (YMAX=${ymax:-unknown}), waiting for content" >&2
+        rm -f "${out_file}"
+        attempts=$((attempts + 1))
+        sleep 2
+        continue
+      fi
       if [ -s "${prev_frame}" ]; then
+        if cmp -s "${prev_frame}" "${out_file}"; then
+          echo "Captured RTMPS frame to ${out_file}"
+          exit 0
+        fi
         ssim_log=$(mktemp)
         if ffmpeg -hide_banner -nostdin -i "${prev_frame}" -i "${out_file}" \
             -lavfi '[0:v][1:v]ssim' -f null - >/dev/null 2>"${ssim_log}"; then
