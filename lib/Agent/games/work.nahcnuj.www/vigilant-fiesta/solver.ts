@@ -83,12 +83,28 @@ export const resolveTitleDwellMs = (
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 };
 
+const readProc1Env = (key: string): string | undefined => {
+  try {
+    // Docker `environment:` is visible to PID 1; fall back to it so VRT freeze
+    // still works when the systemd unit does not PassEnvironment the variable.
+    const raw = require("node:fs").readFileSync("/proc/1/environ");
+    for (const entry of raw.toString("utf8").split("\0")) {
+      const eq = entry.indexOf("=");
+      if (eq > 0 && entry.slice(0, eq) === key) return entry.slice(eq + 1);
+    }
+  } catch {
+    // Not available outside Linux containers.
+  }
+  return undefined;
+};
+
 /**
  * Frozen VRT capture must not alter the committed RTMPS baseline, so the player
  * name is left blank there (see tests/vrt-rtmps/capture-rtmps.sh).
  */
 const isVrtCaptureFrozen = (env: NodeJS.ProcessEnv = process.env): boolean =>
-  env.VIGILANT_FIESTA_VRT_FREEZE === "1";
+  (env.VIGILANT_FIESTA_VRT_FREEZE ??
+    readProc1Env("VIGILANT_FIESTA_VRT_FREEZE")) === "1";
 
 const shouldFillPlayerName = (): boolean => !isVrtCaptureFrozen();
 
