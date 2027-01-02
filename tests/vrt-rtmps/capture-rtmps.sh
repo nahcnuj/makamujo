@@ -42,17 +42,6 @@ fi
 # site so the title screen is reproducible across external game updates.
 start_program_mock
 trap 'stop_program_mock' EXIT
-
-# Hold the title screen and freeze play so this case keeps the committed
-# baseline unchanged (the owner requested no baseline update for the player-name
-# feature). With VRT freeze enabled the solver skips filling the player name and
-# leaves the title screen blank, matching tests/vrt-rtmps/baseline/capture-rtmps.png.
-if [ -n "$(docker compose ps -q makamujo 2>/dev/null || true)" ]; then
-  docker compose exec -T makamujo systemctl set-environment \
-    VIGILANT_FIESTA_TITLE_DWELL_MS=120000 GAME_ACTIVITY_TIMEOUT_MS=7200000 \
-    VIGILANT_FIESTA_VRT_FREEZE=1 2>/dev/null || true
-fi
-
 set_program_mock_url "${program_mock_url}"
 restart_program_mock_consumers
 
