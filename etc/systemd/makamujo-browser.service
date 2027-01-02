@@ -33,9 +33,12 @@ MemoryAccounting=yes
 MemoryHigh=1G
 MemoryMax=1.5G
 CPUAccounting=yes
-CPUQuota=100%
+# The game browser produces every frame OBS captures. On the GPU-less VPS it
+# must not be capped to one core or out-ranked by OBS's software rendering
+# (2027-01-02: load ~15 with a still/degraded picture, issue #1953).
+CPUQuota=200%
 CPUWeight=100
-Nice=-5
+Nice=-10
 TasksMax=512
 
 [Install]

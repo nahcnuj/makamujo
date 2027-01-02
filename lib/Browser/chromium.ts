@@ -517,6 +517,36 @@ export const GAME_BROWSER_ANTI_THROTTLE_FLAGS = [
   "--disable-renderer-backgrounding",
 ] as const;
 
+/**
+ * Remove Chromium's GPU process from the game browser on the GPU-less VPS.
+ *
+ * Xvfb :10 still advertises GLX backed by llvmpipe, so without `--disable-gpu`
+ * the game browser starts a software GL compositing process that competes with
+ * OBS's software rendering and x264 encoder (2027-01-02: load ~15 with a
+ * still/degraded picture). The board is canvas 2D, and every other Chromium in
+ * this stack (comment, statistics, overlay, reservation) already passes
+ * `--disable-gpu`; the game browser was the only one left out.
+ */
+export const GAME_BROWSER_SOFTWARE_RENDERING_FLAGS = ["--disable-gpu"] as const;
+
+/** Build the game `--app` window's Chromium flags from its viewport and URL. */
+export const buildGameBrowserLaunchArgs = (
+  viewport: ViewportSize,
+  gameHomeUrl: string,
+): string[] => [
+  "--hide-scrollbars",
+  `--window-size=${viewport.width},${viewport.height}`,
+  "--window-position=0,0",
+  "--disable-features=Translate,TranslateUI,TranslateScript,OptimizationHints",
+  "--disable-translate",
+  "--lang=ja",
+  "--no-sandbox",
+  "--disable-dev-shm-usage",
+  ...GAME_BROWSER_SOFTWARE_RENDERING_FLAGS,
+  ...GAME_BROWSER_ANTI_THROTTLE_FLAGS,
+  `--app=${gameHomeUrl}`,
+];
+
 export const GAME_SCREEN_ZOOM = "1.25" as const;
 export const GAME_SCREEN_ZOOM_FACTOR = 1.25 as const;
 
@@ -734,18 +764,7 @@ export const create = async (
     viewport,
     extraHTTPHeaders: { "Accept-Language": "ja" },
     executablePath: effectiveExecutablePath,
-    args: [
-      "--hide-scrollbars",
-      `--window-size=${viewport.width},${viewport.height}`,
-      "--window-position=0,0",
-      "--disable-features=Translate,TranslateUI,TranslateScript,OptimizationHints",
-      "--disable-translate",
-      "--lang=ja",
-      "--no-sandbox",
-      "--disable-dev-shm-usage",
-      ...GAME_BROWSER_ANTI_THROTTLE_FLAGS,
-      `--app=${gameHomeUrl}`,
-    ],
+    args: buildGameBrowserLaunchArgs(viewport, gameHomeUrl),
   };
 
   // Drop undefined executablePath for Playwright

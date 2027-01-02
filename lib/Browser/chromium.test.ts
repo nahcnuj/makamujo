@@ -7,6 +7,7 @@ import {
   applyGameScreenZoom,
   type BroadcastLayoutOptions,
   buildBroadcastLayoutCss,
+  buildGameBrowserLaunchArgs,
   chromiumProfileOwnerPid,
   cleanupChromiumLockFiles,
   createClickByElementId,
@@ -506,5 +507,23 @@ describe("applyGameScreenZoom default", () => {
     };
     await applyGameScreenZoom(page);
     expect(received?.zoom).toBe(1);
+  });
+});
+
+describe("buildGameBrowserLaunchArgs", () => {
+  it("disables the software GPU process that competes with OBS on the GPU-less VPS", () => {
+    // 2027-01-02 (#1953): the game browser was the only Chromium without
+    // --disable-gpu, so its llvmpipe GPU process added load on top of OBS's
+    // software rendering and starved the picture source.
+    const args = buildGameBrowserLaunchArgs(
+      { width: 1280, height: 720 },
+      HOME_URL,
+    );
+    expect(args).toContain("--disable-gpu");
+    expect(args).toContain("--window-size=1280,720");
+    expect(args).toContain("--disable-background-timer-throttling");
+    expect(args).toContain("--disable-backgrounding-occluded-windows");
+    expect(args).toContain("--disable-renderer-backgrounding");
+    expect(args).toContain(`--app=${HOME_URL}`);
   });
 });
