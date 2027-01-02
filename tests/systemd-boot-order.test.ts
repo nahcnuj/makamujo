@@ -15,6 +15,31 @@ const browserUnit = readFileSync(
   "utf-8",
 );
 const obsUnit = readFileSync("etc/systemd/makamujo-obs.service", "utf-8");
+const desktopPlaybook = readFileSync(
+  "ansible/playbooks/0_desktop.yml",
+  "utf-8",
+);
+
+/** Extract the systemd unit embedded in an Ansible `content: |` block. */
+const embeddedUnit = (playbook: string, taskName: string): string => {
+  const taskIndex = playbook.indexOf(`- name: ${taskName}`);
+  const contentIndex = playbook.indexOf("content: |", taskIndex);
+  const lines = playbook
+    .slice(contentIndex + "content: |".length)
+    .replace(/^\n/, "")
+    .split("\n");
+  const unitLines: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("          ")) {
+      unitLines.push(line.slice(10));
+    } else if (line.trim() === "" && unitLines.length > 0) {
+      unitLines.push("");
+    } else {
+      break;
+    }
+  }
+  return unitLines.join("\n");
+};
 
 describe("automatic start after a server reboot", () => {
   it("enables every app unit at boot independently of the bundle unit", () => {
@@ -72,10 +97,6 @@ describe("automatic start after a server reboot", () => {
       "etc/systemd/makamujo-pipewire.service",
       "utf-8",
     );
-    const desktopPlaybook = readFileSync(
-      "ansible/playbooks/0_desktop.yml",
-      "utf-8",
-    );
     for (const unit of [pipewireUnit, desktopPlaybook]) {
       expect(unitDirectives(unit, "StartLimitIntervalSec")).toContain("0");
       expect(unitDirectives(unit, "StartLimitBurst")).toEqual([]);
@@ -130,6 +151,47 @@ describe("CPU budget for the picture pipeline", () => {
     expect(unitDirectives(browserUnit, "Nice")).toContain("-10");
     expect(unitDirectives(obsUnit, "CPUQuota")).toContain("300%");
     expect(unitDirectives(obsUnit, "Nice")).toContain("-10");
+  });
+
+  it("balances cgroup CPUWeight, not just Nice, between the browser and OBS", () => {
+    // 2027-01-02 (#1958): #1955 equalized Nice=-10 but left the browser at the
+    // default CPUWeight=100 against OBS's CPUWeight=1000. Under CPU saturation
+    // cgroup v2 splits CPU by weight, so OBS still took 10x the browser's CPU
+    // and the picture starved to 0 fps while audio and the media clock ran.
+    const browserWeight = unitDirectives(browserUnit, "CPUWeight");
+    const obsWeight = unitDirectives(obsUnit, "CPUWeight");
+    expect(browserWeight).toEqual(["1000"]);
+    expect(obsWeight).toEqual(["1000"]);
+  });
+
+  it("prioritizes the :10 X server that answers OBS's blocking XSHM capture", () => {
+    // OBS's xshm_video_tick waits synchronously on xcb_shm_get_image_reply;
+    // a Nice=0 / CPUWeight=100 Xvfb loses to both Nice=-10 consumers and can
+    // stall the entire composite (issue #1958).
+    const xvfb = embeddedUnit(
+      desktopPlaybook,
+      "Install makamujo Xvfb unit (:10 1280x720)",
+    );
+    expect(unitDirectives(xvfb, "CPUAccounting")).toContain("yes");
+    expect(unitDirectives(xvfb, "CPUWeight")).toEqual(
+      unitDirectives(browserUnit, "CPUWeight"),
+    );
+    expect(unitDirectives(xvfb, "Nice")).toEqual(
+      unitDirectives(browserUnit, "Nice"),
+    );
+
+    // x11vnc polls :10 even without a viewer; monitoring must never out-rank
+    // the display, browser or encoder.
+    const x11vnc = embeddedUnit(
+      desktopPlaybook,
+      "Install makamujo x11vnc unit (share :10 on localhost:5900)",
+    );
+    expect(Number(unitDirectives(x11vnc, "CPUWeight")[0])).toBeLessThan(
+      Number(unitDirectives(xvfb, "CPUWeight")[0]),
+    );
+    expect(Number(unitDirectives(x11vnc, "Nice")[0])).toBeGreaterThan(
+      Number(unitDirectives(xvfb, "Nice")[0]),
+    );
   });
 });
 
