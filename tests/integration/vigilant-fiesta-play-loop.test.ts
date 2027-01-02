@@ -96,6 +96,15 @@ const applyAction = async (
         .waitFor({ state: "attached", timeout: 5_000 });
       return true;
     }
+    if (action.name === "fill") {
+      await page
+        .locator(action.on.selector)
+        .getByRole(action.on.role as "textbox")
+        .fill(action.value);
+      return (
+        (await page.locator("#player-name-title").inputValue()) === action.value
+      );
+    }
     if (action.name === "click" && action.target.type === "id") {
       const id = action.target.id;
       await page.locator(`#${id}`).first().click({ timeout: 5_000 });
@@ -144,6 +153,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         let sawPress = false;
         let sawRetry = false;
         let sawStart = false;
+        let sawFillName = false;
         let sawConsent = false;
         let consentBeforeStart = false;
         let sawResultScreen = false;
@@ -157,6 +167,10 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
           const action = next.value as Action.Action;
 
           if (action.name === "open") sawOpen = true;
+          if (action.name === "fill") {
+            expect(action.value).toBe("馬可無序");
+            sawFillName = true;
+          }
           if (
             action.name === "click" &&
             (action as { target?: { id?: string } }).target?.id ===
@@ -169,6 +183,9 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
             action.name === "click" &&
             (action as { target?: { id?: string } }).target?.id === "btn-start"
           ) {
+            expect(await page.locator("#player-name-title").inputValue()).toBe(
+              "馬可無序",
+            );
             sawStart = true;
           }
           if (action.name === "press") sawPress = true;
@@ -210,6 +227,7 @@ describe("vigilant-fiesta agent play loop (chromium + stub)", () => {
         expect(sawOpen).toBe(true);
         expect(sawConsent).toBe(true);
         expect(consentBeforeStart).toBe(true);
+        expect(sawFillName).toBe(true);
         expect(sawStart).toBe(true);
         expect(sawPress).toBe(true);
         expect(sawResultScreen).toBe(true);

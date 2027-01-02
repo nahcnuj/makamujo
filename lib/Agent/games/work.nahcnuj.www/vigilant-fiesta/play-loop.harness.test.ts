@@ -16,6 +16,7 @@ type StubGame = {
   drops: number;
   opened: boolean;
   consentRequired: boolean;
+  playerName: string;
 };
 
 const createStub = (): StubGame => ({
@@ -25,6 +26,7 @@ const createStub = (): StubGame => ({
   drops: 0,
   opened: false,
   consentRequired: true,
+  playerName: "",
 });
 
 const sightOf = (game: StubGame, url: string) => ({
@@ -53,6 +55,13 @@ const applyToStub = (
       game.opened = true;
       game.screen = "title";
       return true;
+    case "fill": {
+      if (action.on.selector === "#screen-title" && game.screen === "title") {
+        game.playerName = action.value;
+        return true;
+      }
+      return false;
+    }
     case "click": {
       if (action.target.type !== "id") return false;
       if (action.target.id === "consent-accept") {
@@ -63,8 +72,9 @@ const applyToStub = (
       }
       if (action.target.id === "btn-start") {
         if (game.screen !== "title") return false;
-        // Game must not start before GA consent is given.
-        if (game.consentRequired) return false;
+        // Game must not start before GA consent is given and the name is set.
+        if (game.consentRequired || game.playerName !== "馬可無序")
+          return false;
         game.screen = "playing";
         game.score = 0;
         game.drops = 0;
@@ -123,6 +133,7 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
       let event: any;
       let sawOpen = false;
       let sawConsent = false;
+      let sawFillName = false;
       let sawStart = false;
       let sawPress = false;
       let sawResult = false;
@@ -136,6 +147,10 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
         const action = next.value as Action.Action;
 
         if (action.name === "open") sawOpen = true;
+        if (action.name === "fill" && action.on.selector === "#screen-title") {
+          expect(action.value).toBe("馬可無序");
+          sawFillName = true;
+        }
         if (
           action.name === "click" &&
           action.target.type === "id" &&
@@ -150,6 +165,7 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
           action.target.id === "btn-start"
         ) {
           expect(game.consentRequired).toBe(false);
+          expect(sawFillName).toBe(true);
           sawStart = true;
         }
         if (action.name === "press") {
@@ -188,6 +204,7 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
 
       expect(sawOpen).toBe(true);
       expect(sawConsent).toBe(true);
+      expect(sawFillName).toBe(true);
       expect(sawStart).toBe(true);
       expect(sawPress).toBe(true);
       expect(sawResult).toBe(true);
@@ -204,7 +221,7 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
     const home = getGameHomeUrl();
     const gen = solver({ type: "initialize" });
 
-    // open + consent + start to reach idle loop
+    // open + consent + fill name + start to reach idle loop
     let r = gen.next();
     expect(r.value).toMatchObject({ name: "open" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
@@ -219,6 +236,12 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
     expect(r.value).toMatchObject({
       name: "click",
       target: { type: "id", id: "consent-accept" },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+    r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
+    expect(r.value).toMatchObject({
+      name: "fill",
+      on: { selector: "#screen-title", role: "textbox" },
     });
     // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
     r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
@@ -257,6 +280,12 @@ describe("vigilant-fiesta play-loop harness (solver + stub game)", () => {
       url: home,
       state: sightOf(game, home),
     });
+    expect(r.value).toMatchObject({
+      name: "fill",
+      on: { selector: "#screen-title", role: "textbox" },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: test-only partial state/action cast
+    r = gen.next({ name: "result", succeeded: true, action: r.value } as any);
     expect(r.value).toEqual(
       expect.objectContaining({
         name: "click",
