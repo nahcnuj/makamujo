@@ -28,6 +28,8 @@ Environment=PULSE_RUNTIME_PATH=/run/user/0/pulse
 # Roll back by removing this line (or setting =0) and redeploying; comments then
 # fall back to the existing PUT / route.
 Environment=NICONAMA_COMMENT_SOURCE_ENABLED=1
+# VRT capture sets this via compose to keep the title screen deterministic.
+PassEnvironment=VIGILANT_FIESTA_VRT_FREEZE
 ExecStart=/root/.bun/bin/bun start
 StandardOutput=journal
 StandardError=journal
